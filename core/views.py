@@ -14,6 +14,7 @@ from categories.models import Category
 from households.mixins import HouseholdContextMixin
 from households.models import FinancialOwner
 from transactions.models import Transaction
+from transactions.queries import without_transfers
 
 
 class HomeView(View):
@@ -60,8 +61,12 @@ class DashboardView(LoginRequiredMixin, HouseholdContextMixin, TemplateView):
         if selected_owner:
             base_tx_qs = base_tx_qs.filter(financial_owner=selected_owner)
 
+        # Movimentações recentes mostram tudo que aconteceu; os totais de
+        # gasto ignoram o que só andou entre contas do próprio Lar.
+        spending_qs = without_transfers(base_tx_qs)
+
         # Receitas e Despesas do Mês Atual
-        monthly_qs = base_tx_qs.filter(
+        monthly_qs = spending_qs.filter(
             date__year=today.year,
             date__month=today.month,
         )
@@ -165,7 +170,7 @@ class DashboardView(LoginRequiredMixin, HouseholdContextMixin, TemplateView):
                 m += 12
                 y -= 1
             
-            flow_qs = base_tx_qs.filter(date__year=y, date__month=m)
+            flow_qs = spending_qs.filter(date__year=y, date__month=m)
             inc = flow_qs.filter(type=Transaction.INCOME).aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
             exp = flow_qs.filter(type=Transaction.EXPENSE).aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
             

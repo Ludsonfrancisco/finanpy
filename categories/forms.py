@@ -27,7 +27,7 @@ class CategoryForm(HouseholdModelFormMixin, forms.ModelForm):
 
     class Meta:
         model = Category
-        fields = ('name', 'type', 'color', 'icon', 'budget')
+        fields = ('name', 'type', 'color', 'icon', 'budget', 'is_transfer')
         widgets = {
             'name': forms.TextInput(attrs={
                 'class': _INPUT_CLASSES,
@@ -43,6 +43,12 @@ class CategoryForm(HouseholdModelFormMixin, forms.ModelForm):
             'icon': forms.TextInput(attrs={
                 'class': _INPUT_CLASSES,
                 'placeholder': 'Ex: fast-food'
+            }),
+            'is_transfer': forms.CheckboxInput(attrs={
+                'class': (
+                    'h-4 w-4 rounded border-[#24302A] bg-[#121815] '
+                    'text-mineral focus:ring-2 focus:ring-mineral/30'
+                ),
             }),
         }
 

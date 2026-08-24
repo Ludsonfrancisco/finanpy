@@ -18,6 +18,7 @@ from households.models import FinancialOwner
 from sync.cursors import encode_cursor
 from sync.models import SyncChange
 from transactions.models import Transaction
+from transactions.queries import without_transfers
 
 
 def _household(request):
@@ -68,7 +69,10 @@ def _summary(household):
     )
     total_balance = initial_balance + total_income - total_expenses
     today = timezone.localdate()
-    monthly = household_transactions.filter(
+    # The balance above keeps transfers: the money did leave that account.
+    # The monthly totals drop them, or a month of moving money between own
+    # accounts would report more spent than earned.
+    monthly = without_transfers(household_transactions).filter(
         date__year=today.year,
         date__month=today.month,
     )

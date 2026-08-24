@@ -2,9 +2,11 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
 from django.db import IntegrityError
 from django.test import SimpleTestCase, TestCase
 
+from categories.defaults import ensure_default_categories
 from categories.forms import CategoryForm
 from categories.models import Category, CategoryRule
 from categories.normalization import normalize_description
@@ -455,4 +457,94 @@ class MatchCategoryTest(TestCase):
             household=self.household,
             category=category,
             pattern=pattern,
+        )
+
+
+class DefaultCategoriesTest(TestCase):
+    """Seeding is an explicit act, never a side effect of resolving a Lar.
+
+    Matching by name is only safe because nothing re-runs it behind the user:
+    a category they later rename must not reappear beside its new name. It also
+    keeps fourteen writes and fourteen sync receipts out of the locked bootstrap
+    path that every authenticated request goes through.
+    """
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='defaults@example.com', password='password123'
+        )
+        self.household = ensure_household_for_user(self.user)
+
+    def test_resolving_a_household_seeds_nothing_on_its_own(self):
+        self.assertFalse(
+            Category.objects.filter(household=self.household).exists()
+        )
+
+    def test_seeding_leaves_a_household_ready_to_classify(self):
+        ensure_default_categories(household=self.household, user=self.user)
+
+        names = set(
+            Category.objects.filter(household=self.household).values_list(
+                'name', flat=True
+            )
+        )
+        self.assertIn('Mercado', names)
+        self.assertIn('Salário', names)
+        self.assertIn('Transferência entre contas', names)
+
+    def test_the_transfer_category_is_the_only_one_marked_as_transfer(self):
+        ensure_default_categories(household=self.household, user=self.user)
+
+        marked = list(
+            Category.objects.filter(
+                household=self.household, is_transfer=True
+            ).values_list('name', flat=True)
+        )
+
+        self.assertEqual(marked, ['Transferência entre contas'])
+
+    def test_seeding_again_creates_nothing_and_touches_nothing(self):
+        ensure_default_categories(household=self.household, user=self.user)
+        before = list(
+            Category.objects.filter(household=self.household)
+            .order_by('pk')
+            .values_list('pk', 'name', 'sync_version')
+        )
+
+        created = ensure_default_categories(household=self.household, user=self.user)
+
+        after = list(
+            Category.objects.filter(household=self.household)
+            .order_by('pk')
+            .values_list('pk', 'name', 'sync_version')
+        )
+        self.assertEqual(created, [])
+        self.assertEqual(before, after)
+
+    def test_seeding_leaves_a_name_the_household_already_uses_alone(self):
+        Category.objects.create(
+            user=self.user,
+            household=self.household,
+            name='Mercado',
+            type=Category.EXPENSE,
+        )
+
+        created = ensure_default_categories(household=self.household, user=self.user)
+
+        self.assertNotIn('Mercado', created)
+        self.assertIn('Transferência entre contas', created)
+        self.assertEqual(
+            Category.objects.filter(
+                household=self.household, name='Mercado'
+            ).count(),
+            1,
+        )
+
+    def test_the_command_seeds_every_active_household(self):
+        call_command('seed_default_categories', verbosity=0)
+
+        self.assertTrue(
+            Category.objects.filter(
+                household=self.household, name='Transferência entre contas'
+            ).exists()
         )

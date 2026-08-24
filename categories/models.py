@@ -49,6 +49,14 @@ class Category(models.Model):
         null=True,
         verbose_name='ícone',
     )
+    is_transfer = models.BooleanField(
+        default=False,
+        verbose_name='transferência entre contas',
+        help_text=(
+            'Movimenta dinheiro entre contas do próprio Lar. Continua no '
+            'saldo e fica fora dos totais de gasto.'
+        ),
+    )
     budget = models.DecimalField(
         max_digits=12,
         decimal_places=2,

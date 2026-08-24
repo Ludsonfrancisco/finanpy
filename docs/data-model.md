@@ -57,7 +57,8 @@ modelo aceita evolução futura para dois logins sem migrar o ledger.
 | Entidade | Campos/regras principais |
 |---|---|
 | `Account` | UUID, versão, Lar, owner, nome, tipo, saldo inicial e moeda |
-| `Category` | UUID, versão, Lar, nome, tipo, cor, ícone e teto mensal |
+| `Category` | UUID, versão, Lar, nome, tipo, cor, ícone, teto mensal e marca de transferência |
+| `CategoryRule` | UUID, Lar, categoria e trecho normalizado da descrição; chave única por Lar |
 | `Transaction` | UUID, versão, Lar, owner, conta, categoria, descrição, Decimal, data e tipo |
 | `SyncChange` | cursor, entidade, UUID, versão, operação e payload por Lar |
 | `IdempotentOperation` | dispositivo, operation ID, hash, resposta e status |
@@ -65,6 +66,13 @@ modelo aceita evolução futura para dois logins sem migrar o ledger.
 Account, Category e Transaction são as únicas entidades registradas atualmente
 em `sync/registry.py`. Elas formam o ledger com pull/delta, idempotência e
 tombstones.
+
+`CategoryRule` não entra no sync: ela é aplicada no servidor, na confirmação
+de uma importação, e não descreve dinheiro.
+
+Uma categoria marcada como transferência entre contas continua no saldo — o
+dinheiro saiu mesmo daquela conta — e sai dos totais de gasto do painel e do
+`summary` da API. A regra vive em `transactions/queries.py`.
 
 ## Importação OFX
 
