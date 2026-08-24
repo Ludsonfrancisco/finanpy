@@ -15,6 +15,11 @@ from accounts.models import Account
 from categories.models import Category
 from households.forms import validate_instance_or_add_form_errors
 from households.mixins import HouseholdContextMixin
+from transactions.classification import (
+    PENDING_CATEGORY_NAME,
+    apply_classification,
+    pending_groups,
+)
 
 from .forms import TransactionForm
 from .models import Transaction
@@ -541,3 +546,63 @@ class TransactionImportOFXView(LoginRequiredMixin, HouseholdContextMixin, View):
         return redirect('transactions:import_ofx')
 
 
+class TransactionClassifyView(LoginRequiredMixin, HouseholdContextMixin, View):
+    """Decide once per counterpart, and teach the ledger at the same time."""
+
+    template_name = 'transactions/classify.html'
+
+    def get(self, request):
+        return render(request, self.template_name, self.build_context())
+
+    def post(self, request):
+        categories = {
+            str(category.uuid): category
+            for category in Category.objects.filter(household=self.household)
+        }
+        assignments = {}
+        unknown = False
+        for pattern in request.POST.getlist('pattern'):
+            raw = (request.POST.get(f'category-{pattern}') or '').strip()
+            if not raw:
+                continue
+            category = categories.get(raw)
+            if category is None:
+                unknown = True
+                continue
+            assignments[pattern] = category
+
+        if unknown:
+            messages.error(
+                request,
+                'Uma das categorias escolhidas não pertence a este Lar.',
+            )
+            return render(request, self.template_name, self.build_context())
+
+        if not assignments:
+            messages.info(request, 'Nenhuma categoria foi escolhida.')
+            return redirect('transactions:classify')
+
+        moved = apply_classification(
+            household=self.household,
+            user=request.user,
+            assignments=assignments,
+        )
+        messages.success(
+            request,
+            f'{moved} lançamento(s) classificados. '
+            f'{len(assignments)} regra(s) aprendidas.',
+        )
+        return redirect('transactions:classify')
+
+    def build_context(self):
+        groups = pending_groups(household=self.household)
+        categories = Category.objects.filter(household=self.household).exclude(
+            name=PENDING_CATEGORY_NAME
+        )
+        return {
+            'groups': groups,
+            'income_categories': [c for c in categories if c.type == Category.INCOME],
+            'expense_categories': [c for c in categories if c.type == Category.EXPENSE],
+            'pending_total': sum((group.total for group in groups), Decimal('0.00')),
+            'pending_count': sum(group.count for group in groups),
+        }
