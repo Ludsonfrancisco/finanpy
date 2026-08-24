@@ -1,31 +1,37 @@
 {
   "artboards": [
-    { "file": "Main.dc.html", "title": "A — Uma resposta por vez", "x": 0, "y": 0, "w": 1280, "h": 900 },
-    { "file": "Fluxo.dc.html", "title": "B — Fluxo e comparação", "x": 1400, "y": 0, "w": 1280, "h": 900 },
-    { "file": "Mobile.dc.html", "title": "A no celular", "x": 2800, "y": 0, "w": 390, "h": 844 },
+    { "file": "Main.dc.html", "title": "Painel — Web", "x": 0, "y": 0, "w": 1280, "h": 900 },
+    { "file": "Mobile.dc.html", "title": "Painel — Celular", "x": 1400, "y": 0, "w": 390, "h": 844 },
     { "file": "Classificar.dc.html", "title": "Classificar", "x": 0, "y": 1020, "w": 1280, "h": 900 }
   ],
   "annotations": [
     {
-      "id": "leia-primeiro",
+      "id": "direcao-a",
       "x": 0,
-      "y": -230,
-      "w": 620,
-      "text": "Duas direções para o mesmo mês real: agosto, 36 lançamentos do seu extrato.\n\nA — abre com uma frase: quanto saiu, de quanto entrou, e o que sobrou. Depois onde foi, depois se está melhorando. Menos números na tela, ordem de leitura imposta.\n\nB — abre com o fluxo entrou / saiu / sobrou e entrega comparação: teto por categoria e tabela mês a mês. Mais denso, mais analítico, exige mais do leitor.\n\nEscolha uma. Não some as duas."
+      "y": -260,
+      "w": 640,
+      "text": "Direção A, com agosto real: 36 lançamentos do seu extrato.\n\nOrdem de leitura imposta. Quanto saiu, depois onde foi, depois se está melhorando. Três respostas, nessa ordem, e nada competindo com elas.\n\nO que era um painel de oito módulos virou três blocos na coluna principal e três cards de apoio na lateral."
     },
     {
-      "id": "transferencias",
+      "id": "numero-verdadeiro",
       "x": 1400,
-      "y": -230,
+      "y": -260,
+      "w": 600,
+      "text": "O número mudou de R$ 4.838,54 para R$ 2.903,54 quando os Pix para a Ericka entraram como transferência.\n\nCom os cinco Pix entre suas contas fora, agosto fecha com 51,7% de sobra. Sem essa exclusão o painel diria que vocês gastaram R$ 8.224,59 de uma renda de R$ 6.015,00 — 137% — e você fecharia o app.\n\nÉ o argumento para a task 5 vir antes das outras."
+    },
+    {
+      "id": "um-mes-so",
+      "x": 700,
+      "y": 940,
       "w": 560,
-      "text": "Os R$ 3.386,05 de Pix entre suas contas estão fora do total de gasto nas duas direções. É a task 5.\n\nSem isso o mês marcaria R$ 8.224,59 de despesa, e o painel estaria mentindo."
+      "text": "\"Está melhorando?\" aparece no estado vazio de propósito. Só existe um mês importado, e ele cobre até o dia 14.\n\nPreferi mostrar o vazio honesto a inventar cinco meses de histórico que você não tem."
     },
     {
       "id": "classificar-nota",
       "x": 1400,
       "y": 1020,
-      "w": 560,
-      "text": "Uma linha por estabelecimento, não por lançamento. Escolher a categoria resolve os lançamentos existentes e ensina a regra.\n\nTrês estados visíveis: Sugerido (proposta minha), Regra (já aprendido, editável) e Pendente (só você decide). Nada é classificado no escuro."
+      "w": 580,
+      "text": "Uma linha por estabelecimento, não por lançamento. Escolher a categoria resolve os lançamentos existentes e ensina a regra.\n\nTrês estados visíveis: Sugerido (proposta minha, as duas transferências), Regra (já aprendido, editável a qualquer momento) e Pendente (só você decide). Nada é classificado no escuro."
     }
   ],
   "launch": { "view": "canvas" }
