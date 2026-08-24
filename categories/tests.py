@@ -1,11 +1,14 @@
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.db import IntegrityError
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
 from categories.forms import CategoryForm
-from categories.models import Category
+from categories.models import Category, CategoryRule
+from categories.normalization import normalize_description
+from categories.rules import match_category
 from households.services import ensure_household_for_user
 
 User = get_user_model()
@@ -224,3 +227,232 @@ class CategoryViewTest(TestCase):
     def test_cannot_delete_category_from_other_household(self):
         response = self.client.post(f'/categories/{self.other_category.pk}/excluir/')
         self.assertEqual(response.status_code, 404)
+
+
+class NormalizeDescriptionTest(SimpleTestCase):
+    """The bank writes a sentence; a rule needs the merchant inside it."""
+
+    def test_drops_the_debit_purchase_prefix(self):
+        self.assertEqual(
+            normalize_description('Compra no débito - EXTRABOM  GLORIA'),
+            'EXTRABOM GLORIA',
+        )
+
+    def test_keeps_only_the_counterpart_name_of_a_pix_transfer(self):
+        description = (
+            'Transferência enviada pelo Pix - MARIANA PONTINI CORREA '
+            '- •••.957.047-•• - BCO BRADESCO S.A. (0237) '
+            'Agência: 3899 Conta: 331718-8'
+        )
+
+        self.assertEqual(
+            normalize_description(description), 'MARIANA PONTINI CORREA'
+        )
+
+    def test_keeps_only_the_company_name_of_an_incoming_pix(self):
+        description = (
+            'Transferência recebida pelo Pix - DMAIS SOLUCOES LTDA '
+            '- 45.747.859/0001-05 - SICOOB COOPERMAIS Agência: 3008'
+        )
+
+        self.assertEqual(
+            normalize_description(description), 'DMAIS SOLUCOES LTDA'
+        )
+
+    def test_drops_a_trailing_parenthetical_note(self):
+        description = (
+            'Transferência enviada pelo Pix - LUDSON FRANCISCO DUTRA CORREA '
+            '(Transferência enviada)'
+        )
+
+        self.assertEqual(
+            normalize_description(description), 'LUDSON FRANCISCO DUTRA CORREA'
+        )
+
+    def test_drops_the_settled_invoice_prefix(self):
+        self.assertEqual(
+            normalize_description('Pagamento de boleto efetuado - QUALISAUDE'),
+            'QUALISAUDE',
+        )
+
+    def test_keeps_a_description_that_carries_no_known_prefix(self):
+        self.assertEqual(
+            normalize_description('Pagamento de fatura'), 'PAGAMENTO DE FATURA'
+        )
+
+    def test_normalizes_case_accents_and_repeated_spaces(self):
+        self.assertEqual(
+            normalize_description('  Açougue   Mix  '), 'ACOUGUE MIX'
+        )
+
+    def test_returns_empty_for_content_that_carries_no_name(self):
+        for value in ('', '   ', 'Compra no débito - '):
+            with self.subTest(value=value):
+                self.assertEqual(normalize_description(value), '')
+
+
+class CategoryRuleModelTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='rules@example.com', password='password123'
+        )
+        self.household = ensure_household_for_user(self.user)
+        self.market = Category.objects.create(
+            user=self.user,
+            household=self.household,
+            name='Mercado',
+            type=Category.EXPENSE,
+        )
+
+    def test_stores_the_pattern_already_normalized(self):
+        rule = CategoryRule.objects.create(
+            user=self.user,
+            household=self.household,
+            category=self.market,
+            pattern='Compra no débito - Extrabom  Gloria',
+        )
+        rule.refresh_from_db()
+
+        self.assertEqual(rule.pattern, 'EXTRABOM GLORIA')
+
+    def test_refuses_a_second_rule_for_the_same_pattern_in_one_household(self):
+        CategoryRule.objects.create(
+            user=self.user,
+            household=self.household,
+            category=self.market,
+            pattern='EXTRABOM GLORIA',
+        )
+
+        with self.assertRaises(IntegrityError):
+            CategoryRule.objects.create(
+                user=self.user,
+                household=self.household,
+                category=self.market,
+                pattern='EXTRABOM GLORIA',
+            )
+
+    def test_refuses_a_category_that_belongs_to_another_household(self):
+        stranger = User.objects.create_user(
+            email='stranger@example.com', password='password123'
+        )
+        other_household = ensure_household_for_user(stranger)
+        foreign = Category.objects.create(
+            user=stranger,
+            household=other_household,
+            name='Mercado',
+            type=Category.EXPENSE,
+        )
+
+        rule = CategoryRule(
+            user=self.user,
+            household=self.household,
+            category=foreign,
+            pattern='EXTRABOM GLORIA',
+        )
+
+        with self.assertRaises(ValidationError):
+            rule.full_clean()
+
+    def test_refuses_an_empty_pattern(self):
+        rule = CategoryRule(
+            user=self.user,
+            household=self.household,
+            category=self.market,
+            pattern='Compra no débito - ',
+        )
+
+        with self.assertRaises(ValidationError):
+            rule.full_clean()
+
+
+class MatchCategoryTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='match@example.com', password='password123'
+        )
+        self.household = ensure_household_for_user(self.user)
+        self.market = self._category('Mercado', Category.EXPENSE)
+        self.restaurant = self._category('Restaurante', Category.EXPENSE)
+        self.salary = self._category('Salário', Category.INCOME)
+
+    def test_matches_a_merchant_written_inside_a_longer_description(self):
+        self._rule('RESTAURANTE PERFIL', self.restaurant)
+
+        matched = match_category(
+            household=self.household,
+            description='Compra no débito - RESTAURANTE PERFIL CE',
+            transaction_type=Category.EXPENSE,
+        )
+
+        self.assertEqual(matched, self.restaurant)
+
+    def test_prefers_the_most_specific_pattern_when_two_rules_match(self):
+        self._rule('SAO CAMILO', self.market)
+        self._rule('SAO CAMILO COMERCIO', self.restaurant)
+
+        matched = match_category(
+            household=self.household,
+            description='Compra no débito - SAO CAMILO COMERCIO DE',
+            transaction_type=Category.EXPENSE,
+        )
+
+        self.assertEqual(matched, self.restaurant)
+
+    def test_ignores_a_rule_whose_category_has_the_other_type(self):
+        self._rule('DMAIS SOLUCOES LTDA', self.market)
+
+        matched = match_category(
+            household=self.household,
+            description='Transferência recebida pelo Pix - DMAIS SOLUCOES LTDA',
+            transaction_type=Category.INCOME,
+        )
+
+        self.assertIsNone(matched)
+
+    def test_never_matches_a_rule_from_another_household(self):
+        stranger = User.objects.create_user(
+            email='stranger-match@example.com', password='password123'
+        )
+        other_household = ensure_household_for_user(stranger)
+        foreign_category = Category.objects.create(
+            user=stranger,
+            household=other_household,
+            name='Mercado',
+            type=Category.EXPENSE,
+        )
+        CategoryRule.objects.create(
+            user=stranger,
+            household=other_household,
+            category=foreign_category,
+            pattern='EXTRABOM GLORIA',
+        )
+
+        matched = match_category(
+            household=self.household,
+            description='Compra no débito - EXTRABOM GLORIA',
+            transaction_type=Category.EXPENSE,
+        )
+
+        self.assertIsNone(matched)
+
+    def test_returns_none_when_nothing_was_ever_taught(self):
+        matched = match_category(
+            household=self.household,
+            description='Compra no débito - LUGAR NUNCA VISTO',
+            transaction_type=Category.EXPENSE,
+        )
+
+        self.assertIsNone(matched)
+
+    def _category(self, name, type_):
+        return Category.objects.create(
+            user=self.user, household=self.household, name=name, type=type_
+        )
+
+    def _rule(self, pattern, category):
+        return CategoryRule.objects.create(
+            user=self.user,
+            household=self.household,
+            category=category,
+            pattern=pattern,
+        )

@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from accounts.models import Account
 from api.models import DeviceSession
-from categories.models import Category
+from categories.models import Category, CategoryRule
 from households.models import FinancialOwner
 from households.services import ensure_household_for_user, get_financial_owner
 from imports import services
@@ -583,6 +583,55 @@ class ImportPreviewServiceTest(TestCase):
             list(confirmed.records.values_list('outcome', flat=True)),
             [ImportRecord.CREATED, ImportRecord.CREATED],
         )
+
+    def test_confirmation_applies_a_taught_rule_and_leaves_the_rest_pending(self):
+        """A rule proposes; whatever nobody taught stays visibly undecided."""
+        batch = self._bound_preview()
+        market = Category.objects.create(
+            user=self.user,
+            household=self.household,
+            name='Mercado',
+            type=Category.EXPENSE,
+        )
+        CategoryRule.objects.create(
+            user=self.user,
+            household=self.household,
+            category=market,
+            pattern='SYNTHETIC MARKET',
+        )
+
+        confirm_preview(batch=batch, device_session=self.device)
+
+        categorized = Transaction.objects.get(
+            household=self.household, description='Synthetic market purchase'
+        )
+        untouched = Transaction.objects.get(
+            household=self.household, description='Synthetic payment received'
+        )
+        self.assertEqual(categorized.category, market)
+        self.assertEqual(untouched.category.name, 'Não categorizado')
+
+    def test_confirmation_never_borrows_a_rule_from_another_household(self):
+        batch = self._bound_preview()
+        foreign_category = Category.objects.create(
+            user=self.other_user,
+            household=self.other_household,
+            name='Mercado',
+            type=Category.EXPENSE,
+        )
+        CategoryRule.objects.create(
+            user=self.other_user,
+            household=self.other_household,
+            category=foreign_category,
+            pattern='SYNTHETIC MARKET',
+        )
+
+        confirm_preview(batch=batch, device_session=self.device)
+
+        categorized = Transaction.objects.get(
+            household=self.household, description='Synthetic market purchase'
+        )
+        self.assertEqual(categorized.category.name, 'Não categorizado')
 
     def test_conflicting_second_fitid_rolls_back_preview_confirmation(self):
         batch = self._bound_preview()

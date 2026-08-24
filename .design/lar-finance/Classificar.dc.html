@@ -1,0 +1,228 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; }
+    .lf {
+      --canvas: #F3EFE6; --base: #FFFCF5;
+      --text: #17201D; --secondary: #59635D; --muted: #6B716C;
+      --border: #CBC5B9;
+      --mineral: #2F756A; --champagne: #C7A35A; --danger: #B8534F; --warning: #8E571F;
+      --selection: #E9D9B8;
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+      -webkit-font-smoothing: antialiased;
+    }
+    .lf.dark {
+      --canvas: #091311; --base: #101B18;
+      --text: #E8E3D8; --secondary: #A7AEA8; --muted: #8D958D;
+      --border: #31403A;
+      --mineral: #72B8AC; --champagne: #C7A35A; --danger: #D66D69; --warning: #DBB86F;
+      --selection: #4B4027;
+    }
+    a { color: #2F756A; text-decoration: none; }
+    a:hover { color: #23584F; }
+  </style>
+</helmet>
+<div class="lf {{theme}}" style="display: flex; flex-direction: column; width: 1280px; height: 900px; background: var(--canvas); color: var(--text); overflow: hidden">
+
+  <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 32px; padding: 28px 40px 20px">
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--secondary)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 6l-6 6 6 6"></path></svg>
+        Início
+      </div>
+      <div style="font-size: 24px; line-height: 1.33; font-weight: 600">Classificar</div>
+      <div style="font-size: 14px; color: var(--secondary); max-width: 560px; text-wrap: pretty">Você decide uma vez por estabelecimento. Da próxima importação em diante, ele já chega classificado.</div>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 8px; align-items: flex-end">
+      <div style="font-size: 13px; color: var(--secondary)">6 de 10 estabelecimentos resolvidos</div>
+      <div style="width: 240px; height: 8px; border-radius: 9999px; background: var(--border)"><div style="width: 60%; height: 8px; border-radius: 9999px; background: var(--mineral)"></div></div>
+      <div style="padding: 9px 18px; border-radius: 8px; background: var(--mineral); color: var(--canvas); font-size: 14px; font-weight: 600">Salvar e aplicar</div>
+    </div>
+  </div>
+
+  <div style="display: flex; gap: 8px; padding: 0 40px 16px">
+    <div style="padding: 6px 14px; border-radius: 9999px; background: var(--selection); font-size: 13px; font-weight: 600">Pendentes 4</div>
+    <div style="padding: 6px 14px; border-radius: 9999px; border: 1px solid var(--border); font-size: 13px; color: var(--secondary)">Classificados por regra 6</div>
+    <div style="padding: 6px 14px; border-radius: 9999px; border: 1px solid var(--border); font-size: 13px; color: var(--secondary)">Todos 10</div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; margin: 0 40px; background: var(--base); border: 1px solid var(--border); border-radius: 16px; overflow: hidden">
+
+    <div style="display: flex; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 500; letter-spacing: 0.04em; color: var(--muted)">
+      <div style="flex-grow: 1">ESTABELECIMENTO</div>
+      <div style="width: 118px; flex-shrink: 0; text-align: right">TOTAL</div>
+      <div style="width: 268px; flex-shrink: 0">CATEGORIA</div>
+      <div style="width: 96px; flex-shrink: 0">ORIGEM</div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--selection)">
+      <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+        <div style="font-size: 15px; font-weight: 600">LUDSON FRANCISCO DUTRA CORREA</div>
+        <div style="font-size: 12px; color: var(--secondary)">3 lançamentos, Pix enviado, 12/08</div>
+      </div>
+      <div style="width: 118px; flex-shrink: 0; text-align: right; font-size: 15px; font-weight: 600">R$ 3.386,05</div>
+      <div style="width: 268px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border: 1px solid var(--champagne); border-radius: 8px; background: var(--base); font-size: 14px; font-weight: 500">
+        Transferência entre contas
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+      </div>
+      <div style="width: 96px; flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--champagne)">Sugerido</div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--border)">
+      <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+        <div style="font-size: 15px; font-weight: 600">ERICKA FERREIRA SANTOS CORREA</div>
+        <div style="font-size: 12px; color: var(--secondary)">1 lançamento, Pix enviado, 10/08</div>
+      </div>
+      <div style="width: 118px; flex-shrink: 0; text-align: right; font-size: 15px; font-weight: 600">R$ 1.925,00</div>
+      <div style="width: 268px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border: 1px dashed var(--border); border-radius: 8px; font-size: 14px; color: var(--muted)">
+        Escolher categoria
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+      </div>
+      <div style="width: 96px; flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--warning)">Pendente</div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--border)">
+      <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+        <div style="font-size: 15px; font-weight: 600">QUALISAUDE</div>
+        <div style="font-size: 12px; color: var(--secondary)">1 lançamento, boleto, 07/08</div>
+      </div>
+      <div style="width: 118px; flex-shrink: 0; text-align: right; font-size: 15px; font-weight: 600">R$ 854,12</div>
+      <div style="width: 268px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; font-weight: 500">
+        Saúde
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+      </div>
+      <div style="width: 96px; flex-shrink: 0; display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--secondary)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--mineral)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"></path></svg>
+        Regra
+      </div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--border)">
+      <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+        <div style="font-size: 15px; font-weight: 600">EXTRABOM GLORIA</div>
+        <div style="font-size: 12px; color: var(--secondary)">1 lançamento, compra no débito, 04/08</div>
+      </div>
+      <div style="width: 118px; flex-shrink: 0; text-align: right; font-size: 15px; font-weight: 600">R$ 241,44</div>
+      <div style="width: 268px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; font-weight: 500">
+        Mercado
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+      </div>
+      <div style="width: 96px; flex-shrink: 0; display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--secondary)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--mineral)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"></path></svg>
+        Regra
+      </div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--border)">
+      <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+        <div style="font-size: 15px; font-weight: 600">RESTAURANTE PERFIL</div>
+        <div style="font-size: 12px; color: var(--secondary)">2 lançamentos, também aparece como RESTAURANTE PERFIL CE</div>
+      </div>
+      <div style="width: 118px; flex-shrink: 0; text-align: right; font-size: 15px; font-weight: 600">R$ 97,19</div>
+      <div style="width: 268px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; font-weight: 500">
+        Restaurante
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+      </div>
+      <div style="width: 96px; flex-shrink: 0; display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--secondary)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--mineral)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"></path></svg>
+        Regra
+      </div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--border)">
+      <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+        <div style="font-size: 15px; font-weight: 600">SAO CAMILO COMERCIO DE</div>
+        <div style="font-size: 12px; color: var(--secondary)">2 lançamentos, compra no débito</div>
+      </div>
+      <div style="width: 118px; flex-shrink: 0; text-align: right; font-size: 15px; font-weight: 600">R$ 56,00</div>
+      <div style="width: 268px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border: 1px dashed var(--border); border-radius: 8px; font-size: 14px; color: var(--muted)">
+        Escolher categoria
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+      </div>
+      <div style="width: 96px; flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--warning)">Pendente</div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--border)">
+      <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+        <div style="font-size: 15px; font-weight: 600">MP *GUADALAGRILL</div>
+        <div style="font-size: 12px; color: var(--secondary)">1 lançamento, compra no débito, 05/08</div>
+      </div>
+      <div style="width: 118px; flex-shrink: 0; text-align: right; font-size: 15px; font-weight: 600">R$ 64,00</div>
+      <div style="width: 268px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border: 1px dashed var(--border); border-radius: 8px; font-size: 14px; color: var(--muted)">
+        Escolher categoria
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+      </div>
+      <div style="width: 96px; flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--warning)">Pendente</div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--border)">
+      <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+        <div style="font-size: 15px; font-weight: 600">LEANDRO GOES KURKIEVISKI</div>
+        <div style="font-size: 12px; color: var(--secondary)">2 lançamentos, Pix enviado</div>
+      </div>
+      <div style="width: 118px; flex-shrink: 0; text-align: right; font-size: 15px; font-weight: 600">R$ 26,00</div>
+      <div style="width: 268px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border: 1px dashed var(--border); border-radius: 8px; font-size: 14px; color: var(--muted)">
+        Escolher categoria
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+      </div>
+      <div style="width: 96px; flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--warning)">Pendente</div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--border)">
+      <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+        <div style="font-size: 15px; font-weight: 600">PADARIA EBENEZER</div>
+        <div style="font-size: 12px; color: var(--secondary)">1 lançamento, compra no débito, 05/08</div>
+      </div>
+      <div style="width: 118px; flex-shrink: 0; text-align: right; font-size: 15px; font-weight: 600">R$ 18,00</div>
+      <div style="width: 268px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; font-weight: 500">
+        Mercado
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+      </div>
+      <div style="width: 96px; flex-shrink: 0; display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--secondary)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--mineral)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"></path></svg>
+        Regra
+      </div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 16px; padding: 14px 20px">
+      <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+        <div style="font-size: 15px; font-weight: 600">ACOUGUE MIX</div>
+        <div style="font-size: 12px; color: var(--secondary)">1 lançamento, compra no débito, 05/08</div>
+      </div>
+      <div style="width: 118px; flex-shrink: 0; text-align: right; font-size: 15px; font-weight: 600">R$ 14,00</div>
+      <div style="width: 268px; flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; font-weight: 500">
+        Mercado
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+      </div>
+      <div style="width: 96px; flex-shrink: 0; display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--secondary)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--mineral)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"></path></svg>
+        Regra
+      </div>
+    </div>
+
+  </div>
+
+  <div style="display: flex; align-items: center; gap: 10px; margin: 20px 40px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--mineral)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5"></path><path d="M12 7.8v.1"></path></svg>
+    <div style="font-size: 13px; color: var(--secondary); text-wrap: pretty">Escolher uma categoria aqui classifica os lançamentos existentes e ensina a regra para as próximas importações. Você pode trocar depois, inclusive o que veio de regra.</div>
+  </div>
+
+</div>
+</x-dc>
+<script data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"Tema"}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: this.props.dark ? 'dark' : '' };
+  }
+}
+</script>
+</body>
+</html>

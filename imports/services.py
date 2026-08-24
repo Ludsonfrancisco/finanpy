@@ -17,6 +17,7 @@ from filelock import FileLock, Timeout
 from accounts.models import Account
 from api.models import DeviceSession
 from categories.models import Category
+from categories.rules import load_rules, match_category
 from households.models import FinancialOwner
 from sync.context import capture_sync_context
 from transactions.models import Transaction
@@ -349,18 +350,27 @@ def _confirm_preview(*, batch: ImportBatch, device_session) -> ImportBatch:
                 'Import preview conflicts with an existing reference.'
             )
 
-        categories = {}
+        rules = load_rules(batch.household)
+        pending_categories = {}
         for record in records:
             if record.outcome not in (ImportRecord.PENDING, ImportRecord.WARNING):
                 continue
-            category = categories.setdefault(
-                record.transaction_type,
-                _uncategorized_category(
+            # A rule proposes a category; a line nobody taught stays visibly
+            # undecided instead of being guessed into the wrong bucket.
+            category = match_category(
+                description=record.description,
+                transaction_type=record.transaction_type,
+                rules=rules,
+            )
+            if category is None:
+                category = pending_categories.get(record.transaction_type)
+            if category is None:
+                category = _uncategorized_category(
                     household=batch.household,
                     user=device_session.user,
                     transaction_type=record.transaction_type,
-                ),
-            )
+                )
+                pending_categories[record.transaction_type] = category
             with capture_sync_context(device_session=device_session, operation_id=None):
                 ledger_transaction = Transaction(
                     user=device_session.user,

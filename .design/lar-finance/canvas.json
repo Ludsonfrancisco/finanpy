@@ -1,0 +1,32 @@
+{
+  "artboards": [
+    { "file": "Main.dc.html", "title": "A — Uma resposta por vez", "x": 0, "y": 0, "w": 1280, "h": 900 },
+    { "file": "Fluxo.dc.html", "title": "B — Fluxo e comparação", "x": 1400, "y": 0, "w": 1280, "h": 900 },
+    { "file": "Mobile.dc.html", "title": "A no celular", "x": 2800, "y": 0, "w": 390, "h": 844 },
+    { "file": "Classificar.dc.html", "title": "Classificar", "x": 0, "y": 1020, "w": 1280, "h": 900 }
+  ],
+  "annotations": [
+    {
+      "id": "leia-primeiro",
+      "x": 0,
+      "y": -230,
+      "w": 620,
+      "text": "Duas direções para o mesmo mês real: agosto, 36 lançamentos do seu extrato.\n\nA — abre com uma frase: quanto saiu, de quanto entrou, e o que sobrou. Depois onde foi, depois se está melhorando. Menos números na tela, ordem de leitura imposta.\n\nB — abre com o fluxo entrou / saiu / sobrou e entrega comparação: teto por categoria e tabela mês a mês. Mais denso, mais analítico, exige mais do leitor.\n\nEscolha uma. Não some as duas."
+    },
+    {
+      "id": "transferencias",
+      "x": 1400,
+      "y": -230,
+      "w": 560,
+      "text": "Os R$ 3.386,05 de Pix entre suas contas estão fora do total de gasto nas duas direções. É a task 5.\n\nSem isso o mês marcaria R$ 8.224,59 de despesa, e o painel estaria mentindo."
+    },
+    {
+      "id": "classificar-nota",
+      "x": 1400,
+      "y": 1020,
+      "w": 560,
+      "text": "Uma linha por estabelecimento, não por lançamento. Escolher a categoria resolve os lançamentos existentes e ensina a regra.\n\nTrês estados visíveis: Sugerido (proposta minha), Regra (já aprendido, editável) e Pendente (só você decide). Nada é classificado no escuro."
+    }
+  ],
+  "launch": { "view": "canvas" }
+}

@@ -1,0 +1,185 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <style>
+    body { margin: 0; }
+    .lf {
+      --canvas: #F3EFE6; --base: #FFFCF5;
+      --text: #17201D; --secondary: #59635D; --muted: #6B716C;
+      --border: #CBC5B9;
+      --mineral: #2F756A; --champagne: #C7A35A; --danger: #B8534F; --warning: #8E571F;
+      --selection: #E9D9B8;
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+      -webkit-font-smoothing: antialiased;
+    }
+    .lf.dark {
+      --canvas: #091311; --base: #101B18;
+      --text: #E8E3D8; --secondary: #A7AEA8; --muted: #8D958D;
+      --border: #31403A;
+      --mineral: #72B8AC; --champagne: #C7A35A; --danger: #D66D69; --warning: #DBB86F;
+      --selection: #4B4027;
+    }
+    a { color: #2F756A; text-decoration: none; }
+    a:hover { color: #23584F; }
+  </style>
+</helmet>
+<div class="lf {{theme}}" style="display: flex; flex-direction: column; width: 390px; height: 844px; background: var(--canvas); color: var(--text); overflow: hidden">
+
+  <div style="display: flex; flex-direction: column; gap: 12px; padding: 20px 20px 14px">
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
+      <div style="font-size: 20px; line-height: 1.4; font-weight: 600">Agosto</div>
+      <div style="display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 9999px">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4"></path><path d="M8 11l4 4 4-4"></path><path d="M4 19h16"></path></svg>
+      </div>
+    </div>
+    <div style="display: flex; gap: 4px; padding: 3px; border: 1px solid var(--border); border-radius: 9999px">
+      <div style="flex-grow: 1; text-align: center; padding: 8px 0; border-radius: 9999px; background: var(--selection); font-size: 13px; font-weight: 600">Lar</div>
+      <div style="flex-grow: 1; text-align: center; padding: 8px 0; border-radius: 9999px; font-size: 13px; color: var(--secondary)">Eu</div>
+      <div style="flex-grow: 1; text-align: center; padding: 8px 0; border-radius: 9999px; font-size: 13px; color: var(--secondary)">Ericka</div>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 20px; padding: 0 20px; flex-grow: 1; overflow: hidden">
+
+    <div style="display: flex; flex-direction: column; gap: 12px">
+      <div style="display: flex; flex-direction: column; gap: 4px">
+        <div style="font-size: 14px; font-weight: 500; color: var(--secondary)">Vocês gastaram</div>
+        <div style="display: flex; align-items: baseline; gap: 10px">
+          <div style="font-size: 36px; line-height: 1.1; font-weight: 600; letter-spacing: -0.015em">R$ 4.838,54</div>
+          <div style="display: flex; align-items: center; gap: 3px; padding: 3px 8px; border-radius: 9999px; background: var(--selection); font-size: 12px; font-weight: 600">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V6"></path><path d="M6 12l6-6 6 6"></path></svg>
+            8,2%
+          </div>
+        </div>
+        <div style="font-size: 13px; color: var(--muted)">de R$ 6.015,00 que entraram</div>
+      </div>
+      <div style="display: flex; height: 12px; border-radius: 9999px; overflow: hidden; background: var(--border)">
+        <div style="width: 80.4%; background: var(--danger)"></div>
+        <div style="width: 19.6%; background: var(--mineral)"></div>
+      </div>
+      <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px">
+        <div style="font-size: 13px; color: var(--secondary)">Sobrou</div>
+        <div style="display: flex; align-items: baseline; gap: 8px">
+          <div style="font-size: 20px; font-weight: 600; color: var(--mineral)">R$ 1.176,46</div>
+          <div style="font-size: 12px; color: var(--muted)">19,6%</div>
+        </div>
+      </div>
+    </div>
+
+    <div style="display: flex; align-items: center; gap: 12px; padding: 14px; border: 1px solid var(--champagne); border-radius: 12px; background: var(--selection)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v5"></path><path d="M12 16.2v.1"></path></svg>
+      <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px">
+        <div style="font-size: 14px; font-weight: 600">R$ 156,27 sem categoria</div>
+        <div style="font-size: 12px; color: var(--secondary)">4 lançamentos</div>
+      </div>
+      <div style="padding: 9px 14px; border-radius: 8px; background: var(--mineral); color: var(--canvas); font-size: 13px; font-weight: 600">Classificar</div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: baseline; justify-content: space-between">
+        <div style="font-size: 16px; font-weight: 600">Onde foi</div>
+        <div style="font-size: 13px; color: var(--mineral); font-weight: 500">Ver tudo</div>
+      </div>
+      <div style="display: flex; flex-direction: column">
+        <div style="display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border)">
+          <div style="width: 106px; flex-shrink: 0; font-size: 14px; font-weight: 500">Pessoas (Pix)</div>
+          <div style="flex-grow: 1; height: 6px; border-radius: 9999px; background: var(--border)"><div style="width: 100%; height: 6px; border-radius: 9999px; background: var(--mineral)"></div></div>
+          <div style="width: 88px; flex-shrink: 0; text-align: right; font-size: 14px; font-weight: 600">R$ 1.994,00</div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border)">
+          <div style="width: 106px; flex-shrink: 0; font-size: 14px; font-weight: 500">Cartão</div>
+          <div style="flex-grow: 1; height: 6px; border-radius: 9999px; background: var(--border)"><div style="width: 60%; height: 6px; border-radius: 9999px; background: var(--mineral)"></div></div>
+          <div style="width: 88px; flex-shrink: 0; text-align: right; font-size: 14px; font-weight: 600">R$ 1.194,67</div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border)">
+          <div style="width: 106px; flex-shrink: 0; font-size: 14px; font-weight: 500">Saúde</div>
+          <div style="flex-grow: 1; height: 6px; border-radius: 9999px; background: var(--border)"><div style="width: 43%; height: 6px; border-radius: 9999px; background: var(--mineral)"></div></div>
+          <div style="width: 88px; flex-shrink: 0; text-align: right; font-size: 14px; font-weight: 600">R$ 854,12</div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border)">
+          <div style="width: 106px; flex-shrink: 0; font-size: 14px; font-weight: 500">Mercado</div>
+          <div style="flex-grow: 1; height: 6px; border-radius: 9999px; background: var(--border)"><div style="width: 17%; height: 6px; border-radius: 9999px; background: var(--mineral)"></div></div>
+          <div style="width: 88px; flex-shrink: 0; text-align: right; font-size: 14px; font-weight: 600">R$ 341,32</div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 12px; padding: 10px 0">
+          <div style="width: 106px; flex-shrink: 0; font-size: 14px; font-weight: 500">Restaurante</div>
+          <div style="flex-grow: 1; height: 6px; border-radius: 9999px; background: var(--border)"><div style="width: 14%; height: 6px; border-radius: 9999px; background: var(--mineral)"></div></div>
+          <div style="width: 88px; flex-shrink: 0; text-align: right; font-size: 14px; font-weight: 600">R$ 282,66</div>
+        </div>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <div style="font-size: 16px; font-weight: 600">Está melhorando?</div>
+      <div style="display: flex; align-items: flex-end; gap: 10px; height: 74px">
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 6px; flex-grow: 1">
+          <div style="width: 100%; height: 18px; border-radius: 5px; background: var(--mineral); opacity: 0.38"></div>
+          <div style="font-size: 11px; color: var(--secondary)">Mar</div>
+        </div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 6px; flex-grow: 1">
+          <div style="width: 100%; height: 9px; border-radius: 5px; background: var(--danger); opacity: 0.62"></div>
+          <div style="font-size: 11px; color: var(--secondary)">Abr</div>
+        </div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 6px; flex-grow: 1">
+          <div style="width: 100%; height: 28px; border-radius: 5px; background: var(--mineral); opacity: 0.38"></div>
+          <div style="font-size: 11px; color: var(--secondary)">Mai</div>
+        </div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 6px; flex-grow: 1">
+          <div style="width: 100%; height: 36px; border-radius: 5px; background: var(--mineral); opacity: 0.38"></div>
+          <div style="font-size: 11px; color: var(--secondary)">Jun</div>
+        </div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 6px; flex-grow: 1">
+          <div style="width: 100%; height: 43px; border-radius: 5px; background: var(--mineral); opacity: 0.38"></div>
+          <div style="font-size: 11px; color: var(--secondary)">Jul</div>
+        </div>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 6px; flex-grow: 1">
+          <div style="width: 100%; height: 52px; border-radius: 5px; background: var(--mineral)"></div>
+          <div style="font-size: 11px; font-weight: 600">Ago</div>
+        </div>
+      </div>
+      <div style="font-size: 12px; color: var(--secondary); text-wrap: pretty">Quarta alta seguida na sobra mensal.</div>
+    </div>
+
+  </div>
+
+  <div style="display: flex; gap: 4px; padding: 8px 12px 20px; background: var(--base); border-top: 1px solid var(--border)">
+    <div style="display: flex; flex-direction: column; align-items: center; gap: 4px; flex-grow: 1; padding: 8px 0; color: var(--mineral)">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 4l9 6.5"></path><path d="M5 9.8V20h14V9.8"></path></svg>
+      <div style="font-size: 11px; font-weight: 600">Início</div>
+    </div>
+    <div style="display: flex; flex-direction: column; align-items: center; gap: 4px; flex-grow: 1; padding: 8px 0; color: var(--secondary)">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"></path><path d="M4 12h16"></path><path d="M4 17h10"></path></svg>
+      <div style="font-size: 11px">Extrato</div>
+    </div>
+    <div style="display: flex; flex-direction: column; align-items: center; gap: 4px; flex-grow: 1; padding: 8px 0; color: var(--secondary)">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"></rect><path d="M3 10.5h18"></path></svg>
+      <div style="font-size: 11px">Cartões</div>
+    </div>
+    <div style="display: flex; flex-direction: column; align-items: center; gap: 4px; flex-grow: 1; padding: 8px 0; color: var(--secondary)">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19V9"></path><path d="M12 19V5"></path><path d="M19 19v-6"></path></svg>
+      <div style="font-size: 11px">Relatórios</div>
+    </div>
+    <div style="display: flex; flex-direction: column; align-items: center; gap: 4px; flex-grow: 1; padding: 8px 0; color: var(--secondary)">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"></path><path d="M4 12h16"></path><path d="M4 17h16"></path></svg>
+      <div style="font-size: 11px">Mais</div>
+    </div>
+  </div>
+
+</div>
+</x-dc>
+<script data-dc-script data-props='{"dark":{"editor":"boolean","default":false,"section":"Tema"}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { theme: this.props.dark ? 'dark' : '' };
+  }
+}
+</script>
+</body>
+</html>

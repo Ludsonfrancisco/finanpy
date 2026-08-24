@@ -283,3 +283,6 @@ pyrightconfig.json
 
 # Local Git worktrees
 /.worktrees/
+
+# Canvas de design gerado: 2 MB de runtime, re-semeado a partir dos .dc.html
+/.design/**/lar-finance-dashboard.html

@@ -5,6 +5,8 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 
+from categories.normalization import normalize_description
+
 
 class Category(models.Model):
     INCOME = 'income'
@@ -83,3 +85,77 @@ class Category(models.Model):
                 raise ValidationError(
                     {'user': 'Usuário sem associação ativa neste Lar.'}
                 )
+
+
+class CategoryRule(models.Model):
+    """A counterpart the household has already classified once.
+
+    The rule is taught by classifying, never managed as a separate chore, and it
+    only ever proposes a category for a new line — it never rewrites a
+    transaction someone already decided.
+    """
+
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name='category_rules',
+        verbose_name='usuário',
+    )
+    household = models.ForeignKey(
+        'households.Household',
+        on_delete=models.PROTECT,
+        related_name='category_rules',
+    )
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.PROTECT,
+        related_name='rules',
+        verbose_name='categoria',
+    )
+    pattern = models.CharField(max_length=255, verbose_name='trecho reconhecido')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'regra de categoria'
+        verbose_name_plural = 'regras de categoria'
+        ordering = ['pattern']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['household', 'pattern'],
+                name='unique_category_rule_per_household_pattern',
+            )
+        ]
+
+    def __str__(self):
+        return f'{self.pattern} → {self.category.name}'
+
+    def clean(self):
+        super().clean()
+        self.pattern = normalize_description(self.pattern)
+        if not self.pattern:
+            raise ValidationError(
+                {'pattern': 'Informe um trecho reconhecível da descrição.'}
+            )
+        if (
+            self.category_id
+            and self.household_id
+            and self.category.household_id != self.household_id
+        ):
+            raise ValidationError({'category': 'Categoria pertence a outro Lar.'})
+        if self.user_id and self.household_id:
+            from households.validators import has_active_household_membership
+
+            if not has_active_household_membership(
+                user_id=self.user_id,
+                household_id=self.household_id,
+            ):
+                raise ValidationError(
+                    {'user': 'Usuário sem associação ativa neste Lar.'}
+                )
+
+    def save(self, *args, **kwargs):
+        self.pattern = normalize_description(self.pattern)
+        super().save(*args, **kwargs)
