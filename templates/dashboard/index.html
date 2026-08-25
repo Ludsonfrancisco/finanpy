@@ -7,15 +7,24 @@
         class="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
   <div>
     <h1 class="text-3xl font-semibold tracking-tight text-lar-textPrimary">Visão do Lar</h1>
-    <p class="mt-1 text-sm text-lar-textSecondary">Saldo, compromissos e atividade recente em uma leitura.</p>
+    <p class="mt-1 text-sm text-lar-textSecondary">Quanto saiu, onde foi, e se está melhorando.</p>
   </div>
-  <a href="{% url 'transactions:import_ofx' %}"
-     class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-mineral/40 bg-mineral/15 px-4 py-2 text-sm font-semibold text-mineral-light transition hover:bg-mineral/25 hover:text-white focus:outline-none focus:ring-2 focus:ring-mineral-light focus:ring-offset-2 focus:ring-offset-lar-surface">
-    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-      <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-    </svg>
-    <span>Importar OFX</span>
-  </a>
+  <div class="flex flex-wrap items-center gap-2">
+    <a href="{% url 'transactions:classify' %}"
+       class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-champagne/40 bg-champagne/15 px-4 py-2 text-sm font-semibold text-champagne transition hover:bg-champagne/25 hover:text-white focus:outline-none focus:ring-2 focus:ring-champagne focus:ring-offset-2 focus:ring-offset-lar-surface">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M3 7h7l2 2.5h9V19H3z" />
+      </svg>
+      <span>Classificar</span>
+    </a>
+    <a href="{% url 'transactions:import_ofx' %}"
+       class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-mineral/40 bg-mineral/15 px-4 py-2 text-sm font-semibold text-mineral-light transition hover:bg-mineral/25 hover:text-white focus:outline-none focus:ring-2 focus:ring-mineral-light focus:ring-offset-2 focus:ring-offset-lar-surface">
+      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+      </svg>
+      <span>Importar OFX</span>
+    </a>
+  </div>
 </header>
 
 <nav data-dashboard-section="owner" aria-label="Responsável financeiro"
@@ -34,277 +43,211 @@
   </a>
 </nav>
 
-<section data-dashboard-section="position" aria-labelledby="position-title"
-         class="mb-5 overflow-hidden rounded-2xl border border-mineral/40 bg-lar-card p-6 lg:p-7">
-  <div class="flex flex-wrap items-center gap-2">
-    <p id="position-title" class="text-xs font-semibold uppercase tracking-[0.16em] text-mineral-light">Saldo Livre Real</p>
-    {% if overdue_bills_count > 0 %}
-      <span class="inline-flex items-center rounded-full border border-danger/30 bg-danger/20 px-2 py-0.5 text-[10px] font-semibold text-danger-light">
-        {{ overdue_bills_count }} conta{{ overdue_bills_count|pluralize }} em atraso
-      </span>
-    {% endif %}
+<section data-dashboard-section="spending" aria-labelledby="spending-title"
+         class="mb-6 rounded-2xl border border-lar-border bg-lar-card p-6 lg:p-7">
+  <div class="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
+    <div>
+      <p id="spending-title" class="text-sm font-medium text-lar-textSecondary">Vocês gastaram</p>
+      <p class="mt-2 text-4xl font-semibold tracking-tight tabular-nums text-lar-textPrimary lg:text-5xl">
+        R$&nbsp;{{ monthly_expenses|floatformat:"2g" }}
+      </p>
+      <p class="mt-2 max-w-xl text-sm leading-6 text-lar-textSecondary">
+        de R$&nbsp;{{ monthly_income|floatformat:"2g" }} que entraram.
+        {% if transfers_count %}
+          R$&nbsp;{{ transfers_total|floatformat:"2g" }} em transferências entre suas contas ficaram de fora.
+        {% endif %}
+      </p>
+    </div>
+    <div class="lg:text-right">
+      <p class="text-sm font-medium text-lar-textSecondary">Sobrou</p>
+      <p class="mt-2 text-3xl font-semibold tabular-nums {% if monthly_net >= 0 %}text-mineral-light{% else %}text-danger-light{% endif %}">
+        R$&nbsp;{{ monthly_net|floatformat:"2g" }}
+      </p>
+      <p class="mt-1 text-xs text-lar-textSecondary">{{ savings_rate }}% da renda</p>
+    </div>
   </div>
-  <p class="mt-3 text-4xl font-semibold tracking-tight tabular-nums lg:text-5xl {% if free_cash_balance >= 0 %}text-lar-textPrimary{% else %}text-danger-light{% endif %}">
-    R$&nbsp;{{ free_cash_balance|floatformat:"2g" }}
-  </p>
-  <p class="mt-3 max-w-2xl text-sm leading-6 text-lar-textSecondary">
-    Saldo em contas de R$&nbsp;{{ total_balance|floatformat:"2g" }}, descontando
-    R$&nbsp;{{ pending_bills_total|floatformat:"2g" }} em compromissos do mês.
-  </p>
+
+  <div class="mt-6" role="img"
+       aria-label="Gasto de R$ {{ monthly_expenses|floatformat:'2g' }} contra sobra de R$ {{ monthly_net|floatformat:'2g' }}">
+    <div class="flex h-3.5 overflow-hidden rounded-full bg-lar-border">
+      {% if monthly_income > 0 %}
+        <div class="bg-danger" style="width: {{ expense_share }}%"></div>
+        <div class="bg-mineral" style="width: {{ savings_rate }}%"></div>
+      {% endif %}
+    </div>
+    <div class="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-xs text-lar-textSecondary">
+      <span class="inline-flex items-center gap-1.5">
+        <span class="inline-block h-2 w-2 rounded-full bg-danger" aria-hidden="true"></span>
+        Gasto {{ expense_share }}%
+      </span>
+      <span class="inline-flex items-center gap-1.5">
+        <span class="inline-block h-2 w-2 rounded-full bg-mineral" aria-hidden="true"></span>
+        Sobra {{ savings_rate }}%
+      </span>
+    </div>
+  </div>
 </section>
 
-<section data-dashboard-section="commitments" aria-label="Resumo do mês"
-         class="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
-  <article class="rounded-2xl border border-lar-border bg-lar-card p-5">
-    <p class="text-xs font-semibold uppercase tracking-[0.14em] text-lar-textSecondary">Compromissos próximos</p>
-    <p class="mt-3 text-2xl font-semibold text-lar-textPrimary tabular-nums">R$&nbsp;{{ pending_bills_total|floatformat:"2g" }}</p>
-    <a href="{% url 'bills:list' %}" class="mt-4 inline-flex text-sm font-semibold text-mineral-light underline-offset-4 hover:underline focus:outline-none focus:ring-2 focus:ring-mineral-light">Ver contas fixas</a>
-  </article>
-  <article class="rounded-2xl border border-lar-border bg-lar-card p-5">
-    <p class="text-xs font-semibold uppercase tracking-[0.14em] text-lar-textSecondary">Gasto do mês</p>
-    <p class="mt-3 text-2xl font-semibold text-danger-light tabular-nums">R$&nbsp;{{ monthly_expenses|floatformat:"2g" }}</p>
-    <a href="{% url 'transactions:list' %}" class="mt-4 inline-flex text-sm font-semibold text-mineral-light underline-offset-4 hover:underline focus:outline-none focus:ring-2 focus:ring-mineral-light">Ver movimentações</a>
-  </article>
-</section>
-
-<section data-dashboard-section="recent" aria-labelledby="recent-title"
-         class="mb-8 overflow-hidden rounded-2xl border border-lar-border bg-lar-card">
-  <div class="flex items-center justify-between border-b border-lar-border px-5 py-4 sm:px-6 sm:py-5">
-    <h2 id="recent-title" class="text-lg font-semibold tracking-tight text-lar-textPrimary">Transações Recentes</h2>
-    <a href="{% url 'transactions:list' %}"
-       class="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-mineral-light underline-offset-4 hover:underline focus:outline-none focus:ring-2 focus:ring-mineral-light">
-      Ver tudo
-      <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
-      </svg>
+<section data-dashboard-section="where" aria-labelledby="where-title" class="mb-6">
+  <div class="mb-3 flex items-baseline justify-between gap-4">
+    <h2 id="where-title" class="text-xl font-semibold text-lar-textPrimary">Onde foi</h2>
+    <a href="{% url 'transactions:list' %}" class="text-xs font-semibold text-mineral-light hover:text-white focus:outline-none focus:ring-2 focus:ring-mineral-light">
+      Ver movimentações
     </a>
   </div>
-  <div class="overflow-x-auto">
-    {% if recent_transactions %}
-      <table class="w-full border-collapse text-left text-sm">
-        <thead class="bg-lar-surface text-[10px] font-semibold uppercase tracking-wider text-lar-textSecondary">
-          <tr>
-            <th class="px-5 py-3.5 sm:px-6">Data</th>
-            <th class="px-5 py-3.5 sm:px-6">Descrição</th>
-            <th class="px-5 py-3.5 sm:px-6">Conta</th>
-            <th class="px-5 py-3.5 text-right sm:px-6">Valor</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-lar-border">
-          {% for transaction in recent_transactions %}
-            <tr class="transition-colors hover:bg-lar-surface">
-              <td class="whitespace-nowrap px-5 py-4 text-xs font-medium text-lar-textSecondary sm:px-6">{{ transaction.date|date:"d M, Y" }}</td>
-              <td class="px-5 py-4 sm:px-6">
-                <div class="flex flex-col">
-                  <span class="mb-1 font-medium text-lar-textPrimary">{{ transaction.description }}</span>
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <span class="inline-flex items-center rounded-lg border border-lar-border bg-lar-surface px-2 py-0.5 text-[10px] font-semibold text-lar-textSecondary">{{ transaction.category.name }}</span>
-                    {% if transaction.financial_owner %}
-                      <span class="inline-flex items-center rounded-lg border border-mineral/20 bg-mineral/10 px-1.5 py-0.5 text-[9px] font-semibold text-mineral-light">{{ transaction.financial_owner.get_type_display }}</span>
-                    {% endif %}
-                  </div>
-                </div>
-              </td>
-              <td class="whitespace-nowrap px-5 py-4 text-xs font-medium text-lar-textSecondary sm:px-6">{{ transaction.account.name }}</td>
-              <td class="whitespace-nowrap px-5 py-4 text-right font-semibold tabular-nums sm:px-6">
-                {% if transaction.type == 'income' %}
-                  <span class="text-mineral-light">+ R$&nbsp;{{ transaction.amount|floatformat:"2g" }}</span>
-                {% else %}
-                  <span class="text-danger-light">- R$&nbsp;{{ transaction.amount|floatformat:"2g" }}</span>
-                {% endif %}
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    {% else %}
-      <div class="px-6 py-12 text-center">
-        <p class="text-sm text-lar-textSecondary">Nenhuma transação registrada ainda.</p>
-        <a href="{% url 'transactions:list' %}" class="mt-3 inline-flex text-sm font-semibold text-mineral-light underline-offset-4 hover:underline">Registrar movimentação</a>
+
+  {% if pending_count %}
+    <div class="mb-4 flex flex-col gap-3 rounded-2xl border border-champagne/40 bg-champagne/10 p-4 sm:flex-row sm:items-center">
+      <div class="flex-1">
+        <p class="text-sm font-semibold text-lar-textPrimary">
+          R$&nbsp;{{ pending_total|floatformat:"2g" }} sem categoria
+        </p>
+        <p class="mt-0.5 text-xs text-lar-textSecondary">
+          {{ pending_count }} lançamento{{ pending_count|pluralize }} esperando você decidir. Até lá, este mês não responde onde o dinheiro foi.
+        </p>
+      </div>
+      <a href="{% url 'transactions:classify' %}"
+         class="inline-flex min-h-11 items-center justify-center rounded-xl bg-mineral px-4 py-2 text-xs font-bold text-white transition hover:bg-mineral-hover focus:outline-none focus:ring-2 focus:ring-mineral-light">
+        Classificar agora
+      </a>
+    </div>
+  {% endif %}
+
+  {% if expenses_by_category %}
+    <ol class="overflow-hidden rounded-2xl border border-lar-border bg-lar-card">
+      {% for item in expenses_by_category %}
+        <li class="flex flex-col gap-2 border-b border-lar-border px-5 py-3.5 last:border-b-0 sm:flex-row sm:items-center sm:gap-4">
+          <span class="w-full text-sm font-medium text-lar-textPrimary sm:w-44 sm:shrink-0">{{ item.name }}</span>
+          <span class="h-2 flex-1 overflow-hidden rounded-full bg-lar-border">
+            <span class="block h-2 rounded-full bg-mineral" style="width: {{ item.percentage }}%"></span>
+          </span>
+          <span class="w-28 shrink-0 text-sm font-semibold tabular-nums text-lar-textPrimary sm:text-right">
+            R$&nbsp;{{ item.total|floatformat:"2g" }}
+          </span>
+          <span class="w-14 shrink-0 text-xs tabular-nums text-lar-textSecondary sm:text-right">{{ item.percentage }}%</span>
+        </li>
+      {% endfor %}
+    </ol>
+  {% else %}
+    <p class="rounded-2xl border border-lar-border bg-lar-card px-5 py-8 text-center text-sm text-lar-textSecondary">
+      Nenhuma despesa registrada neste mês.
+    </p>
+  {% endif %}
+</section>
+
+<section data-dashboard-section="trend" aria-labelledby="trend-title" class="mb-6">
+  <div class="mb-3 flex items-baseline justify-between gap-4">
+    <h2 id="trend-title" class="text-xl font-semibold text-lar-textPrimary">Está melhorando?</h2>
+    <span class="text-xs text-lar-textSecondary">sobra mensal</span>
+  </div>
+
+  {% if months_with_data > 1 %}
+    <div class="rounded-2xl border border-lar-border bg-lar-card p-5">
+      <ol class="grid grid-cols-3 gap-3 sm:grid-cols-6"
+          aria-label="Sobra mensal dos últimos seis meses">
+        {% for flow in monthly_flows %}
+          <li class="text-center">
+            <p class="text-xs font-semibold tabular-nums {% if flow.net >= 0 %}text-lar-textPrimary{% else %}text-danger-light{% endif %}">
+              R$&nbsp;{{ flow.net|floatformat:"2g" }}
+            </p>
+            <p class="mt-0.5 text-xs text-lar-textSecondary">{{ flow.label }}</p>
+          </li>
+        {% endfor %}
+      </ol>
+    </div>
+  {% else %}
+    <div class="flex flex-col gap-4 rounded-2xl border border-dashed border-lar-border p-5 sm:flex-row sm:items-center">
+      <div class="flex-1">
+        <p class="text-sm font-semibold text-lar-textPrimary">Um mês não vira tendência</p>
+        <p class="mt-1 text-xs leading-5 text-lar-textSecondary">
+          Só existe um mês de dados. Traga o próximo e esta seção passa a comparar de verdade, com taxa de poupança mês a mês.
+        </p>
+      </div>
+      <a href="{% url 'transactions:import_ofx' %}"
+         class="inline-flex min-h-11 items-center justify-center rounded-xl border border-lar-border px-4 py-2 text-xs font-semibold text-lar-textPrimary transition hover:bg-lar-surface focus:outline-none focus:ring-2 focus:ring-mineral-light">
+        Trazer mais um mês
+      </a>
+    </div>
+  {% endif %}
+</section>
+
+<section data-dashboard-section="commitments" aria-label="Apoio do mês"
+         class="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-3">
+  <article class="rounded-2xl border border-lar-border bg-lar-card p-5">
+    <p class="text-xs font-semibold uppercase tracking-[0.14em] text-lar-textSecondary">Saldo em contas</p>
+    <p class="mt-3 text-2xl font-semibold tabular-nums text-lar-textPrimary">R$&nbsp;{{ total_balance|floatformat:"2g" }}</p>
+    <div class="mt-3 border-t border-lar-border pt-3">
+      <p class="flex items-baseline justify-between gap-3 text-xs">
+        <span class="text-lar-textSecondary">Livre depois dos compromissos</span>
+        <span class="font-semibold tabular-nums {% if free_cash_balance >= 0 %}text-lar-textPrimary{% else %}text-danger-light{% endif %}">R$&nbsp;{{ free_cash_balance|floatformat:"2g" }}</span>
+      </p>
+      <p class="mt-1.5 flex items-baseline justify-between gap-3 text-xs">
+        <span class="text-lar-textSecondary">Compromissos do mês</span>
+        <span class="font-semibold tabular-nums text-lar-textPrimary">R$&nbsp;{{ pending_bills_total|floatformat:"2g" }}</span>
+      </p>
+      {% if overdue_bills_count > 0 %}
+        <p class="mt-2 text-xs font-semibold text-danger-light">
+          {{ overdue_bills_count }} conta{{ overdue_bills_count|pluralize }} em atraso
+        </p>
+      {% endif %}
+    </div>
+  </article>
+
+  <article class="rounded-2xl border border-lar-border bg-lar-card p-5">
+    <p class="text-xs font-semibold uppercase tracking-[0.14em] text-lar-textSecondary">Entre suas contas</p>
+    <p class="mt-3 text-2xl font-semibold tabular-nums text-lar-textPrimary">R$&nbsp;{{ transfers_total|floatformat:"2g" }}</p>
+    <p class="mt-2 text-xs leading-5 text-lar-textSecondary">
+      {% if transfers_count %}
+        {{ transfers_count }} lançamento{{ transfers_count|pluralize }} fora do total de gasto. O dinheiro só mudou de conta.
+      {% else %}
+        Nenhuma transferência entre contas classificada neste mês.
+      {% endif %}
+    </p>
+  </article>
+
+  <article class="rounded-2xl border border-lar-border bg-lar-card p-5">
+    <p class="text-xs font-semibold uppercase tracking-[0.14em] text-lar-textSecondary">Ritmo do mês</p>
+    <p class="mt-3 text-2xl font-semibold tabular-nums text-lar-textPrimary">R$&nbsp;{{ daily_burn_rate|floatformat:"2g" }}</p>
+    <p class="mt-2 text-xs leading-5 text-lar-textSecondary">por dia até o fim do mês, dentro dos tetos. {{ budget_status_label }}</p>
+    {% if largest_expense %}
+      <div class="mt-3 border-t border-lar-border pt-3">
+        <p class="text-xs text-lar-textSecondary">Maior gasto</p>
+        <p class="mt-1 truncate text-sm font-semibold text-lar-textPrimary">{{ largest_expense.description }}</p>
+        <p class="mt-0.5 text-xs tabular-nums text-lar-textSecondary">
+          R$&nbsp;{{ largest_expense.amount|floatformat:"2g" }} · {{ largest_expense.category.name }}
+        </p>
       </div>
     {% endif %}
-  </div>
-</section>
-
-<section data-dashboard-section="analytics" aria-label="Análises financeiras" class="space-y-8">
-  <article class="overflow-hidden rounded-2xl border border-lar-borderHover bg-lar-card p-6">
-    <div class="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-      <div>
-        <div class="flex flex-wrap items-center gap-2">
-          <h2 class="text-sm font-semibold text-lar-textPrimary">Gasto diário permitido</h2>
-          {% if total_budget > 0 %}
-            <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold {% if budget_status == 'danger' %}border border-danger/30 bg-danger/20 text-danger-light{% elif budget_status == 'warning' %}border border-champagne/30 bg-champagne/20 text-champagne{% else %}border border-mineral/30 bg-mineral/20 text-mineral-light{% endif %}">{{ budget_status_label }}</span>
-          {% endif %}
-        </div>
-        <div class="mt-2 flex flex-wrap items-baseline gap-2">
-          <p class="text-3xl font-semibold tracking-tight tabular-nums {% if is_over_budget %}text-danger-light{% else %}text-lar-textPrimary{% endif %}">R$&nbsp;{{ daily_burn_rate|floatformat:"2g" }}</p>
-          <span class="text-xs font-medium text-lar-textSecondary">por dia · {{ days_remaining }} dias restantes</span>
-        </div>
-        {% if total_budget > 0 %}
-          <p class="mt-2 text-xs leading-5 text-lar-textSecondary">Restam <strong class="text-lar-textPrimary">R$&nbsp;{{ budget_remaining|floatformat:"2g" }}</strong> de um teto de R$&nbsp;{{ total_budget|floatformat:"2g" }}; já foram usados R$&nbsp;{{ budgeted_expenses|floatformat:"2g" }}.</p>
-        {% else %}
-          <p class="mt-2 text-xs leading-5 text-lar-textSecondary">Nenhum teto de gastos foi configurado. <a href="{% url 'categories:list' %}" class="font-semibold text-mineral-light underline underline-offset-4 hover:text-white">Definir tetos nas categorias</a>.</p>
-        {% endif %}
-      </div>
-      {% if total_budget > 0 %}
-        <div class="w-full lg:w-80">
-          <div class="mb-2 flex items-center justify-between text-xs font-semibold">
-            <span class="text-lar-textSecondary">Consumo do teto</span>
-            <span class="tabular-nums {% if budget_status == 'danger' %}text-danger-light{% elif budget_status == 'warning' %}text-champagne{% else %}text-mineral-light{% endif %}">{{ budget_usage_pct }}%</span>
-          </div>
-          <div class="h-2.5 w-full overflow-hidden rounded-full border border-lar-border bg-lar-surface">
-            <div class="h-full rounded-full transition-all duration-700 {% if budget_status == 'danger' %}bg-danger{% elif budget_status == 'warning' %}bg-champagne{% else %}bg-mineral{% endif %}" style="width: {% if budget_usage_pct > 100 %}100{% else %}{{ budget_usage_pct }}{% endif %}%;"></div>
-          </div>
-          <div class="mt-1 flex items-center justify-between text-[10px] text-lar-textSecondary"><span>0%</span><span>50%</span><span>Meta: 100%</span></div>
-        </div>
-      {% endif %}
-    </div>
-  </article>
-
-  <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-    <article class="rounded-2xl border border-lar-border bg-lar-card p-5">
-      <p class="text-xs font-semibold text-lar-textSecondary">Patrimônio líquido</p>
-      <p class="mt-3 text-2xl font-semibold tracking-tight text-lar-textPrimary tabular-nums">R$&nbsp;{{ total_balance|floatformat:"2g" }}</p>
-      <p class="mt-1 text-xs text-lar-textSecondary">Consolidado em contas</p>
-    </article>
-    <article class="rounded-2xl border border-lar-border bg-lar-card p-5">
-      <p class="text-xs font-semibold text-mineral-light">Entradas</p>
-      <p class="mt-3 text-2xl font-semibold tracking-tight text-mineral-light tabular-nums">R$&nbsp;{{ monthly_income|floatformat:"2g" }}</p>
-      <p class="mt-1 text-xs text-lar-textSecondary">Receitas acumuladas</p>
-    </article>
-    <article class="rounded-2xl border border-lar-border bg-lar-card p-5">
-      <p class="text-xs font-semibold text-danger-light">Saídas</p>
-      <p class="mt-3 text-2xl font-semibold tracking-tight text-danger-light tabular-nums">R$&nbsp;{{ monthly_expenses|floatformat:"2g" }}</p>
-      <p class="mt-1 text-xs text-lar-textSecondary">Despesas no período</p>
-    </article>
-    <article class="rounded-2xl border border-lar-border bg-lar-card p-5">
-      <p class="text-xs font-semibold text-champagne">Poupança</p>
-      <p class="mt-3 text-2xl font-semibold tracking-tight text-champagne tabular-nums">{{ savings_rate }}%</p>
-      <p class="mt-1 text-xs text-lar-textSecondary">Saldo líquido: R$&nbsp;{{ monthly_net|floatformat:"2g" }}</p>
-    </article>
-  </div>
-
-  <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
-    <article class="flex flex-col rounded-2xl border border-lar-border bg-lar-card p-6">
-      <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h2 class="text-lg font-semibold tracking-tight text-lar-textPrimary">Fluxo mensal</h2>
-        <div class="flex items-center gap-4 text-xs">
-          <span class="flex items-center gap-1.5 font-semibold text-mineral-light"><span class="h-2.5 w-2.5 rounded-full bg-mineral"></span>Receitas</span>
-          <span class="flex items-center gap-1.5 font-semibold text-danger-light"><span class="h-2.5 w-2.5 rounded-full bg-danger"></span>Despesas</span>
-        </div>
-      </div>
-      <div class="relative h-64"><canvas id="monthlyFlowChart" aria-label="Fluxo mensal dos últimos seis meses"></canvas></div>
-    </article>
-
-    <article class="flex flex-col rounded-2xl border border-lar-border bg-lar-card p-6">
-      <div class="mb-4 flex items-center justify-between gap-3">
-        <h2 class="text-lg font-semibold tracking-tight text-lar-textPrimary">Despesas por categoria</h2>
-        <span class="text-xs text-lar-textSecondary">Mês atual</span>
-      </div>
-      {% if expenses_by_category %}
-        <div class="relative flex h-64 items-center justify-center"><canvas id="categoryDonutChart" aria-label="Distribuição das despesas por categoria"></canvas></div>
-      {% else %}
-        <div class="flex h-64 flex-col items-center justify-center text-lar-textSecondary"><p class="text-sm font-medium">Sem despesas registradas no mês.</p></div>
-      {% endif %}
-    </article>
-  </div>
-
-  <article class="overflow-hidden rounded-2xl border border-lar-border bg-lar-card">
-    <div class="flex items-center justify-between border-b border-lar-border px-5 py-4 sm:px-6 sm:py-5">
-      <div>
-        <h2 class="text-lg font-semibold tracking-tight text-lar-textPrimary">Maiores gastos</h2>
-        <p class="mt-0.5 text-xs text-lar-textSecondary">Distribuição e controle orçamentário</p>
-      </div>
-      <a href="{% url 'categories:list' %}" class="text-[10px] font-semibold uppercase tracking-wider text-mineral-light underline-offset-4 hover:underline">Ajustar tetos</a>
-    </div>
-    <div class="space-y-5 p-5 sm:p-6">
-      {% if expenses_by_category %}
-        {% for item in expenses_by_category %}
-          <div>
-            <div class="mb-1.5 flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-              <div class="flex min-w-0 items-center gap-2.5">
-                <span class="h-2.5 w-2.5 flex-shrink-0 rounded-full" style="background-color: {{ item.color }}"></span>
-                <span class="truncate text-xs font-semibold text-lar-textPrimary">{{ item.name }}</span>
-                {% if item.is_over_budget %}<span class="inline-flex items-center rounded-lg border border-danger/30 bg-danger/20 px-1.5 py-0.5 text-[9px] font-semibold text-danger-light">Acima do teto</span>{% endif %}
-              </div>
-              <div class="flex items-baseline gap-1 text-right">
-                <span class="text-xs font-semibold text-lar-textPrimary tabular-nums">R$&nbsp;{{ item.total|floatformat:"2g" }}</span>
-                {% if item.budget > 0 %}
-                  <span class="text-[10px] text-lar-textSecondary">/ R$&nbsp;{{ item.budget|floatformat:"2g" }}</span>
-                  <span class="ml-1 text-[10px] font-semibold {% if item.is_over_budget %}text-danger-light{% else %}text-champagne{% endif %}">({{ item.budget_percentage }}%)</span>
-                {% else %}
-                  <span class="ml-1 text-[10px] text-lar-textSecondary">({{ item.percentage }}%)</span>
-                {% endif %}
-              </div>
-            </div>
-            <div class="h-1.5 w-full overflow-hidden rounded-full bg-lar-surface">
-              <div class="h-full rounded-full transition-all duration-700 {% if item.is_over_budget %}bg-danger{% endif %}" style="{% if not item.is_over_budget %}background-color: {{ item.color }};{% endif %} width: {% if item.budget > 0 %}{% if item.budget_percentage > 100 %}100{% else %}{{ item.budget_percentage }}{% endif %}{% else %}{{ item.percentage }}{% endif %}%;"></div>
-            </div>
-          </div>
-        {% endfor %}
-      {% else %}
-        <p class="py-8 text-center text-xs text-lar-textSecondary">Sem despesas registradas.</p>
-      {% endif %}
-    </div>
   </article>
 </section>
-{% endblock %}
 
-{% block extra_scripts %}
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-    const larStyles = getComputedStyle(document.documentElement);
-    const chartColors = {
-        mineral: larStyles.getPropertyValue('--lar-color-mineral').trim(),
-        danger: larStyles.getPropertyValue('--lar-color-danger').trim(),
-        text: larStyles.getPropertyValue('--lar-color-text-secondary').trim(),
-        border: larStyles.getPropertyValue('--lar-color-border-default').trim(),
-    };
-
-    const flowCtx = document.getElementById('monthlyFlowChart');
-    if (flowCtx) {
-        const labels = {{ monthly_flows|safe }}.map(flow => flow.label);
-        const incomes = {{ monthly_flows|safe }}.map(flow => flow.income);
-        const expenses = {{ monthly_flows|safe }}.map(flow => flow.expense);
-        new Chart(flowCtx, {
-            type: 'bar',
-            data: { labels: labels, datasets: [
-                { label: 'Receitas', data: incomes, backgroundColor: chartColors.mineral, borderRadius: 6, barPercentage: 0.6 },
-                { label: 'Despesas', data: expenses, backgroundColor: chartColors.danger, borderRadius: 6, barPercentage: 0.6 }
-            ] },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: { legend: { display: false }, tooltip: { callbacks: { label: function(context) { return context.dataset.label + ': R$ ' + context.raw.toLocaleString('pt-BR', { minimumFractionDigits: 2 }); } } } },
-                scales: {
-                    x: { grid: { display: false }, ticks: { color: chartColors.text, font: { size: 11 } } },
-                    y: { grid: { color: chartColors.border }, ticks: { color: chartColors.text, font: { size: 10 }, callback: function(value) { return 'R$ ' + value; } } }
-                }
-            }
-        });
-    }
-
-    const donutCtx = document.getElementById('categoryDonutChart');
-    if (donutCtx) {
-        const catLabels = [{% for item in expenses_by_category %}"{{ item.name|escapejs }}",{% endfor %}];
-        const catTotals = [{% for item in expenses_by_category %}{{ item.total }},{% endfor %}];
-        const catColors = [{% for item in expenses_by_category %}"{{ item.color }}",{% endfor %}];
-        if (catLabels.length > 0) {
-            new Chart(donutCtx, {
-                type: 'doughnut',
-                data: { labels: catLabels, datasets: [{ data: catTotals, backgroundColor: catColors, borderWidth: 2, borderColor: chartColors.border }] },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    cutout: '70%',
-                    plugins: {
-                        legend: { position: 'bottom', labels: { color: chartColors.text, boxWidth: 12, padding: 16, font: { size: 11 } } },
-                        tooltip: { callbacks: { label: function(context) { return context.label + ': R$ ' + context.raw.toLocaleString('pt-BR', { minimumFractionDigits: 2 }); } } }
-                    }
-                }
-            });
-        }
-    }
-});
-</script>
+<section data-dashboard-section="recent" aria-labelledby="recent-title" class="mb-6">
+  <div class="mb-3 flex items-baseline justify-between gap-4">
+    <h2 id="recent-title" class="text-xl font-semibold text-lar-textPrimary">Movimentações recentes</h2>
+    <a href="{% url 'transactions:list' %}" class="text-xs font-semibold text-mineral-light hover:text-white focus:outline-none focus:ring-2 focus:ring-mineral-light">
+      Ver todas
+    </a>
+  </div>
+  {% if recent_transactions %}
+    <ol class="overflow-hidden rounded-2xl border border-lar-border bg-lar-card">
+      {% for movement in recent_transactions %}
+        <li class="flex items-center gap-4 border-b border-lar-border px-5 py-3 last:border-b-0">
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-sm font-medium text-lar-textPrimary">{{ movement.description }}</p>
+            <p class="mt-0.5 truncate text-xs text-lar-textSecondary">
+              {{ movement.date|date:"d/m" }} · {{ movement.account.name }} · {{ movement.category.name }}
+            </p>
+          </div>
+          <span class="shrink-0 text-sm font-semibold tabular-nums {% if movement.type == 'income' %}text-mineral-light{% else %}text-lar-textPrimary{% endif %}">
+            R$&nbsp;{{ movement.amount|floatformat:"2g" }}
+          </span>
+        </li>
+      {% endfor %}
+    </ol>
+  {% else %}
+    <p class="rounded-2xl border border-lar-border bg-lar-card px-5 py-8 text-center text-sm text-lar-textSecondary">
+      Nenhuma movimentação registrada ainda.
+    </p>
+  {% endif %}
+</section>
 {% endblock %}

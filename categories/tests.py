@@ -287,6 +287,56 @@ class NormalizeDescriptionTest(SimpleTestCase):
             normalize_description('  Açougue   Mix  '), 'ACOUGUE MIX'
         )
 
+    def test_cuts_a_prefix_separated_by_a_pipe(self):
+        """Open Finance brings four banks, and they do not agree on a separator."""
+        self.assertEqual(
+            normalize_description('Transferência enviada|LUDSON FRANCISCO'),
+            'LUDSON FRANCISCO',
+        )
+        self.assertEqual(
+            normalize_description('Compra no débito|EXTRABOM GLORIA'),
+            'EXTRABOM GLORIA',
+        )
+        self.assertEqual(
+            normalize_description('Transferência Recebida|ERICKA FERREIRA'),
+            'ERICKA FERREIRA',
+        )
+
+    def test_cuts_a_prefix_that_carries_no_separator_at_all(self):
+        self.assertEqual(
+            normalize_description('Pix recebido MARIANA PONTINI'), 'MARIANA PONTINI'
+        )
+        self.assertEqual(
+            normalize_description('Pix enviado JOAO ANTONIO'), 'JOAO ANTONIO'
+        )
+
+    def test_keeps_the_first_meaningful_part_of_a_doubled_prefix(self):
+        self.assertEqual(
+            normalize_description(
+                'Pagamento efetuado - Pagamento Fatura - BANCO ALGUM'
+            ),
+            'PAGAMENTO FATURA',
+        )
+
+    def test_drops_a_document_number_that_leads_the_counterpart(self):
+        self.assertEqual(
+            normalize_description('Transferência enviada|04.193.879/0001-96 MULTIDISPLAY LTDA'),
+            'MULTIDISPLAY LTDA',
+        )
+
+    def test_still_reads_the_nubank_shapes_it_already_knew(self):
+        self.assertEqual(
+            normalize_description('Compra no débito - EXTRABOM  GLORIA'),
+            'EXTRABOM GLORIA',
+        )
+        self.assertEqual(
+            normalize_description(
+                'Transferência enviada pelo Pix - MARIANA PONTINI CORREA '
+                '- •••.957.047-•• - BCO BRADESCO S.A. (0237)'
+            ),
+            'MARIANA PONTINI CORREA',
+        )
+
     def test_returns_empty_for_content_that_carries_no_name(self):
         for value in ('', '   ', 'Compra no débito - '):
             with self.subTest(value=value):

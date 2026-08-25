@@ -82,43 +82,35 @@ class PluggyClient:
     def accounts(self, *, item_id):
         return self._get('/accounts', {'itemId': item_id})['results']
 
-    def transactions_page(self, *, account_id, since=None, cursor=None):
-        """One page of /v2/transactions.
-
-        v1 answers 410 and says so: the endpoint is deprecated in favour of
-        /v2/transactions with cursor pagination. The cursor field names are
-        not documented publicly, so this returns the raw body until a real
-        response shows what to follow.
-        """
-        params = {'accountId': account_id}
-        if since is not None:
-            params['from'] = since.isoformat()
-        if cursor is not None:
-            params['cursor'] = cursor
-        return self._get('/v2/transactions', params)
-
     def transactions(self, *, account_id, since=None):
-        """Every transaction of one account, following the `next` cursor.
+        """Every transaction of one account, following the documented cursor.
 
-        `next` is a string. Whether it is an opaque cursor or a whole URL is
-        not documented, so both are handled rather than assumed.
+        `next` is not a bare token: it is the whole query string of the next
+        page, `after` cursor included. Following it verbatim avoids guessing
+        at names the API has already rejected twice.
         """
         results = []
-        cursor = None
+        body = self.transactions_page(account_id=account_id)
         for _ in range(MAX_PAGES):
-            if cursor and cursor.startswith('http'):
-                body = self._get_absolute(cursor)
-            else:
-                body = self.transactions_page(
-                    account_id=account_id, since=since, cursor=cursor
-                )
             results.extend(body.get('results') or [])
-            cursor = body.get('next')
-            if not cursor:
+            query = body.get('next')
+            if not query:
                 return results
+            body = self._get_query('/v2/transactions', query)
         raise PluggyRequestError(
             f'Pluggy devolveu mais de {MAX_PAGES} páginas.', status=0
         )
+
+    def transactions_page(self, *, account_id, after=None):
+        """One page of /v2/transactions.
+
+        No `from`: the API answers 400 "property from should not exist". The
+        date cutoff is applied where the transactions are read.
+        """
+        params = {'accountId': account_id}
+        if after is not None:
+            params['after'] = after
+        return self._get('/v2/transactions', params)
 
     def create_item(self, *, connector_id, parameters=None):
         """Ask Pluggy to open a connection. This has a real side effect."""
@@ -194,6 +186,12 @@ class PluggyClient:
             method='POST',
         )
         return self._read(request)
+
+    def _get_query(self, path, query):
+        """Follow a query string the API built, without re-encoding it."""
+        if not query.startswith('?'):
+            query = f'?{query}'
+        return self._get_absolute(f'{self._credentials.base_url}{path}{query}')
 
     def _get_absolute(self, url):
         request = urllib.request.Request(

@@ -250,6 +250,33 @@ class PullLinkedAccountTest(TestCase):
             .exists()
         )
 
+    def test_a_cutoff_holds_even_when_the_api_ignores_it(self):
+        """The `from` parameter was never observed working; the filter is local."""
+        client = FakeClient(
+            transactions=[
+                pluggy_transaction('tx-old', -10.00, 'Julho', date='2026-07-31'),
+                pluggy_transaction('tx-edge', -20.00, 'Primeiro', date='2026-08-01'),
+                pluggy_transaction('tx-new', -30.00, 'Agosto', date='2026-08-12'),
+            ]
+        )
+
+        written = pull_linked_account(
+            link=self.link,
+            user=self.user,
+            client=client,
+            since=datetime.date(2026, 8, 1),
+        )
+
+        self.assertEqual(written, 2)
+        self.assertEqual(
+            sorted(
+                Transaction.objects.filter(household=self.household).values_list(
+                    'description', flat=True
+                )
+            ),
+            ['Agosto', 'Primeiro'],
+        )
+
     def test_an_untracked_account_is_left_alone(self):
         self.link.is_tracked = False
         self.link.save()

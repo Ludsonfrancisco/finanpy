@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db.models import Sum
+from django.db.models.functions import TruncMonth
 from django.shortcuts import redirect
 from django.utils import timezone
 from django.views import View
@@ -10,6 +11,7 @@ from django.views.generic import TemplateView
 
 from accounts.models import Account
 from bills.services import get_bills_dashboard_metrics
+from categories.defaults import PENDING_CATEGORY_NAME
 from categories.models import Category
 from households.mixins import HouseholdContextMixin
 from households.models import FinancialOwner
@@ -186,6 +188,39 @@ class DashboardView(LoginRequiredMixin, HouseholdContextMixin, TemplateView):
             base_tx_qs.select_related('account', 'category', 'financial_owner')[:10]
         )
 
+        # Direction A answers three questions in order, so the panel needs the
+        # two things that explain its headline number: what is still waiting
+        # for a decision, and what only moved between the household's own
+        # accounts and therefore is not spending at all.
+        pending_qs = monthly_qs.filter(
+            type=Transaction.EXPENSE, category__name=PENDING_CATEGORY_NAME
+        )
+        pending_total = pending_qs.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+        pending_count = pending_qs.count()
+
+        transfers_qs = base_tx_qs.filter(
+            date__year=today.year,
+            date__month=today.month,
+            category__is_transfer=True,
+        )
+        transfers_total = (
+            transfers_qs.aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
+        )
+        transfers_count = transfers_qs.count()
+
+        largest_expense = (
+            monthly_qs.filter(type=Transaction.EXPENSE)
+            .select_related('category')
+            .order_by('-amount')
+            .first()
+        )
+        months_with_data = (
+            base_tx_qs.annotate(period=TruncMonth('date'))
+            .values('period')
+            .distinct()
+            .count()
+        )
+
         bills_metrics = get_bills_dashboard_metrics(household, today.month, today.year, selected_owner)
 
         context['total_balance'] = total_balance
@@ -203,6 +238,15 @@ class DashboardView(LoginRequiredMixin, HouseholdContextMixin, TemplateView):
         context['recent_transactions'] = recent_transactions
         context['financial_owners'] = financial_owners
         context['owner_filter'] = owner_filter
+        # The bar reads as a whole: what left plus what stayed. Deriving the
+        # spent share from the saved one keeps the two halves adding to 100.
+        context['expense_share'] = round(max(0.0, 100.0 - savings_rate), 1)
+        context['pending_total'] = pending_total
+        context['pending_count'] = pending_count
+        context['transfers_total'] = transfers_total
+        context['transfers_count'] = transfers_count
+        context['largest_expense'] = largest_expense
+        context['months_with_data'] = months_with_data
         context['selected_owner'] = selected_owner
 
         # Contexto do Módulo Ano da Seca

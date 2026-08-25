@@ -107,6 +107,10 @@ def pull_linked_account(*, link, user, client, since=None):
         external_id = entry.get('id')
         if not external_id:
             continue
+        posted_on = _civil_date(entry.get('date'))
+        # The API refuses a `from` parameter outright, so the cutoff lives here.
+        if since is not None and posted_on < since:
+            continue
         if SourceReference.objects.filter(
             account=link.account, provider=PROVIDER, external_id=external_id
         ).exists():
@@ -137,7 +141,7 @@ def pull_linked_account(*, link, user, client, since=None):
             category=category,
             description=description,
             amount=abs(amount),
-            date=_civil_date(entry.get('date')),
+            date=posted_on,
             type=kind,
         )
         ledger.full_clean()

@@ -1,3 +1,5 @@
+from datetime import date
+
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
@@ -26,6 +28,11 @@ class Command(BaseCommand):
         parser.add_argument(
             '--household', type=int, default=None, help='Id do Lar.'
         )
+        parser.add_argument(
+            '--since',
+            default=None,
+            help='Só lançamentos desta data em diante, AAAA-MM-DD.',
+        )
 
     def handle(self, *args, **options):
         try:
@@ -34,11 +41,17 @@ class Command(BaseCommand):
             raise CommandError(str(error)) from None
 
         household, user = self._household(options['household'])
+        try:
+            since = date.fromisoformat(options['since']) if options['since'] else None
+        except ValueError:
+            raise CommandError('--since precisa ser AAAA-MM-DD.') from None
         client = PluggyClient(credentials)
 
         try:
             with transaction.atomic():
-                report = self._run(client, household, user, options['items'])
+                report = self._run(
+                    client, household, user, options['items'], since
+                )
                 if not options['write']:
                     raise Rollback
         except Rollback:
@@ -54,7 +67,7 @@ class Command(BaseCommand):
         else:
             self.stdout.write('Ensaio: nada foi gravado. Use --write para valer.')
 
-    def _run(self, client, household, user, item_ids):
+    def _run(self, client, household, user, item_ids, since=None):
         report = []
         total = 0
         for item_id in item_ids:
@@ -68,7 +81,9 @@ class Command(BaseCommand):
                         f'  {link.pluggy_subtype} desligada, nada trazido'
                     )
                     continue
-                written = pull_linked_account(link=link, user=user, client=client)
+                written = pull_linked_account(
+                    link=link, user=user, client=client, since=since
+                )
                 total += written
                 report.append(f'  {link.pluggy_subtype} lançamentos={written}')
         report.append('')

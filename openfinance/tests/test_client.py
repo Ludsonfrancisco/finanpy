@@ -151,7 +151,7 @@ class PluggyClientTest(SimpleTestCase):
             self.assertIn('accountId=synthetic-account', request.path)
             self.assertEqual(body['results'][0]['id'], 'synthetic-transaction')
 
-    def test_passes_the_cursor_along_when_it_has_one(self):
+    def test_passes_the_after_cursor_the_api_accepts(self):
         routes = {
             ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
             ('GET', '/v2/transactions'): json_route({'results': []}),
@@ -160,39 +160,25 @@ class PluggyClientTest(SimpleTestCase):
             client = self._client(server)
 
             client.transactions_page(
-                account_id='synthetic-account', cursor='synthetic-cursor'
+                account_id='synthetic-account', after='synthetic-after'
             )
 
             request = [
                 r for r in server.requests if r.path.startswith('/v2/transactions')
             ][0]
-            self.assertIn('cursor=synthetic-cursor', request.path)
+            self.assertIn('after=synthetic-after', request.path)
+            self.assertNotIn('cursor=', request.path)
 
-    def test_follows_the_next_cursor_to_the_last_page(self):
+    def test_follows_the_query_string_the_api_hands_back(self):
+        """`next` is the whole query string of the next page, not a bare token."""
+
         def paged(server, request):
-            if 'cursor=synthetic-cursor' in request.path:
-                return {'results': [{'id': 'tx-2'}], 'next': None}, 200
-            return {'results': [{'id': 'tx-1'}], 'next': 'synthetic-cursor'}, 200
-
-        routes = {
-            ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
-            ('GET', '/v2/transactions'): paged,
-        }
-        with FakePluggyServer(routes) as server:
-            client = self._client(server)
-
-            found = client.transactions(account_id='synthetic-account')
-
-            self.assertEqual([item['id'] for item in found], ['tx-1', 'tx-2'])
-
-    def test_follows_a_next_that_arrives_as_a_whole_url(self):
-        def paged(server, request):
-            if 'cursor' in request.path or '/page-2' in request.path:
+            if 'after=' in request.path:
                 return {'results': [{'id': 'tx-2'}], 'next': None}, 200
             return (
                 {
                     'results': [{'id': 'tx-1'}],
-                    'next': f'{server.base_url}/v2/transactions/page-2',
+                    'next': '?accountId=synthetic-account&after=opaque%3D%3D',
                 },
                 200,
             )
@@ -200,16 +186,33 @@ class PluggyClientTest(SimpleTestCase):
         routes = {
             ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
             ('GET', '/v2/transactions'): paged,
-            ('GET', '/v2/transactions/page-2'): json_route(
-                {'results': [{'id': 'tx-2'}], 'next': None}
-            ),
         }
         with FakePluggyServer(routes) as server:
             client = self._client(server)
 
             found = client.transactions(account_id='synthetic-account')
 
+            followed = [
+                r for r in server.requests if 'after=' in r.path
+            ][0]
             self.assertEqual([item['id'] for item in found], ['tx-1', 'tx-2'])
+            self.assertIn('after=opaque%3D%3D', followed.path)
+
+    def test_never_sends_a_from_parameter_the_api_rejects(self):
+        """/v2/transactions answers 400 "property from should not exist"."""
+        routes = {
+            ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
+            ('GET', '/v2/transactions'): json_route({'results': []}),
+        }
+        with FakePluggyServer(routes) as server:
+            client = self._client(server)
+
+            client.transactions_page(account_id='synthetic-account')
+
+            request = [
+                r for r in server.requests if r.path.startswith('/v2/transactions')
+            ][0]
+            self.assertNotIn('from=', request.path)
 
     def test_credentials_come_from_the_environment_and_never_from_code(self):
         with self.settings():
