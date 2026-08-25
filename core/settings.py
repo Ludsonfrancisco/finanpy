@@ -78,6 +78,7 @@ INSTALLED_APPS = [
     'sync.apps.SyncConfig',
     'bills',
     'cards',
+    'openfinance',
 ]
 
 MIDDLEWARE = [
