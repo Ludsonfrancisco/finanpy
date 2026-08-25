@@ -1,0 +1,14 @@
+title = "Lar Finance"
+
+# The default rule set stays on. This adds one narrow exception, not a
+# loophole: the literal below is a fixture in the Pluggy client tests, matched
+# by the generic-api-key rule because the field it feeds is named `apiKey`.
+# The allowlist is the value itself, so no real credential can hide behind it.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Chave sintética dos testes do cliente Pluggy"
+regexes = [
+  '''synthetic-api-key-\d+''',
+]
