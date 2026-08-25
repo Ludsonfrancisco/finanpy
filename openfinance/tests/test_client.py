@@ -103,6 +103,25 @@ class PluggyClientTest(SimpleTestCase):
 
             self.assertEqual(raised.exception.status, 500)
 
+    def test_an_error_body_explains_itself_without_leaking_data(self):
+        routes = {
+            ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
+            ('GET', '/v2/transactions'): json_route(
+                {'code': 410, 'message': 'This resource is no longer available'},
+                status=410,
+            ),
+        }
+        with FakePluggyServer(routes) as server:
+            client = self._client(server)
+
+            with self.assertRaises(PluggyRequestError) as raised:
+                client.transactions_page(account_id='synthetic-account')
+
+            self.assertEqual(raised.exception.status, 410)
+            self.assertEqual(raised.exception.code, 410)
+            self.assertIn('no longer available', str(raised.exception))
+            self.assertNotIn(SECRET, str(raised.exception))
+
     def test_reads_the_accounts_of_one_item(self):
         with self._server() as server:
             client = self._client(server)
@@ -113,46 +132,84 @@ class PluggyClientTest(SimpleTestCase):
             self.assertIn('itemId=synthetic-item', request.path)
             self.assertEqual(accounts[0]['id'], 'synthetic-account')
 
-    def test_reads_the_transactions_of_one_account(self):
-        with self._server() as server:
+    def test_asks_the_v2_endpoint_for_transactions(self):
+        """v1 answers 410 and names its replacement; this follows what it said."""
+        routes = {
+            ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
+            ('GET', '/v2/transactions'): json_route(
+                {'results': [{'id': 'synthetic-transaction'}]}
+            ),
+        }
+        with FakePluggyServer(routes) as server:
             client = self._client(server)
 
-            found = client.transactions(account_id='synthetic-account')
+            body = client.transactions_page(account_id='synthetic-account')
 
             request = [
-                r for r in server.requests if r.path.startswith('/transactions')
+                r for r in server.requests if r.path.startswith('/v2/transactions')
             ][0]
             self.assertIn('accountId=synthetic-account', request.path)
-            self.assertEqual(found[0]['id'], 'synthetic-transaction')
+            self.assertEqual(body['results'][0]['id'], 'synthetic-transaction')
 
-    def test_follows_every_page_of_transactions(self):
+    def test_passes_the_cursor_along_when_it_has_one(self):
+        routes = {
+            ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
+            ('GET', '/v2/transactions'): json_route({'results': []}),
+        }
+        with FakePluggyServer(routes) as server:
+            client = self._client(server)
+
+            client.transactions_page(
+                account_id='synthetic-account', cursor='synthetic-cursor'
+            )
+
+            request = [
+                r for r in server.requests if r.path.startswith('/v2/transactions')
+            ][0]
+            self.assertIn('cursor=synthetic-cursor', request.path)
+
+    def test_follows_the_next_cursor_to_the_last_page(self):
         def paged(server, request):
-            page = 2 if 'page=2' in request.path else 1
-            if page == 1:
-                return {
-                    'results': [{'id': 'synthetic-transaction-1'}],
-                    'page': 1,
-                    'totalPages': 2,
-                }, 200
-            return {
-                'results': [{'id': 'synthetic-transaction-2'}],
-                'page': 2,
-                'totalPages': 2,
-            }, 200
+            if 'cursor=synthetic-cursor' in request.path:
+                return {'results': [{'id': 'tx-2'}], 'next': None}, 200
+            return {'results': [{'id': 'tx-1'}], 'next': 'synthetic-cursor'}, 200
 
         routes = {
             ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
-            ('GET', '/transactions'): paged,
+            ('GET', '/v2/transactions'): paged,
         }
         with FakePluggyServer(routes) as server:
             client = self._client(server)
 
             found = client.transactions(account_id='synthetic-account')
 
-            self.assertEqual(
-                [item['id'] for item in found],
-                ['synthetic-transaction-1', 'synthetic-transaction-2'],
+            self.assertEqual([item['id'] for item in found], ['tx-1', 'tx-2'])
+
+    def test_follows_a_next_that_arrives_as_a_whole_url(self):
+        def paged(server, request):
+            if 'cursor' in request.path or '/page-2' in request.path:
+                return {'results': [{'id': 'tx-2'}], 'next': None}, 200
+            return (
+                {
+                    'results': [{'id': 'tx-1'}],
+                    'next': f'{server.base_url}/v2/transactions/page-2',
+                },
+                200,
             )
+
+        routes = {
+            ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
+            ('GET', '/v2/transactions'): paged,
+            ('GET', '/v2/transactions/page-2'): json_route(
+                {'results': [{'id': 'tx-2'}], 'next': None}
+            ),
+        }
+        with FakePluggyServer(routes) as server:
+            client = self._client(server)
+
+            found = client.transactions(account_id='synthetic-account')
+
+            self.assertEqual([item['id'] for item in found], ['tx-1', 'tx-2'])
 
     def test_credentials_come_from_the_environment_and_never_from_code(self):
         with self.settings():
@@ -184,6 +241,66 @@ class PluggyClientTest(SimpleTestCase):
         )
 
         self.assertNotIn(SECRET, repr(credentials))
+
+    def test_opens_a_connection_and_returns_the_item(self):
+        """Envelope modelled on a real POST /items response, not on a guess."""
+        observed = {
+            'id': 'synthetic-item-id',
+            'status': 'UPDATING',
+            'executionStatus': 'CREATED',
+            'parameter': None,
+            'userAction': None,
+            'oauthRedirectUri': None,
+            'error': None,
+            'connector': {'id': 200, 'name': 'MeuPluggy', 'oauth': True},
+            'products': ['ACCOUNTS', 'TRANSACTIONS'],
+        }
+        captured = {}
+
+        def create(server, request):
+            captured['body'] = server.requests[-1].body
+            return observed, 200
+
+        routes = {
+            ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
+            ('POST', '/items'): create,
+        }
+        with FakePluggyServer(routes) as server:
+            client = self._client(server)
+
+            item = client.create_item(connector_id=200)
+
+            self.assertEqual(item['id'], 'synthetic-item-id')
+            self.assertEqual(json.loads(captured['body'])['connectorId'], 200)
+
+    def test_creating_an_item_carries_the_key_and_not_the_secret(self):
+        routes = {
+            ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
+            ('POST', '/items'): json_route({'id': 'synthetic-item-id'}),
+        }
+        with FakePluggyServer(routes) as server:
+            client = self._client(server)
+
+            client.create_item(connector_id=200)
+
+            created = [r for r in server.requests if r.path == '/items'][0]
+            self.assertEqual(created.headers[API_KEY_HEADER], 'synthetic-api-key-1')
+            self.assertNotIn(SECRET, created.body)
+
+    def test_lists_connectors(self):
+        routes = {
+            ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
+            ('GET', '/connectors'): json_route(
+                {'results': [{'id': 200, 'name': 'Meu Pluggy'}], 'page': 1,
+                 'totalPages': 1}
+            ),
+        }
+        with FakePluggyServer(routes) as server:
+            client = self._client(server)
+
+            found = client.connectors()
+
+            self.assertEqual(found[0]['id'], 200)
 
     def _server(self):
         def auth(server, request):

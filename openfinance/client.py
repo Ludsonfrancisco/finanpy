@@ -36,11 +36,17 @@ class PluggyAuthError(PluggyError):
 
 
 class PluggyRequestError(PluggyError):
-    """Raised when a data request fails. Carries status, never a payload."""
+    """Raised when a data request fails.
 
-    def __init__(self, message, *, status):
+    Carries the status and, when the API sends one, its own error code and
+    message. Those are diagnostics about the request, not the caller's data —
+    and without them a bare status number leaves you guessing.
+    """
+
+    def __init__(self, message, *, status, code=None):
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -76,11 +82,53 @@ class PluggyClient:
     def accounts(self, *, item_id):
         return self._get('/accounts', {'itemId': item_id})['results']
 
-    def transactions(self, *, account_id, since=None):
+    def transactions_page(self, *, account_id, since=None, cursor=None):
+        """One page of /v2/transactions.
+
+        v1 answers 410 and says so: the endpoint is deprecated in favour of
+        /v2/transactions with cursor pagination. The cursor field names are
+        not documented publicly, so this returns the raw body until a real
+        response shows what to follow.
+        """
         params = {'accountId': account_id}
         if since is not None:
             params['from'] = since.isoformat()
-        return self._paged('/transactions', params)
+        if cursor is not None:
+            params['cursor'] = cursor
+        return self._get('/v2/transactions', params)
+
+    def transactions(self, *, account_id, since=None):
+        """Every transaction of one account, following the `next` cursor.
+
+        `next` is a string. Whether it is an opaque cursor or a whole URL is
+        not documented, so both are handled rather than assumed.
+        """
+        results = []
+        cursor = None
+        for _ in range(MAX_PAGES):
+            if cursor and cursor.startswith('http'):
+                body = self._get_absolute(cursor)
+            else:
+                body = self.transactions_page(
+                    account_id=account_id, since=since, cursor=cursor
+                )
+            results.extend(body.get('results') or [])
+            cursor = body.get('next')
+            if not cursor:
+                return results
+        raise PluggyRequestError(
+            f'Pluggy devolveu mais de {MAX_PAGES} páginas.', status=0
+        )
+
+    def create_item(self, *, connector_id, parameters=None):
+        """Ask Pluggy to open a connection. This has a real side effect."""
+        return self._post(
+            '/items',
+            {'connectorId': connector_id, 'parameters': parameters or {}},
+        )
+
+    def connectors(self):
+        return self._paged('/connectors', {})
 
     def item(self, *, item_id):
         return self._get(f'/items/{urllib.parse.quote(item_id)}', None)
@@ -134,6 +182,27 @@ class PluggyClient:
             f'Pluggy devolveu mais de {MAX_PAGES} páginas.', status=0
         )
 
+    def _post(self, path, payload):
+        request = urllib.request.Request(
+            f'{self._credentials.base_url}{path}',
+            data=json.dumps(payload).encode('utf-8'),
+            headers={
+                API_KEY_HEADER: self.api_key(),
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+            },
+            method='POST',
+        )
+        return self._read(request)
+
+    def _get_absolute(self, url):
+        request = urllib.request.Request(
+            url,
+            headers={API_KEY_HEADER: self.api_key(), 'Accept': 'application/json'},
+            method='GET',
+        )
+        return self._read(request)
+
     def _get(self, path, params):
         url = f'{self._credentials.base_url}{path}'
         if params:
@@ -150,8 +219,11 @@ class PluggyClient:
             with self._opener(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
                 raw = response.read()
         except urllib.error.HTTPError as error:
+            detail = _error_detail(error)
             raise PluggyRequestError(
-                f'Pluggy respondeu HTTP {error.code}.', status=error.code
+                f'Pluggy respondeu HTTP {error.code}.{detail["suffix"]}',
+                status=error.code,
+                code=detail['code'],
             ) from None
         except urllib.error.URLError as error:
             raise PluggyError(
@@ -164,3 +236,18 @@ class PluggyClient:
             raise PluggyRequestError(
                 'Pluggy devolveu um corpo que não é JSON.', status=0
             ) from None
+
+
+def _error_detail(error):
+    """Read only the API's own code and message out of an error body."""
+    try:
+        body = json.loads(error.read().decode('utf-8'))
+    except Exception:  # noqa: BLE001 - a broken error body must not mask the status
+        return {'code': None, 'suffix': ''}
+    if not isinstance(body, dict):
+        return {'code': None, 'suffix': ''}
+    code = body.get('code')
+    message = str(body.get('message') or '')[:200]
+    parts = [part for part in (f'code={code}' if code else '', message) if part]
+    return {'code': code, 'suffix': f' {" ".join(parts)}' if parts else ''}
+

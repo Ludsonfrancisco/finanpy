@@ -1,5 +1,8 @@
 from dataclasses import dataclass
 
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+
 from categories.models import Category
 
 
@@ -62,3 +65,42 @@ def ensure_default_categories(*, household, user):
         category.save()
         created.append(spec.name)
     return created
+
+
+PENDING_CATEGORY_NAME = 'Não categorizado'
+
+
+def ensure_pending_category(*, household, user, transaction_type):
+    """The bucket a line waits in until a person decides where it belongs.
+
+    Two ingestions need it — OFX files and Open Finance — so it lives here
+    rather than privately inside one of them.
+    """
+    existing = Category.objects.filter(
+        household=household,
+        name=PENDING_CATEGORY_NAME,
+        type=transaction_type,
+    ).first()
+    if existing is not None:
+        return existing
+    try:
+        with transaction.atomic():
+            category = Category(
+                user=user,
+                household=household,
+                name=PENDING_CATEGORY_NAME,
+                type=transaction_type,
+            )
+            category.full_clean()
+            category.save()
+            return category
+    except (IntegrityError, ValidationError):
+        found = Category.objects.filter(
+            household=household,
+            name=PENDING_CATEGORY_NAME,
+            type=transaction_type,
+        ).first()
+        if found is None:
+            raise
+        return found
+

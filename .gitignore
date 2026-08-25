@@ -286,3 +286,6 @@ pyrightconfig.json
 
 # Canvas de design gerado: 2 MB de runtime, re-semeado a partir dos .dc.html
 /.design/**/lar-finance-dashboard.html
+
+# Relatório temporário do vínculo Pluggy: carrega token de autorização
+pluggy-link*.txt

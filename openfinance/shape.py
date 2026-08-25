@@ -30,3 +30,17 @@ def describe(value, *, name='response', depth=0):
             lines.extend(describe(value[0], name='item', depth=depth + 1))
         return lines
     return [f'{prefix}{name}: {type(value).__name__}']
+
+
+def collect_urls(value):
+    """Collect anything that looks like a link the owner has to open."""
+    found = set()
+    if isinstance(value, str) and value.startswith('http'):
+        found.add(value)
+    elif isinstance(value, dict):
+        for nested in value.values():
+            found |= collect_urls(nested)
+    elif isinstance(value, (list, tuple)):
+        for nested in value:
+            found |= collect_urls(nested)
+    return found
