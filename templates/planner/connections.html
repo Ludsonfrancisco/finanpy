@@ -31,13 +31,32 @@
           <span class="p-status-open">Aguardando chave no EasyPanel</span>
         {% endif %}
       </div>
-      <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55; margin-bottom:12px;">
+      <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55; margin-bottom:10px;">
         {{ pluggy_self_items }} conexão{{ pluggy_self_items|pluralize:"ões" }} vinculada{{ pluggy_self_items|pluralize }} a este perfil.
       </p>
-      <form method="post" action="{% url 'planner:sync_cards' %}">
+      {% if pluggy_self_list %}
+        <ul style="list-style:none; margin-bottom:12px; display:flex; flex-direction:column; gap:6px;">
+          {% for item in pluggy_self_list %}
+            <li style="font-size:12px; padding:6px 9px; border-radius:8px; background:rgba(30,29,26,0.04); display:flex; justify-content:space-between; gap:8px;">
+              <span><strong>{{ item.connector_name }}</strong> <code style="color:var(--p-ink-muted);">{{ item.item_id|slice:":8" }}</code></span>
+              <span style="color:var(--p-ink-muted);">{% if item.last_synced_at %}{{ item.last_synced_at|date:"d/m H:i" }}{% else %}Pendente{% endif %}</span>
+            </li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+      <form method="post" action="{% url 'planner:connect_pluggy_items' %}" style="margin-bottom:10px;">
         {% csrf_token %}
         <input type="hidden" name="profile" value="self">
-        <button type="submit" class="p-btn-ghost">Sincronizar agora</button>
+        <label for="id_self_item_ids" style="display:block; font-size:11.5px; font-weight:600; color:var(--p-ink-muted); margin-bottom:5px;">
+          Vincular novos Item IDs (um por linha ou separados por vírgula)
+        </label>
+        <textarea id="id_self_item_ids" name="item_ids" rows="2"
+                  placeholder="Cole um ou mais Item IDs da Pluggy"
+                  style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--p-border); background:#ffffff; color:var(--p-ink); font-size:12.5px; font-family:ui-monospace,SFMono-Regular,monospace; resize:vertical; margin-bottom:8px;"></textarea>
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <button type="submit" class="p-btn-primary">Conectar e sincronizar</button>
+          <button type="submit" formaction="{% url 'planner:sync_cards' %}" class="p-btn-ghost">Sincronizar agora</button>
+        </div>
       </form>
     </div>
 
@@ -53,13 +72,32 @@
           <span class="p-status-open">Aguardando chave no EasyPanel</span>
         {% endif %}
       </div>
-      <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55; margin-bottom:12px;">
+      <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55; margin-bottom:10px;">
         {{ pluggy_spouse_items }} conexão{{ pluggy_spouse_items|pluralize:"ões" }} vinculada{{ pluggy_spouse_items|pluralize }} a este perfil.
       </p>
-      <form method="post" action="{% url 'planner:sync_cards' %}">
+      {% if pluggy_spouse_list %}
+        <ul style="list-style:none; margin-bottom:12px; display:flex; flex-direction:column; gap:6px;">
+          {% for item in pluggy_spouse_list %}
+            <li style="font-size:12px; padding:6px 9px; border-radius:8px; background:rgba(30,29,26,0.04); display:flex; justify-content:space-between; gap:8px;">
+              <span><strong>{{ item.connector_name }}</strong> <code style="color:var(--p-ink-muted);">{{ item.item_id|slice:":8" }}</code></span>
+              <span style="color:var(--p-ink-muted);">{% if item.last_synced_at %}{{ item.last_synced_at|date:"d/m H:i" }}{% else %}Pendente{% endif %}</span>
+            </li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+      <form method="post" action="{% url 'planner:connect_pluggy_items' %}" style="margin-bottom:10px;">
         {% csrf_token %}
         <input type="hidden" name="profile" value="spouse">
-        <button type="submit" class="p-btn-ghost">Sincronizar agora</button>
+        <label for="id_spouse_item_ids" style="display:block; font-size:11.5px; font-weight:600; color:var(--p-ink-muted); margin-bottom:5px;">
+          Vincular novos Item IDs (um por linha ou separados por vírgula)
+        </label>
+        <textarea id="id_spouse_item_ids" name="item_ids" rows="2"
+                  placeholder="Cole um ou mais Item IDs da Pluggy"
+                  style="width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--p-border); background:#ffffff; color:var(--p-ink); font-size:12.5px; font-family:ui-monospace,SFMono-Regular,monospace; resize:vertical; margin-bottom:8px;"></textarea>
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <button type="submit" class="p-btn-primary">Conectar e sincronizar</button>
+          <button type="submit" formaction="{% url 'planner:sync_cards' %}" class="p-btn-ghost">Sincronizar agora</button>
+        </div>
       </form>
     </div>
   </div>

@@ -474,3 +474,68 @@ class PlannerIntegrationTest(TestCase):
         self.assertIn(telegram.status_code, {403, 503})
         whatsapp = self.client.get('/ai/webhooks/whatsapp/')
         self.assertNotEqual(whatsapp.status_code, 404)
+
+    def test_connect_pluggy_items_requires_login_and_validates_payload(self):
+        url = reverse('planner:connect_pluggy_items')
+        unauth = self.client.post(url, {'profile': 'self', 'item_ids': 'item-12345678'})
+        self.assertEqual(unauth.status_code, 302)
+        self.assertIn('/login/', unauth.url)
+
+        self.client.force_login(self.user)
+        empty_resp = self.client.post(
+            url,
+            {'profile': 'self', 'item_ids': '   '},
+            HTTP_ACCEPT='application/json',
+        )
+        self.assertEqual(empty_resp.status_code, 400)
+
+        bad_profile = self.client.post(
+            url,
+            {'profile': 'other', 'item_ids': 'item-12345678'},
+            HTTP_ACCEPT='application/json',
+        )
+        self.assertEqual(bad_profile.status_code, 400)
+
+    def test_connect_pluggy_items_links_multiple_ids_for_self_and_spouse(self):
+        url = reverse('planner:connect_pluggy_items')
+        self.client.force_login(self.user)
+
+        def fake_sync(*, household, user, client, item_id, owner_profile):
+            return {
+                'item_id': item_id,
+                'owner_profile': owner_profile,
+                'cards_synced': 1,
+                'entries_updated': 3,
+            }
+
+        with (
+            mock.patch(
+                'planner.views.PluggyCredentials.from_environment',
+                return_value=mock.MagicMock(),
+            ) as cred_mock,
+            mock.patch(
+                'planner.views.sync_item_cards_to_planner',
+                side_effect=fake_sync,
+            ) as sync_mock,
+        ):
+            resp = self.client.post(
+                url,
+                {
+                    'profile': 'spouse',
+                    'item_ids': 'item-aaaa1111, item-bbbb2222\nitem-aaaa1111',
+                },
+                HTTP_ACCEPT='application/json',
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data['profile'], 'spouse')
+        self.assertEqual(data['items_processed'], 2)
+        self.assertEqual(data['cards_synced'], 2)
+        self.assertEqual(data['entries_updated'], 6)
+        cred_mock.assert_called_once_with(profile='spouse')
+        called_ids = [c.kwargs['item_id'] for c in sync_mock.call_args_list]
+        self.assertEqual(called_ids, ['item-aaaa1111', 'item-bbbb2222'])
+        self.assertTrue(
+            all(c.kwargs['owner_profile'] == 'spouse' for c in sync_mock.call_args_list)
+        )

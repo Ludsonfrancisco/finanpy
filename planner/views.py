@@ -1,4 +1,5 @@
 import os
+import re
 from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
@@ -12,7 +13,8 @@ from django.views.generic import TemplateView
 
 from households.mixins import HouseholdContextMixin
 from households.models import FinancialOwner
-from openfinance.card_sync import sync_household_cards
+from openfinance.card_sync import sync_household_cards, sync_item_cards_to_planner
+from openfinance.client import PluggyClient, PluggyCredentials, PluggyError
 from openfinance.models import PluggyAccountLink, PluggyItem
 from planner.forms import MonthlyPlanItemForm
 from planner.models import MonthlyEntry, MonthlyPlanItem, add_months, normalize_month
@@ -142,15 +144,19 @@ class PlannerConnectionsView(PlannerBaseMixin, TemplateView):
         items = list(
             PluggyItem.objects.filter(household=self.household).prefetch_related('account_links')
         )
+        pluggy_self_list = [
+            i for i in items if i.owner_profile == PluggyItem.PROFILE_SELF
+        ]
+        pluggy_spouse_list = [
+            i for i in items if i.owner_profile == PluggyItem.PROFILE_SPOUSE
+        ]
         context.update(
             {
                 'pluggy_items': items,
-                'pluggy_self_items': sum(
-                    1 for i in items if i.owner_profile == PluggyItem.PROFILE_SELF
-                ),
-                'pluggy_spouse_items': sum(
-                    1 for i in items if i.owner_profile == PluggyItem.PROFILE_SPOUSE
-                ),
+                'pluggy_self_list': pluggy_self_list,
+                'pluggy_spouse_list': pluggy_spouse_list,
+                'pluggy_self_items': len(pluggy_self_list),
+                'pluggy_spouse_items': len(pluggy_spouse_list),
                 'has_pluggy_self': bool(os.environ.get('PLUGGY_CLIENT_ID', '').strip()),
                 'has_pluggy_spouse': bool(
                     os.environ.get('PLUGGY_SPOUSE_CLIENT_ID', '').strip()
@@ -201,6 +207,106 @@ class PlannerSyncCardsView(PlannerBaseMixin, View):
                 request,
                 f"{summary['cards_synced']} cartão(ões) sincronizado(s), "
                 f"{summary['entries_updated']} fatura(s) atualizada(s).",
+            )
+        return redirect(reverse('planner:connections'))
+
+
+_ITEM_ID_RE = re.compile(r'^[A-Za-z0-9_-]{8,64}$')
+
+
+class PlannerConnectPluggyItemsView(PlannerBaseMixin, View):
+    def post(self, request):
+        wants_json = 'application/json' in (request.headers.get('Accept') or '')
+        profile = (request.POST.get('profile') or 'self').strip().lower()
+        if profile not in {PluggyItem.PROFILE_SELF, PluggyItem.PROFILE_SPOUSE}:
+            msg = 'Perfil Pluggy inválido. Escolha Eu ou Esposa.'
+            if wants_json:
+                return JsonResponse({'error': msg}, status=400)
+            messages.error(request, msg)
+            return redirect(reverse('planner:connections'))
+
+        raw_ids = request.POST.get('item_ids') or ''
+        seen = set()
+        item_ids = []
+        for tok in re.split(r'[\s,;]+', raw_ids):
+            cleaned = tok.strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                item_ids.append(cleaned)
+
+        if not item_ids:
+            msg = 'Informe pelo menos um Item ID da Pluggy.'
+            if wants_json:
+                return JsonResponse({'error': msg}, status=400)
+            messages.error(request, msg)
+            return redirect(reverse('planner:connections'))
+
+        invalid = [item_id for item_id in item_ids if not _ITEM_ID_RE.fullmatch(item_id)]
+        if invalid:
+            msg = f'Item ID inválido: {", ".join(invalid[:3])}.'
+            if wants_json:
+                return JsonResponse({'error': msg}, status=400)
+            messages.error(request, msg)
+            return redirect(reverse('planner:connections'))
+
+        try:
+            credentials = PluggyCredentials.from_environment(profile=profile)
+        except PluggyError as error:
+            msg = str(error)
+            if wants_json:
+                return JsonResponse({'error': msg}, status=400)
+            messages.error(request, msg)
+            return redirect(reverse('planner:connections'))
+
+        client = PluggyClient(credentials)
+        cards_synced = 0
+        entries_updated = 0
+        items_processed = 0
+        errors = []
+
+        for item_id in item_ids:
+            try:
+                result = sync_item_cards_to_planner(
+                    household=self.household,
+                    user=request.user,
+                    client=client,
+                    item_id=item_id,
+                    owner_profile=profile,
+                )
+                cards_synced += result['cards_synced']
+                entries_updated += result['entries_updated']
+                items_processed += 1
+            except PluggyError as error:
+                errors.append({'item_id': item_id, 'error': str(error)})
+
+        payload = {
+            'profile': profile,
+            'items_processed': items_processed,
+            'cards_synced': cards_synced,
+            'entries_updated': entries_updated,
+            'errors': errors,
+        }
+        if wants_json:
+            return JsonResponse(payload)
+
+        if errors and items_processed == 0:
+            messages.error(
+                request,
+                'Não foi possível conectar os itens: '
+                + '; '.join(f"{e['item_id'][:8]}: {e['error']}" for e in errors)[:240],
+            )
+        elif errors:
+            messages.error(
+                request,
+                f'{items_processed} conexão(ões) vinculada(s) ({cards_synced} cartões), '
+                f'mas {len(errors)} item(ns) falharam: '
+                + '; '.join(f"{e['item_id'][:8]}: {e['error']}" for e in errors)[:180],
+            )
+        else:
+            messages.success(
+                request,
+                f'{items_processed} conexão(ões) vinculada(s): {cards_synced} cartão(ões) '
+                f'e {entries_updated} fatura(s) atualizada(s).',
             )
         return redirect(reverse('planner:connections'))
 

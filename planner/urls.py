@@ -14,6 +14,11 @@ urlpatterns = [
         views.PlannerSyncCardsView.as_view(),
         name='sync_cards',
     ),
+    path(
+        'conexoes/vincular-itens/',
+        views.PlannerConnectPluggyItemsView.as_view(),
+        name='connect_pluggy_items',
+    ),
     path('itens/novo/', views.PlanItemCreateView.as_view(), name='item_create'),
     path(
         'itens/<int:item_id>/editar/',
