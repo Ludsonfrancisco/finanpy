@@ -170,6 +170,19 @@ class DualCpfCredentialsAndBillsClientTest(SimpleTestCase):
 
         self.assertIn('PLUGGY_SPOUSE_CLIENT_ID', str(raised.exception))
 
+    def test_blank_base_url_env_var_falls_back_to_default(self):
+        for blank in ('', '   '):
+            env = _clean_env(
+                {
+                    'PLUGGY_CLIENT_ID': 'synthetic-client-id-1',
+                    'PLUGGY_CLIENT_SECRET': 'synthetic-client-secret-1',
+                    'PLUGGY_BASE_URL': blank,
+                }
+            )
+            with mock.patch.dict(os.environ, env, clear=True):
+                creds = PluggyCredentials.from_environment('self')
+            self.assertEqual(creds.base_url, 'https://api.pluggy.ai')
+
     def test_credit_card_bills_calls_bills_endpoint_over_http(self):
         routes = {
             ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),

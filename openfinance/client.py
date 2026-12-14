@@ -74,10 +74,11 @@ class PluggyCredentials:
                 f'{id_var} e {secret_var} precisam estar no '
                 'ambiente. Nunca versione esses valores.'
             )
+        base_url = os.environ.get('PLUGGY_BASE_URL', '').strip().rstrip('/')
         return cls(
             client_id=client_id,
             client_secret=client_secret,
-            base_url=os.environ.get('PLUGGY_BASE_URL', DEFAULT_BASE_URL).rstrip('/'),
+            base_url=base_url or DEFAULT_BASE_URL,
         )
 
     @classmethod
