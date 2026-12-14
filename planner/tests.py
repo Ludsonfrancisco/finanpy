@@ -1,0 +1,401 @@
+from datetime import date
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.test import TestCase
+from django.urls import reverse
+
+from households.models import FinancialOwner
+from households.services import ensure_household_for_user
+from planner.models import MonthlyEntry, MonthlyPlanItem
+from planner.services import (
+    build_cards_and_debts,
+    build_month_snapshot,
+    build_projection_matrix,
+)
+
+User = get_user_model()
+
+
+class PlannerDomainTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='casal@example.com',
+            password='strong-password-123',
+        )
+        self.household = ensure_household_for_user(self.user)
+        self.owner_self = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SELF
+        )
+        self.owner_spouse = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SPOUSE
+        )
+        self.owner_shared = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SHARED
+        )
+
+        self.other_user = User.objects.create_user(
+            email='outro@example.com',
+            password='strong-password-123',
+        )
+        self.other_household = ensure_household_for_user(self.other_user)
+        self.other_owner = FinancialOwner.objects.get(
+            household=self.other_household, type=FinancialOwner.SELF
+        )
+
+    def _make_item(self, **overrides):
+        defaults = {
+            'household': self.household,
+            'created_by': self.user,
+            'financial_owner': self.owner_shared,
+            'name': 'Internet',
+            'direction': MonthlyPlanItem.EXPENSE,
+            'debt_type': MonthlyPlanItem.FIXED,
+            'due_day': 10,
+            'default_amount': Decimal('109.00'),
+            'start_month': date(2026, 1, 1),
+        }
+        defaults.update(overrides)
+        item = MonthlyPlanItem(**defaults)
+        item.full_clean()
+        item.save()
+        return item
+
+    def test_cross_household_owner_is_rejected(self):
+        item = MonthlyPlanItem(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=self.other_owner,
+            name='Invasor',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.FIXED,
+            default_amount=Decimal('50.00'),
+            start_month=date(2026, 1, 1),
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            item.full_clean()
+        self.assertIn('financial_owner', ctx.exception.message_dict)
+
+    def test_cross_household_entry_is_rejected(self):
+        item = self._make_item(name='Luz')
+        entry = MonthlyEntry(
+            household=self.other_household,
+            item=item,
+            month=date(2026, 1, 1),
+            amount=Decimal('200.00'),
+        )
+        with self.assertRaises(ValidationError) as ctx:
+            entry.full_clean()
+        self.assertIn('item', ctx.exception.message_dict)
+
+    def test_installment_calculates_end_month_and_numbers(self):
+        item = self._make_item(
+            name='Metade do notebook',
+            financial_owner=self.owner_self,
+            debt_type=MonthlyPlanItem.INSTALLMENT,
+            default_amount=Decimal('1200.00'),
+            start_month=date(2025, 11, 15),
+            total_installments=8,
+            starting_installment=2,
+        )
+        # Normalizes start_month to 1st and computes end_month for 2/8..8/8 (Nov -> May)
+        self.assertEqual(item.start_month, date(2025, 11, 1))
+        self.assertEqual(item.end_month, date(2026, 5, 1))
+        self.assertEqual(item.installment_number_for(date(2026, 1, 1)), (4, 8))
+        self.assertEqual(item.installment_number_for(date(2026, 5, 1)), (8, 8))
+        self.assertFalse(item.applies_to_month(date(2026, 6, 1)))
+
+    def test_auto_percent_computes_exact_tithe_from_monthly_income(self):
+        self._make_item(
+            name='Salário',
+            direction=MonthlyPlanItem.INCOME,
+            debt_type=MonthlyPlanItem.INCOME_FIXED,
+            financial_owner=self.owner_self,
+            default_amount=Decimal('8000.00'),
+            start_month=date(2026, 1, 1),
+        )
+        self._make_item(
+            name='Projeto Ride One',
+            direction=MonthlyPlanItem.INCOME,
+            debt_type=MonthlyPlanItem.INCOME_EXTRA,
+            financial_owner=self.owner_self,
+            default_amount=Decimal('1000.00'),
+            start_month=date(2026, 1, 1),
+            end_month=date(2026, 4, 1),
+        )
+        self._make_item(
+            name='Sistema Dmais',
+            direction=MonthlyPlanItem.INCOME,
+            debt_type=MonthlyPlanItem.INCOME_EXTRA,
+            financial_owner=self.owner_self,
+            default_amount=Decimal('570.00'),
+            start_month=date(2026, 1, 1),
+        )
+        self._make_item(
+            name='Dízimo',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.AUTO_PERCENT,
+            financial_owner=self.owner_shared,
+            due_day=None,
+            default_amount=Decimal('0.00'),
+            percentage_of_income=Decimal('10.00'),
+            start_month=date(2026, 1, 1),
+        )
+
+        jan = build_month_snapshot(household=self.household, month=date(2026, 1, 1))
+        may = build_month_snapshot(household=self.household, month=date(2026, 5, 1))
+
+        # Jan income = 9570.00 -> Dízimo = 957.00
+        self.assertEqual(jan['income_total'], Decimal('9570.00'))
+        self.assertEqual(jan['expenses_total'], Decimal('957.00'))
+        self.assertEqual(jan['surplus'], Decimal('8613.00'))
+
+        # May income = 8570.00 (Ride One ended in Apr) -> Dízimo = 857.00
+        self.assertEqual(may['income_total'], Decimal('8570.00'))
+        self.assertEqual(may['expenses_total'], Decimal('857.00'))
+
+    def test_monthly_override_and_paid_status_update_snapshot_and_cards(self):
+        card = self._make_item(
+            name='Cartão Nubank',
+            financial_owner=self.owner_self,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=10,
+            default_amount=Decimal('0.00'),
+            start_month=date(2026, 1, 1),
+        )
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=card,
+            month=date(2026, 1, 1),
+            amount=Decimal('1908.00'),
+            is_paid=False,
+        )
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=card,
+            month=date(2026, 2, 1),
+            amount=Decimal('297.00'),
+            is_paid=False,
+        )
+        luz = self._make_item(
+            name='Acordo de luz',
+            debt_type=MonthlyPlanItem.INSTALLMENT,
+            due_day=5,
+            default_amount=Decimal('650.00'),
+            start_month=date(2026, 1, 1),
+            total_installments=11,
+        )
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=luz,
+            month=date(2026, 1, 1),
+            is_paid=True,
+        )
+
+        snap = build_month_snapshot(household=self.household, month=date(2026, 1, 1))
+        self.assertEqual(snap['expenses_total'], Decimal('2558.00'))
+        self.assertEqual(snap['paid_total'], Decimal('650.00'))
+        self.assertEqual(snap['remaining_total'], Decimal('1908.00'))
+        self.assertEqual(snap['cards_total'], Decimal('1908.00'))
+
+        cards_ctx = build_cards_and_debts(household=self.household, month=date(2026, 1, 1))
+        self.assertEqual(cards_ctx['cards_current_total'], Decimal('1908.00'))
+        self.assertEqual(cards_ctx['cards_future_total'], Decimal('297.00'))
+        self.assertEqual(len(cards_ctx['other_debts']), 1)
+        self.assertEqual(cards_ctx['other_debts'][0]['installment_current'], 1)
+        self.assertEqual(cards_ctx['other_debts'][0]['installment_total'], 11)
+
+        proj = build_projection_matrix(
+            household=self.household,
+            start_month=date(2026, 1, 1),
+            months_count=3,
+        )
+        self.assertEqual(proj['totals_expenses'][0], Decimal('2558.00'))
+        self.assertEqual(proj['totals_expenses'][1], Decimal('947.00'))
+
+
+class PlannerViewsTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='familia@example.com',
+            password='strong-password-123',
+        )
+        self.household = ensure_household_for_user(self.user)
+        self.owner_self = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SELF
+        )
+        self.owner_shared = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SHARED
+        )
+
+        self.other_user = User.objects.create_user(
+            email='vizinho@example.com',
+            password='strong-password-123',
+        )
+        self.other_household = ensure_household_for_user(self.other_user)
+        self.other_owner = FinancialOwner.objects.get(
+            household=self.other_household, type=FinancialOwner.SELF
+        )
+
+        self.item = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=self.owner_shared,
+            name='Acordo de luz',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.INSTALLMENT,
+            due_day=5,
+            default_amount=Decimal('650.00'),
+            start_month=date(2026, 1, 1),
+            end_month=date(2026, 11, 1),
+            total_installments=11,
+        )
+        self.client.force_login(self.user)
+
+    def test_unauthenticated_user_redirects_to_login(self):
+        self.client.logout()
+        response = self.client.get(reverse('planner:month'))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('/login/', response.url)
+
+    def test_four_main_screens_render_with_warm_titanium_horizontal_nav(self):
+        for route in (
+            'planner:month',
+            'planner:projection',
+            'planner:cards',
+            'planner:connections',
+        ):
+            with self.subTest(route=route):
+                response = self.client.get(reverse(route), {'mes': '2026-01'})
+                self.assertEqual(response.status_code, 200)
+                html = response.content.decode('utf-8')
+                self.assertIn('Lar Finance', html)
+                self.assertIn('Mês atual', html)
+                self.assertIn('Projeção', html)
+                self.assertIn('Cartões e dívidas', html)
+                self.assertIn('Conexões', html)
+                self.assertNotRegex(html, r'(?i)\b(?:purple|violet)\b')
+
+    def test_create_plan_item_and_mark_paid_this_month(self):
+        response = self.client.post(
+            reverse('planner:item_create'),
+            {
+                'direction': MonthlyPlanItem.EXPENSE,
+                'name': 'Metade do notebook',
+                'debt_type': MonthlyPlanItem.INSTALLMENT,
+                'financial_owner': self.owner_self.pk,
+                'due_day': 10,
+                'default_amount': '1200.00',
+                'total_installments': 8,
+                'starting_installment': 4,
+                'start_month_input': '2026-01',
+                'notes': 'Valor devolvido no salário',
+                'paid_this_month': 'on',
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        created = MonthlyPlanItem.objects.get(
+            household=self.household, name='Metade do notebook'
+        )
+        self.assertEqual(created.end_month, date(2026, 5, 1))
+        entry = MonthlyEntry.objects.get(item=created, month=date(2026, 1, 1))
+        self.assertTrue(entry.is_paid)
+
+    def test_toggle_paid_updates_entry_and_returns_recalculated_totals(self):
+        url = reverse(
+            'planner:entry_toggle_paid',
+            kwargs={'item_id': self.item.pk, 'month_key': '2026-01'},
+        )
+        response = self.client.post(url, HTTP_ACCEPT='application/json')
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload['is_paid'])
+        self.assertEqual(payload['paid_total'], '650.00')
+        self.assertEqual(payload['remaining_total'], '0.00')
+
+        # Second toggle marks unpaid again
+        response2 = self.client.post(url, HTTP_ACCEPT='application/json')
+        self.assertFalse(response2.json()['is_paid'])
+
+    def test_update_month_entry_amount_sets_exact_decimal(self):
+        url = reverse(
+            'planner:entry_update_amount',
+            kwargs={'item_id': self.item.pk, 'month_key': '2026-02'},
+        )
+        response = self.client.post(
+            url,
+            {'amount': '712,45'},
+            HTTP_ACCEPT='application/json',
+        )
+        self.assertEqual(response.status_code, 200)
+        entry = MonthlyEntry.objects.get(item=self.item, month=date(2026, 2, 1))
+        self.assertEqual(entry.amount, Decimal('712.45'))
+
+    def test_household_isolation_blocks_other_household_mutations(self):
+        self.client.force_login(self.other_user)
+        toggle_url = reverse(
+            'planner:entry_toggle_paid',
+            kwargs={'item_id': self.item.pk, 'month_key': '2026-01'},
+        )
+        amount_url = reverse(
+            'planner:entry_update_amount',
+            kwargs={'item_id': self.item.pk, 'month_key': '2026-01'},
+        )
+        archive_url = reverse(
+            'planner:item_archive',
+            kwargs={'item_id': self.item.pk},
+        )
+        self.assertEqual(self.client.post(toggle_url).status_code, 404)
+        self.assertEqual(
+            self.client.post(amount_url, {'amount': '10.00'}).status_code, 404
+        )
+        self.assertEqual(self.client.post(archive_url).status_code, 404)
+
+    def test_edit_and_archive_item_inside_household(self):
+        edit_url = reverse('planner:item_edit', kwargs={'item_id': self.item.pk})
+        self.assertEqual(self.client.get(edit_url).status_code, 200)
+
+        resp = self.client.post(
+            edit_url,
+            {
+                'direction': MonthlyPlanItem.EXPENSE,
+                'name': 'Acordo de luz revisado',
+                'debt_type': MonthlyPlanItem.INSTALLMENT,
+                'financial_owner': self.owner_shared.pk,
+                'due_day': 6,
+                'default_amount': '680,50',
+                'total_installments': 11,
+                'starting_installment': 1,
+                'start_month_input': '2026-01',
+                'end_month_input': '2026-11',
+                'notes': 'Atualizado',
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.name, 'Acordo de luz revisado')
+        self.assertEqual(self.item.default_amount, Decimal('680.50'))
+
+        arch_resp = self.client.post(
+            reverse('planner:item_archive', kwargs={'item_id': self.item.pk}),
+            HTTP_ACCEPT='application/json',
+        )
+        self.assertEqual(arch_resp.status_code, 200)
+        self.item.refresh_from_db()
+        self.assertFalse(self.item.is_active)
+
+    def test_invalid_amount_returns_400_json(self):
+        url = reverse(
+            'planner:entry_update_amount',
+            kwargs={'item_id': self.item.pk, 'month_key': '2026-01'},
+        )
+        resp = self.client.post(
+            url, {'amount': '-50,00'}, HTTP_ACCEPT='application/json'
+        )
+        self.assertEqual(resp.status_code, 400)
+        resp2 = self.client.post(
+            url, {'amount': 'abc'}, HTTP_ACCEPT='application/json'
+        )
+        self.assertEqual(resp2.status_code, 400)
+

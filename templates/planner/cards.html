@@ -1,0 +1,158 @@
+{% extends "planner/base_planner.html" %}
+{% load planner_tags %}
+
+{% block title %}Cartões e dívidas | Lar Finance{% endblock %}
+
+{% block content %}
+<section class="p-context">
+  <div class="p-context-left">
+    <h1 class="p-page-title">Cartões e dívidas</h1>
+    <span style="font-size:13px; color:var(--p-ink-muted);">{{ month_label }}</span>
+  </div>
+  <div class="p-context-right">
+    <nav class="p-seg" aria-label="Filtrar por titular">
+      <a href="?mes={{ month_key }}&owner=all" class="{% if owner_filter == 'all' %}is-on{% endif %}">Todos</a>
+      <a href="?mes={{ month_key }}&owner=self" class="{% if owner_filter == 'self' %}is-on{% endif %}">Eu</a>
+      <a href="?mes={{ month_key }}&owner=spouse" class="{% if owner_filter == 'spouse' %}is-on{% endif %}">Esposa</a>
+      <a href="?mes={{ month_key }}&owner=shared" class="{% if owner_filter == 'shared' %}is-on{% endif %}">Casa</a>
+    </nav>
+    <a href="{% url 'planner:connections' %}" class="p-btn-ghost">Gerenciar Open Finance</a>
+  </div>
+</section>
+
+<section class="p-verdict" style="grid-template-columns: repeat(3, 1fr);">
+  <div class="p-vcell p-vcell-dark">
+    <div class="p-vhead">
+      <span>Cartões neste mês</span>
+      <span class="p-pill-ok">{{ cards_count }} ativo{{ cards_count|pluralize:"s" }}</span>
+    </div>
+    <div class="p-vval num"><span class="rs">R$</span>{{ cards_current_total|brl }}</div>
+    <div class="p-vfoot"><span>Vencimentos em {{ month_label|lower }}</span></div>
+  </div>
+  <div class="p-vcell">
+    <div class="p-vhead"><span>Faturas futuras já lançadas</span><span>Próx. 5 meses</span></div>
+    <div class="p-vval num"><span class="rs">R$</span>{{ cards_future_total|brl }}</div>
+    <div class="p-vfoot"><span>Soma das parcelas futuras dos cartões</span></div>
+  </div>
+  <div class="p-vcell">
+    <div class="p-vhead"><span>Empréstimos e parcelamentos</span><span>{{ other_debts|length }} ativo{{ other_debts|length|pluralize:"s" }}</span></div>
+    <div class="p-vval num"><span class="rs">R$</span>{{ other_debts_monthly|brl }}</div>
+    <div class="p-vfoot"><span>Comprometido fora dos cartões</span></div>
+  </div>
+</section>
+
+{% if cards_by_owner %}
+  {% for owner_name, card_list in cards_by_owner.items %}
+    <section>
+      <h2 class="p-ptitle" style="margin-bottom:10px;">
+        {% if owner_name == 'Eu' %}Meus cartões{% elif owner_name == 'Esposa' %}Cartões da Esposa{% elif owner_name == 'Conjunto' %}Cartões da Casa{% else %}Cartões de {{ owner_name }}{% endif %}
+      </h2>
+      <div class="p-cards-grid">
+        {% for card in card_list %}
+          <div class="p-card-tile">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+              <div style="display:flex; align-items:center; gap:10px;">
+                <span class="p-dk-mono" style="background:var(--p-titanium); color:var(--p-titanium-text);">{{ card.abbr }}</span>
+                <div>
+                  <div style="font-size:14px; font-weight:700;">{{ card.item.name }}</div>
+                  <div style="font-size:11.5px; color:var(--p-ink-muted);">
+                    {% if card.item.due_day %}Vence dia {{ card.item.due_day|stringformat:"02d" }}{% else %}Sem dia fixo{% endif %}
+                    {% if card.is_auto %}, Open Finance{% endif %}
+                  </div>
+                </div>
+              </div>
+              <span class="{% if card.current.is_paid %}p-status-paid{% else %}p-status-open{% endif %}">
+                {% if card.current.is_paid %}Pago{% elif card.current.amount == 0 %}Zerado{% else %}Em aberto{% endif %}
+              </span>
+            </div>
+
+            <div style="display:flex; align-items:baseline; justify-content:space-between;">
+              <button type="button"
+                      class="p-amount-btn num"
+                      style="font-size:22px; padding:2px 4px;"
+                      data-edit-amount-url="{% url 'planner:entry_update_amount' item_id=card.item.pk month_key=month_key %}"
+                      data-current-amount="{{ card.current.amount|brl }}"
+                      data-item-name="{{ card.item.name }}">
+                <span class="rs">R$</span>{{ card.current.amount|brl }}
+              </button>
+              <a href="{% url 'planner:item_edit' item_id=card.item.pk %}" class="p-link-muted">Editar</a>
+            </div>
+
+            <div class="p-mini-cols" style="margin-top:0;">
+              {% for pt in card.series %}
+                <div class="p-mc" title="{{ pt.label }}: R$ {{ pt.amount|brl }}">
+                  <i style="height:{{ pt.height_pct }}%; background:{% if forloop.first %}var(--p-bronze){% else %}var(--p-steel){% endif %};"></i>
+                  <span>{{ pt.label }}</span>
+                </div>
+              {% endfor %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    </section>
+  {% endfor %}
+{% else %}
+  <section class="p-panel">
+    <div class="chart-empty">
+      Nenhum cartão cadastrado ainda. Clique em <strong>Novo lançamento</strong> e escolha o tipo <strong>Cartão de crédito</strong>.
+    </div>
+  </section>
+{% endif %}
+
+<section class="p-panel">
+  <div class="p-phead">
+    <div>
+      <h2 class="p-ptitle">Empréstimos e parcelamentos fora do cartão</h2>
+      <p class="p-psub">Acompanhe o progresso e em qual mês cada compromisso encerra</p>
+    </div>
+  </div>
+  {% if other_debts %}
+    <div class="p-table-wrap">
+      <table class="p-table">
+        <thead>
+          <tr>
+            <th>Compromisso</th>
+            <th>Tipo</th>
+            <th>Parcela</th>
+            <th style="width:180px;">Progresso</th>
+            <th>Previsão de término</th>
+            <th style="text-align:right;">Valor mensal</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for d in other_debts %}
+            <tr>
+              <td>
+                <a href="{% url 'planner:item_edit' item_id=d.item.pk %}" style="font-weight:600;">{{ d.item.name }}</a>
+                {% if d.item.notes %}
+                  <div style="font-size:11.5px; color:var(--p-ink-muted);">{{ d.item.notes }}</div>
+                {% endif %}
+              </td>
+              <td><span class="p-kind p-kind-{{ d.item.debt_type }}">{{ d.item.get_debt_type_display }}</span></td>
+              <td class="num">
+                {% if d.installment_current %}
+                  {{ d.installment_current }} de {{ d.installment_total }}
+                {% else %}
+                  Recorrente
+                {% endif %}
+              </td>
+              <td>
+                {% if d.installment_total %}
+                  <div class="p-bar-thin" style="margin-top:0;"><i style="width:{{ d.progress_pct }}%;"></i></div>
+                  <div style="font-size:11px; color:var(--p-ink-muted); margin-top:3px;">{{ d.progress_pct }}% concluído</div>
+                {% else %}
+                  <span style="font-size:12px; color:var(--p-ink-muted);">Sem total fixo</span>
+                {% endif %}
+              </td>
+              <td style="color:var(--p-ink-muted);">{{ d.end_label }}</td>
+              <td class="num" style="text-align:right; font-weight:700;"><span class="rs">R$</span>{{ d.amount|brl }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="chart-empty">Nenhum empréstimo ou parcelamento ativo em {{ month_label }}.</div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -79,6 +79,7 @@ INSTALLED_APPS = [
     'bills',
     'cards',
     'openfinance',
+    'planner',
 ]
 
 MIDDLEWARE = [
@@ -183,7 +184,7 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 AUTH_USER_MODEL = 'users.User'
 
 LOGIN_URL = '/login/'
-LOGIN_REDIRECT_URL = '/dashboard/'
+LOGIN_REDIRECT_URL = '/plano/'
 LOGOUT_REDIRECT_URL = '/'
 
 REST_FRAMEWORK = {

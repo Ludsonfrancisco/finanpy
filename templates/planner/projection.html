@@ -1,0 +1,122 @@
+{% extends "planner/base_planner.html" %}
+{% load planner_tags %}
+
+{% block title %}Projeção | Lar Finance{% endblock %}
+
+{% block content %}
+<section class="p-context">
+  <div class="p-context-left">
+    <h1 class="p-page-title">Projeção dos próximos meses</h1>
+  </div>
+  <div class="p-context-right">
+    <nav class="p-seg" aria-label="Janela de meses">
+      <a href="?mes={{ current_month_key }}&meses=6&owner={{ owner_filter }}" class="{% if months_count == 6 %}is-on{% endif %}">6 meses</a>
+      <a href="?mes={{ current_month_key }}&meses=8&owner={{ owner_filter }}" class="{% if months_count == 8 %}is-on{% endif %}">8 meses</a>
+      <a href="?mes={{ current_month_key }}&meses=12&owner={{ owner_filter }}" class="{% if months_count == 12 %}is-on{% endif %}">12 meses</a>
+    </nav>
+    <nav class="p-seg" aria-label="Filtrar por titular">
+      <a href="?mes={{ current_month_key }}&meses={{ months_count }}&owner=all" class="{% if owner_filter == 'all' %}is-on{% endif %}">Todos</a>
+      <a href="?mes={{ current_month_key }}&meses={{ months_count }}&owner=self" class="{% if owner_filter == 'self' %}is-on{% endif %}">Eu</a>
+      <a href="?mes={{ current_month_key }}&meses={{ months_count }}&owner=spouse" class="{% if owner_filter == 'spouse' %}is-on{% endif %}">Esposa</a>
+      <a href="?mes={{ current_month_key }}&meses={{ months_count }}&owner=shared" class="{% if owner_filter == 'shared' %}is-on{% endif %}">Casa</a>
+    </nav>
+  </div>
+</section>
+
+<section class="p-panel">
+  <div class="p-phead">
+    <div>
+      <h2 class="p-ptitle">Curva de entradas e saídas</h2>
+      <p class="p-psub">Clique em qualquer célula da tabela abaixo para ajustar o valor previsto daquele mês</p>
+    </div>
+    <div class="p-leg-row">
+      <span><i style="background:var(--p-sage);"></i>Entradas</span>
+      <span><i style="background:var(--p-terracotta);"></i>Saídas</span>
+      <span><i style="background:var(--p-bronze);"></i>Tendência</span>
+    </div>
+  </div>
+  {% projection_chart_svg chart_series %}
+</section>
+
+<section class="p-panel">
+  <div class="p-phead">
+    <div>
+      <h2 class="p-ptitle">Grade mensal de compromissos</h2>
+      <p class="p-psub">Células em verde indicam pagamento confirmado</p>
+    </div>
+  </div>
+
+  {% if expense_matrix %}
+    <div class="p-table-wrap">
+      <table class="p-table">
+        <thead>
+          <tr>
+            <th>Compromisso</th>
+            <th>Tipo</th>
+            {% for h in month_headers %}
+              <th style="text-align:right;">
+                <a href="{% url 'planner:month' %}?mes={{ h.key }}&owner={{ owner_filter }}">{{ h.label }}/{{ h.year|stringformat:"s"|slice:"2:" }}</a>
+              </th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in expense_matrix %}
+            <tr>
+              <td>
+                <a href="{% url 'planner:item_edit' item_id=row.item.pk %}" style="font-weight:600;">{{ row.item.name }}</a>
+                <span style="font-size:11.5px; color:var(--p-ink-muted); margin-left:4px;">{{ row.item.financial_owner.name }}</span>
+              </td>
+              <td><span class="p-kind p-kind-{{ row.item.debt_type }}">{{ row.item.get_debt_type_display }}</span></td>
+              {% for cell in row.cells %}
+                <td style="text-align:right;" class="num">
+                  {% if cell %}
+                    <button type="button"
+                            class="p-amount-btn num {% if cell.is_paid %}p-cell-paid{% endif %}"
+                            data-edit-amount-url="{% url 'planner:entry_update_amount' item_id=cell.item.pk month_key=cell.month|date:'Y-m' %}"
+                            data-current-amount="{{ cell.amount|brl }}"
+                            data-item-name="{{ cell.item.name }}">
+                      {{ cell.amount|brl }}
+                    </button>
+                    {% if cell.installment_short %}
+                      <span class="p-inst-mini">{{ cell.installment_short }}</span>
+                    {% endif %}
+                  {% else %}
+                    <span style="color:var(--p-ink-subtle);">-</span>
+                  {% endif %}
+                </td>
+              {% endfor %}
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="2">Total de saídas</td>
+            {% for total in totals_expenses %}
+              <td style="text-align:right;" class="num">R$ {{ total|brl }}</td>
+            {% endfor %}
+          </tr>
+          <tr>
+            <td colspan="2" style="color:var(--p-sage);">Total de entradas</td>
+            {% for total in totals_incomes %}
+              <td style="text-align:right; color:var(--p-sage);" class="num">R$ {{ total|brl }}</td>
+            {% endfor %}
+          </tr>
+          <tr>
+            <td colspan="2">Sobra ou déficit</td>
+            {% for total in totals_surplus %}
+              <td style="text-align:right; color:{% if total >= 0 %}var(--p-sage){% else %}var(--p-terracotta){% endif %};" class="num">
+                {{ total|brl_signed }}
+              </td>
+            {% endfor %}
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  {% else %}
+    <div class="chart-empty">
+      Cadastre seus compromissos em <strong>Novo lançamento</strong> para preencher a grade de projeção.
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

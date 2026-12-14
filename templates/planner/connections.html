@@ -1,0 +1,96 @@
+{% extends "planner/base_planner.html" %}
+
+{% block title %}Conexões | Lar Finance{% endblock %}
+
+{% block content %}
+<section class="p-context">
+  <div class="p-context-left">
+    <h1 class="p-page-title">Conexões e automações</h1>
+  </div>
+  <div class="p-context-right">
+    <a href="{% url 'dashboard' %}" class="p-btn-ghost">Abrir painel de extrato detalhado</a>
+  </div>
+</section>
+
+<section>
+  <h2 class="p-ptitle" style="margin-bottom:10px;">Open Finance gratuito via Meu Pluggy (2 CPFs)</h2>
+  <div class="p-conn-grid">
+    <div class="p-panel">
+      <div class="p-phead">
+        <div>
+          <h3 class="p-ptitle">Titular: Eu (CPF 1)</h3>
+          <p class="p-psub">Credenciais em ambiente: PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET</p>
+        </div>
+        {% if has_pluggy_self %}
+          <span class="p-status-paid">Configurado</span>
+        {% else %}
+          <span class="p-status-open">Aguardando chave no EasyPanel</span>
+        {% endif %}
+      </div>
+      <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55;">
+        Conexões vinculadas neste Lar: <strong>{{ pluggy_items_count }}</strong> {% if pluggy_items_count == 1 %}item{% else %}itens{% endif %} e <strong>{{ pluggy_card_links_count }}</strong> {% if pluggy_card_links_count == 1 %}cartão{% else %}cartões{% endif %}. Na Fase 2 a sincronização automática de faturas alimenta o plano mensal sem duplicar lançamentos.
+      </p>
+    </div>
+
+    <div class="p-panel">
+      <div class="p-phead">
+        <div>
+          <h3 class="p-ptitle">Titular: Esposa (CPF 2)</h3>
+          <p class="p-psub">Credenciais separadas: PLUGGY_SPOUSE_CLIENT_ID e PLUGGY_SPOUSE_CLIENT_SECRET</p>
+        </div>
+        {% if has_pluggy_spouse %}
+          <span class="p-status-paid">Configurado</span>
+        {% else %}
+          <span class="p-status-open">Pronto para Fase 2</span>
+        {% endif %}
+      </div>
+      <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55;">
+        Permite conectar a conta gratuita Meu Pluggy do segundo CPF no mesmo Lar, mantendo cada cartão atribuído ao titular correspondente.
+      </p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2 class="p-ptitle" style="margin-bottom:10px;">Assistente IA e canais (custo extra R$ 0)</h2>
+  <div class="p-conn-grid-3">
+    <div class="p-panel">
+      <div class="p-phead">
+        <h3 class="p-ptitle">Assistente Web (⌘J)</h3>
+        {% if has_gemini_key %}
+          <span class="p-status-paid">Chave detectada</span>
+        {% else %}
+          <span class="p-status-open">Fase 3</span>
+        {% endif %}
+      </div>
+      <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55;">
+        API gratuita do Google AI Studio (Gemini 2.5 Flash) com fallback local no SQLite, ações seguras e atualização imediata da tela.
+      </p>
+    </div>
+
+    <div class="p-panel">
+      <div class="p-phead">
+        <h3 class="p-ptitle">Bot Telegram</h3>
+        {% if has_telegram_token %}
+          <span class="p-status-paid">Token detectado</span>
+        {% else %}
+          <span class="p-status-open">Fase 4</span>
+        {% endif %}
+      </div>
+      <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55;">
+        Canal oficial gratuito por webhook para lançar contas fora do cartão, dar baixa em pagamentos e pedir resumos do mês.
+      </p>
+    </div>
+
+    <div class="p-panel">
+      <div class="p-phead">
+        <h3 class="p-ptitle">WhatsApp e MCP local</h3>
+        <span class="p-status-open">Fases 3 e 4</span>
+      </div>
+      <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55;">
+        Servidor MCP local em stdio para operar o Lar Finance direto pelo Antigravity, compartilhando o mesmo motor do WhatsApp e Telegram.
+      </p>
+    </div>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,33 @@
+from django.urls import path
+
+from planner import views
+
+app_name = 'planner'
+
+urlpatterns = [
+    path('', views.PlannerMonthView.as_view(), name='month'),
+    path('projecao/', views.PlannerProjectionView.as_view(), name='projection'),
+    path('cartoes/', views.PlannerCardsView.as_view(), name='cards'),
+    path('conexoes/', views.PlannerConnectionsView.as_view(), name='connections'),
+    path('itens/novo/', views.PlanItemCreateView.as_view(), name='item_create'),
+    path(
+        'itens/<int:item_id>/editar/',
+        views.PlanItemUpdateView.as_view(),
+        name='item_edit',
+    ),
+    path(
+        'itens/<int:item_id>/arquivar/',
+        views.PlanItemArchiveView.as_view(),
+        name='item_archive',
+    ),
+    path(
+        'entradas/<int:item_id>/<str:month_key>/toggle-pago/',
+        views.EntryTogglePaidView.as_view(),
+        name='entry_toggle_paid',
+    ),
+    path(
+        'entradas/<int:item_id>/<str:month_key>/valor/',
+        views.EntryUpdateAmountView.as_view(),
+        name='entry_update_amount',
+    ),
+]

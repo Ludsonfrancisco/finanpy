@@ -1,0 +1,690 @@
+"""Pure domain calculations for the monthly financial planner.
+
+All monetary arithmetic uses Decimal with explicit 0.01 rounding; floats are
+never used for money (only for visual bar percentages).
+"""
+
+from dataclasses import dataclass
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+
+from django.db.models import QuerySet
+from django.utils import timezone
+
+from households.models import FinancialOwner, Household
+from planner.models import MonthlyEntry, MonthlyPlanItem, add_months, normalize_month
+
+ZERO = Decimal('0.00')
+HUNDRED = Decimal('100.00')
+
+MONTH_SHORT_PT = {
+    1: 'Jan',
+    2: 'Fev',
+    3: 'Mar',
+    4: 'Abr',
+    5: 'Mai',
+    6: 'Jun',
+    7: 'Jul',
+    8: 'Ago',
+    9: 'Set',
+    10: 'Out',
+    11: 'Nov',
+    12: 'Dez',
+}
+
+MONTH_LONG_PT = {
+    1: 'Janeiro',
+    2: 'Fevereiro',
+    3: 'Março',
+    4: 'Abril',
+    5: 'Maio',
+    6: 'Junho',
+    7: 'Julho',
+    8: 'Agosto',
+    9: 'Setembro',
+    10: 'Outubro',
+    11: 'Novembro',
+    12: 'Dezembro',
+}
+
+DEBT_GROUP_META = {
+    MonthlyPlanItem.CARD: ('Cartões', 'card'),
+    MonthlyPlanItem.INSTALLMENT: ('Parcelas', 'installment'),
+    MonthlyPlanItem.LOAN: ('Empréstimos', 'loan'),
+    MonthlyPlanItem.FIXED: ('Fixas', 'fixed'),
+    MonthlyPlanItem.VARIABLE: ('Variáveis', 'variable'),
+    MonthlyPlanItem.AUTO_PERCENT: ('Regra automática', 'auto'),
+}
+
+
+def quantize_money(value: Decimal) -> Decimal:
+    return value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+
+def parse_month_param(raw: str | None, fallback: date | None = None) -> date:
+    """Parse YYYY-MM query string safely into a normalized month-start date."""
+    default_date = normalize_month(fallback or timezone.localdate())
+    if not raw:
+        return default_date
+    parts = raw.strip().split('-')
+    if len(parts) != 2:
+        return default_date
+    try:
+        year = int(parts[0])
+        month = int(parts[1])
+        return date(year, month, 1)
+    except (ValueError, TypeError):
+        return default_date
+
+
+def format_month_label(month: date) -> str:
+    return f'{MONTH_LONG_PT[month.month]} de {month.year}'
+
+
+def format_month_short(month: date) -> str:
+    return MONTH_SHORT_PT[month.month]
+
+
+def resolve_owner(household: Household, owner_param: str | None):
+    """Map owner filter ('all'/'self'/'spouse'/'shared') to FinancialOwner or None."""
+    if not owner_param or owner_param in {'all', 'household'}:
+        return None
+    owners = FinancialOwner.objects.filter(household=household, is_active=True)
+    mapping = {
+        'self': FinancialOwner.SELF,
+        'spouse': FinancialOwner.SPOUSE,
+        'shared': FinancialOwner.SHARED,
+    }
+    owner_type = mapping.get(owner_param)
+    if owner_type:
+        return owners.filter(type=owner_type).first()
+    return None
+
+
+@dataclass(frozen=True)
+class ResolvedRow:
+    item: MonthlyPlanItem
+    month: date
+    amount: Decimal
+    is_paid: bool
+    installment_current: int | None
+    installment_total: int | None
+    is_override: bool
+    is_auto_calculated: bool
+
+    @property
+    def installment_label(self) -> str:
+        if self.installment_current and self.installment_total:
+            return f'Parcela {self.installment_current} de {self.installment_total}'
+        return ''
+
+    @property
+    def installment_short(self) -> str:
+        if self.installment_current and self.installment_total:
+            return f'{self.installment_current}/{self.installment_total}'
+        return ''
+
+    @property
+    def due_label(self) -> str:
+        if self.item.debt_type == MonthlyPlanItem.AUTO_PERCENT:
+            return 'Automático'
+        if self.item.due_day:
+            return f'Dia {self.item.due_day:02d}'
+        return 'Sem dia'
+
+    @property
+    def type_badge(self) -> str:
+        if self.installment_label:
+            return self.installment_label
+        return self.item.get_debt_type_display()
+
+
+def _base_items_qs(household: Household, owner: FinancialOwner | None) -> QuerySet:
+    qs = (
+        MonthlyPlanItem.objects.filter(household=household, is_active=True)
+        .select_related('financial_owner', 'pluggy_account_link')
+    )
+    if owner is not None:
+        qs = qs.filter(financial_owner=owner)
+    return qs
+
+
+def _entries_map(household: Household, months: list[date]) -> dict[tuple[int, date], MonthlyEntry]:
+    entries = MonthlyEntry.objects.filter(
+        household=household,
+        month__in=months,
+    )
+    return {(e.item_id, normalize_month(e.month)): e for e in entries}
+
+
+def resolve_month_rows(
+    *,
+    items: list[MonthlyPlanItem],
+    entries: dict[tuple[int, date], MonthlyEntry],
+    month: date,
+    household_income_total: Decimal | None = None,
+) -> tuple[list[ResolvedRow], list[ResolvedRow], Decimal]:
+    """Resolve income and expense rows for a single month.
+
+    Returns (income_rows, expense_rows, total_income_used_for_auto_percent).
+    """
+    target = normalize_month(month)
+    income_rows: list[ResolvedRow] = []
+    regular_expenses: list[ResolvedRow] = []
+    auto_percent_items: list[MonthlyPlanItem] = []
+
+    for item in items:
+        if not item.applies_to_month(target):
+            continue
+        entry = entries.get((item.id, target))
+        if item.direction == MonthlyPlanItem.INCOME:
+            is_override = entry is not None and entry.amount is not None
+            amount = entry.amount if is_override else item.default_amount
+            income_rows.append(
+                ResolvedRow(
+                    item=item,
+                    month=target,
+                    amount=quantize_money(amount),
+                    is_paid=bool(entry and entry.is_paid),
+                    installment_current=None,
+                    installment_total=None,
+                    is_override=is_override,
+                    is_auto_calculated=False,
+                )
+            )
+        elif item.debt_type == MonthlyPlanItem.AUTO_PERCENT:
+            auto_percent_items.append(item)
+        else:
+            is_override = entry is not None and entry.amount is not None
+            amount = entry.amount if is_override else item.default_amount
+            inst = item.installment_number_for(target)
+            regular_expenses.append(
+                ResolvedRow(
+                    item=item,
+                    month=target,
+                    amount=quantize_money(amount),
+                    is_paid=bool(entry and entry.is_paid),
+                    installment_current=inst[0] if inst else None,
+                    installment_total=inst[1] if inst else None,
+                    is_override=is_override,
+                    is_auto_calculated=False,
+                )
+            )
+
+    local_income_total = sum((r.amount for r in income_rows), ZERO)
+    base_for_percent = (
+        household_income_total
+        if household_income_total is not None
+        else local_income_total
+    )
+
+    for item in auto_percent_items:
+        entry = entries.get((item.id, target))
+        is_override = entry is not None and entry.amount is not None
+        if is_override:
+            amount = entry.amount
+        else:
+            pct = item.percentage_of_income or ZERO
+            amount = quantize_money(base_for_percent * pct / HUNDRED)
+        regular_expenses.append(
+            ResolvedRow(
+                item=item,
+                month=target,
+                amount=quantize_money(amount),
+                is_paid=bool(entry and entry.is_paid),
+                installment_current=None,
+                installment_total=None,
+                is_override=is_override,
+                is_auto_calculated=not is_override,
+            )
+        )
+
+    regular_expenses.sort(
+        key=lambda r: (
+            1 if r.item.due_day is None else 0,
+            r.item.due_day or 99,
+            r.item.sort_order,
+            r.item.name.lower(),
+        )
+    )
+    return income_rows, regular_expenses, local_income_total
+
+
+def build_month_snapshot(
+    *,
+    household: Household,
+    month: date,
+    owner_param: str | None = None,
+    projection_months: int = 8,
+) -> dict:
+    """Build complete context for the Mês Atual screen."""
+    target = normalize_month(month)
+    owner = resolve_owner(household, owner_param)
+    all_items = list(_base_items_qs(household, None))
+    filtered_items = (
+        [i for i in all_items if i.financial_owner_id == owner.id]
+        if owner is not None
+        else all_items
+    )
+
+    # Projection window: 2 months back + current + remaining forward
+    proj_start = add_months(target, -2)
+    proj_months = [add_months(proj_start, idx) for idx in range(projection_months)]
+    card_future_months = [add_months(target, idx) for idx in range(5)]
+    needed_months = sorted(set(proj_months) | set(card_future_months) | {target})
+    entries = _entries_map(household, needed_months)
+
+    # Always compute household-wide income per month so auto_percent (e.g. Dízimo 10%)
+    # remains accurate even when filtering expenses by owner='shared'.
+    household_incomes: dict[date, Decimal] = {}
+    for m in needed_months:
+        inc_rows, _, inc_total = resolve_month_rows(
+            items=all_items, entries=entries, month=m
+        )
+        household_incomes[m] = inc_total
+
+    income_rows, expense_rows, income_total = resolve_month_rows(
+        items=filtered_items,
+        entries=entries,
+        month=target,
+        household_income_total=household_incomes[target],
+    )
+
+    expenses_total = sum((r.amount for r in expense_rows), ZERO)
+    paid_total = sum((r.amount for r in expense_rows if r.is_paid), ZERO)
+    remaining_total = expenses_total - paid_total
+    surplus = income_total - expenses_total
+
+    paid_count = sum(1 for r in expense_rows if r.is_paid)
+    open_count = len(expense_rows) - paid_count
+    paid_pct = (
+        int((paid_total / expenses_total * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+        if expenses_total > ZERO
+        else 0
+    )
+
+    # Debt-type breakdown for the donut widget
+    totals_by_type: dict[str, Decimal] = {}
+    for r in expense_rows:
+        key = r.item.debt_type
+        # Group installments and loans together under 'Parcelas' if both exist? Keep explicit!
+        totals_by_type[key] = totals_by_type.get(key, ZERO) + r.amount
+
+    breakdown = []
+    donut_offset = 0.0
+    circumference = 163.36  # 2 * pi * 26
+    type_palette = {
+        MonthlyPlanItem.CARD: ('Cartões', '#B68130'),
+        MonthlyPlanItem.INSTALLMENT: ('Parcelas', '#2B6B8E'),
+        MonthlyPlanItem.LOAN: ('Empréstimos', '#C15145'),
+        MonthlyPlanItem.FIXED: ('Fixas', '#6E6A62'),
+        MonthlyPlanItem.VARIABLE: ('Variáveis', '#8A8175'),
+        MonthlyPlanItem.AUTO_PERCENT: ('Regra %', '#1B7B60'),
+    }
+    for dtype, total in sorted(totals_by_type.items(), key=lambda kv: kv[1], reverse=True):
+        if total <= ZERO:
+            continue
+        label, color = type_palette.get(dtype, (dtype, '#6E6A62'))
+        pct = float((total / expenses_total) * 100) if expenses_total > ZERO else 0.0
+        dash = (pct / 100.0) * circumference
+        breakdown.append(
+            {
+                'code': dtype,
+                'label': label,
+                'color': color,
+                'total': total,
+                'pct': round(pct),
+                'dash': round(dash, 2),
+                'gap': round(circumference, 2),
+                'offset': round(-donut_offset, 2),
+            }
+        )
+        donut_offset += dash
+
+    top_debt_pct = breakdown[0]['pct'] if breakdown else 0
+
+    # Cards summary for current month + next 4 months (mini-bars)
+    card_rows = [r for r in expense_rows if r.item.debt_type == MonthlyPlanItem.CARD]
+    cards_total = sum((r.amount for r in card_rows), ZERO)
+    max_card_amount = max((r.amount for r in card_rows), default=ZERO)
+    open_cards = []
+    for r in sorted(card_rows, key=lambda x: x.amount, reverse=True):
+        if r.amount <= ZERO:
+            continue
+        bar_pct = (
+            int((r.amount / max_card_amount) * 100)
+            if max_card_amount > ZERO
+            else 0
+        )
+        open_cards.append(
+            {
+                'row': r,
+                'abbr': _bank_abbr(r.item.name),
+                'bar_pct': max(bar_pct, 8),
+                'owner_label': r.item.financial_owner.name,
+                'is_auto': r.item.pluggy_account_link_id is not None,
+            }
+        )
+
+    card_future_series = []
+    card_items = [i for i in filtered_items if i.debt_type == MonthlyPlanItem.CARD]
+    for m in card_future_months:
+        _, m_exp, _ = resolve_month_rows(
+            items=card_items,
+            entries=entries,
+            month=m,
+            household_income_total=household_incomes[m],
+        )
+        m_total = sum((r.amount for r in m_exp), ZERO)
+        card_future_series.append({'month': m, 'label': format_month_short(m), 'total': m_total})
+    max_future_card = max((p['total'] for p in card_future_series), default=ZERO)
+    for pt in card_future_series:
+        pt['height_pct'] = (
+            max(10, int((pt['total'] / max_future_card) * 100))
+            if max_future_card > ZERO and pt['total'] > ZERO
+            else 4
+        )
+
+    # Monthly projection series for main chart
+    chart_series = []
+    for m in proj_months:
+        _, m_exp, m_inc = resolve_month_rows(
+            items=filtered_items,
+            entries=entries,
+            month=m,
+            household_income_total=household_incomes[m],
+        )
+        m_exp_total = sum((r.amount for r in m_exp), ZERO)
+        chart_series.append(
+            {
+                'month': m,
+                'key': f'{m:%Y-%m}',
+                'label': format_month_short(m),
+                'income': m_inc,
+                'expenses': m_exp_total,
+                'surplus': m_inc - m_exp_total,
+                'is_current': m == target,
+            }
+        )
+
+    peak_month = max(chart_series, key=lambda s: s['expenses'], default=None)
+    turnaround_month = next(
+        (s for s in chart_series if s['surplus'] >= ZERO and s['expenses'] > ZERO),
+        None,
+    )
+    last_month = chart_series[-1] if chart_series else None
+
+    # Month navigation strip (2 back + current + 5 forward = 8 pills)
+    month_pills = [
+        {
+            'key': f'{m:%Y-%m}',
+            'label': format_month_short(m),
+            'is_current': m == target,
+        }
+        for m in proj_months
+    ]
+
+    return {
+        'month': target,
+        'month_key': f'{target:%Y-%m}',
+        'month_label': format_month_label(target),
+        'month_pills': month_pills,
+        'owner_filter': owner_param or 'all',
+        'income_rows': income_rows,
+        'expense_rows': expense_rows,
+        'income_total': income_total,
+        'expenses_total': expenses_total,
+        'paid_total': paid_total,
+        'remaining_total': remaining_total,
+        'surplus': surplus,
+        'paid_count': paid_count,
+        'open_count': open_count,
+        'paid_pct': paid_pct,
+        'breakdown': breakdown,
+        'top_debt_pct': top_debt_pct,
+        'cards_total': cards_total,
+        'cards_count': len(card_items),
+        'open_cards': open_cards,
+        'card_future_series': card_future_series,
+        'chart_series': chart_series,
+        'peak_month': peak_month,
+        'turnaround_month': turnaround_month,
+        'last_month': last_month,
+    }
+
+
+def build_projection_matrix(
+    *,
+    household: Household,
+    start_month: date,
+    months_count: int = 8,
+    owner_param: str | None = None,
+) -> dict:
+    """Build multi-month spreadsheet matrix (Projeção screen)."""
+    start = normalize_month(start_month)
+    months = [add_months(start, idx) for idx in range(months_count)]
+    owner = resolve_owner(household, owner_param)
+    all_items = list(_base_items_qs(household, None))
+    filtered_items = (
+        [i for i in all_items if i.financial_owner_id == owner.id]
+        if owner is not None
+        else all_items
+    )
+    entries = _entries_map(household, months)
+
+    household_incomes: dict[date, Decimal] = {}
+    for m in months:
+        _, _, inc_total = resolve_month_rows(items=all_items, entries=entries, month=m)
+        household_incomes[m] = inc_total
+
+    # Resolve every month once
+    by_month_expenses: dict[date, dict[int, ResolvedRow]] = {}
+    by_month_incomes: dict[date, dict[int, ResolvedRow]] = {}
+    totals_expenses: list[Decimal] = []
+    totals_incomes: list[Decimal] = []
+    totals_surplus: list[Decimal] = []
+
+    for m in months:
+        inc_rows, exp_rows, inc_total = resolve_month_rows(
+            items=filtered_items,
+            entries=entries,
+            month=m,
+            household_income_total=household_incomes[m],
+        )
+        by_month_incomes[m] = {r.item.id: r for r in inc_rows}
+        by_month_expenses[m] = {r.item.id: r for r in exp_rows}
+        exp_total = sum((r.amount for r in exp_rows), ZERO)
+        totals_incomes.append(inc_total)
+        totals_expenses.append(exp_total)
+        totals_surplus.append(inc_total - exp_total)
+
+    expense_items = [i for i in filtered_items if i.direction == MonthlyPlanItem.EXPENSE]
+    income_items = [i for i in filtered_items if i.direction == MonthlyPlanItem.INCOME]
+
+    expense_matrix = []
+    for item in expense_items:
+        cells = [by_month_expenses[m].get(item.id) for m in months]
+        if any(c is not None for c in cells):
+            expense_matrix.append({'item': item, 'cells': cells})
+
+    income_matrix = []
+    for item in income_items:
+        cells = [by_month_incomes[m].get(item.id) for m in months]
+        if any(c is not None for c in cells):
+            income_matrix.append({'item': item, 'cells': cells})
+
+    month_headers = [
+        {
+            'date': m,
+            'key': f'{m:%Y-%m}',
+            'label': format_month_short(m),
+            'year': m.year,
+        }
+        for m in months
+    ]
+
+    chart_series = [
+        {
+            'month': m,
+            'key': f'{m:%Y-%m}',
+            'label': format_month_short(m),
+            'income': totals_incomes[idx],
+            'expenses': totals_expenses[idx],
+            'surplus': totals_surplus[idx],
+            'is_current': idx == 2,
+        }
+        for idx, m in enumerate(months)
+    ]
+
+    return {
+        'start_month': start,
+        'months_count': months_count,
+        'owner_filter': owner_param or 'all',
+        'month_headers': month_headers,
+        'expense_matrix': expense_matrix,
+        'income_matrix': income_matrix,
+        'totals_expenses': totals_expenses,
+        'totals_incomes': totals_incomes,
+        'totals_surplus': totals_surplus,
+        'chart_series': chart_series,
+    }
+
+
+def build_cards_and_debts(
+    *,
+    household: Household,
+    month: date,
+    owner_param: str | None = None,
+) -> dict:
+    """Build context for Cartões e dívidas screen."""
+    target = normalize_month(month)
+    owner = resolve_owner(household, owner_param)
+    items = list(_base_items_qs(household, owner))
+    future_months = [add_months(target, idx) for idx in range(6)]
+    entries = _entries_map(household, future_months)
+
+    cards_by_owner: dict[str, list[dict]] = {}
+    cards_current_total = ZERO
+    cards_future_total = ZERO
+
+    for item in items:
+        if item.debt_type != MonthlyPlanItem.CARD:
+            continue
+        series = []
+        for idx, m in enumerate(future_months):
+            if not item.applies_to_month(m):
+                amount = ZERO
+                is_paid = False
+            else:
+                entry = entries.get((item.id, m))
+                amount = (
+                    entry.amount
+                    if (entry is not None and entry.amount is not None)
+                    else item.default_amount
+                )
+                is_paid = bool(entry and entry.is_paid)
+            series.append(
+                {
+                    'month': m,
+                    'key': f'{m:%Y-%m}',
+                    'label': format_month_short(m),
+                    'amount': quantize_money(amount),
+                    'is_paid': is_paid,
+                }
+            )
+            if idx == 0:
+                cards_current_total += quantize_money(amount)
+            else:
+                cards_future_total += quantize_money(amount)
+
+        max_s = max((s['amount'] for s in series), default=ZERO)
+        for s in series:
+            s['height_pct'] = (
+                max(10, int((s['amount'] / max_s) * 100))
+                if max_s > ZERO and s['amount'] > ZERO
+                else 4
+            )
+
+        owner_name = item.financial_owner.name
+        cards_by_owner.setdefault(owner_name, []).append(
+            {
+                'item': item,
+                'abbr': _bank_abbr(item.name),
+                'current': series[0],
+                'series': series[:5],
+                'future_total': sum((s['amount'] for s in series[1:]), ZERO),
+                'is_auto': item.pluggy_account_link_id is not None,
+            }
+        )
+
+    other_debts = []
+    other_debts_monthly = ZERO
+    for item in items:
+        if item.debt_type not in {MonthlyPlanItem.INSTALLMENT, MonthlyPlanItem.LOAN}:
+            continue
+        if not item.applies_to_month(target):
+            continue
+        entry = entries.get((item.id, target))
+        amount = (
+            entry.amount
+            if (entry is not None and entry.amount is not None)
+            else item.default_amount
+        )
+        other_debts_monthly += quantize_money(amount)
+        inst = item.installment_number_for(target)
+        progress_pct = 0
+        remaining_installments = None
+        if inst:
+            progress_pct = int(round((inst[0] / inst[1]) * 100))
+            remaining_installments = inst[1] - inst[0]
+        other_debts.append(
+            {
+                'item': item,
+                'amount': quantize_money(amount),
+                'is_paid': bool(entry and entry.is_paid),
+                'installment_current': inst[0] if inst else None,
+                'installment_total': inst[1] if inst else None,
+                'remaining_installments': remaining_installments,
+                'progress_pct': progress_pct,
+                'end_label': (
+                    f'{format_month_short(item.end_month)}/{str(item.end_month.year)[2:]}'
+                    if item.end_month
+                    else 'Sem prazo definido'
+                ),
+            }
+        )
+
+    return {
+        'month': target,
+        'month_key': f'{target:%Y-%m}',
+        'month_label': format_month_label(target),
+        'owner_filter': owner_param or 'all',
+        'cards_by_owner': cards_by_owner,
+        'cards_current_total': cards_current_total,
+        'cards_future_total': cards_future_total,
+        'cards_count': sum(len(v) for v in cards_by_owner.values()),
+        'other_debts': other_debts,
+        'other_debts_monthly': other_debts_monthly,
+    }
+
+
+def _bank_abbr(name: str) -> str:
+    lower = name.lower()
+    if 'nubank' in lower:
+        return 'NU'
+    if 'inter' in lower:
+        return 'IN'
+    if 'mercado' in lower:
+        return 'MP'
+    if 'ita' in lower:
+        return 'IT'
+    if 'santander' in lower:
+        return 'SA'
+    if 'xp' in lower:
+        return 'XP'
+    if 'c6' in lower:
+        return 'C6'
+    words = [w for w in name.split() if len(w) > 1]
+    if len(words) >= 2:
+        return (words[0][0] + words[1][0]).upper()
+    return name[:2].upper() if name else 'CT'

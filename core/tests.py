@@ -113,12 +113,12 @@ class PrivateEntryPointTest(TestCase):
 
         self.assertRedirects(response, '/login/')
 
-    def test_root_redirects_authenticated_user_to_dashboard(self):
+    def test_root_redirects_authenticated_user_to_planner(self):
         self.client.force_login(self.user)
 
         response = self.client.get('/')
 
-        self.assertRedirects(response, '/dashboard/')
+        self.assertRedirects(response, '/plano/')
 
 
 class DashboardHouseholdScopeTest(TestCase):

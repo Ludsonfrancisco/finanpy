@@ -1,0 +1,100 @@
+{% extends "planner/base_planner.html" %}
+
+{% block title %}Editar {{ editing_item.name }} | Lar Finance{% endblock %}
+
+{% block content %}
+<section class="p-context">
+  <div class="p-context-left">
+    <h1 class="p-page-title">Editar {{ editing_item.name }}</h1>
+  </div>
+  <div class="p-context-right">
+    <a href="{% url 'planner:month' %}" class="p-btn-ghost">Voltar ao mês</a>
+  </div>
+</section>
+
+<section class="p-panel" style="max-width:640px;">
+  <form method="post">
+    {% csrf_token %}
+    {% if edit_form.errors %}
+      <div class="p-alert p-alert-error" style="margin-bottom:14px;">
+        Confira os campos abaixo e tente novamente.
+      </div>
+    {% endif %}
+
+    <div class="p-form-grid">
+      <div class="p-field">
+        <label for="id_direction">Natureza</label>
+        {{ edit_form.direction }}
+      </div>
+      <div class="p-field">
+        <label for="id_debt_type">Tipo</label>
+        {{ edit_form.debt_type }}
+      </div>
+    </div>
+
+    <div class="p-field">
+      <label for="id_name">Nome</label>
+      {{ edit_form.name }}
+    </div>
+
+    <div class="p-form-grid">
+      <div class="p-field">
+        <label for="id_default_amount">Valor mensal padrão (R$)</label>
+        {{ edit_form.default_amount }}
+      </div>
+      <div class="p-field">
+        <label for="id_percentage_of_income">Percentual sobre entradas (%)</label>
+        {{ edit_form.percentage_of_income }}
+      </div>
+    </div>
+
+    <div class="p-form-grid">
+      <div class="p-field">
+        <label for="id_due_day">Dia do vencimento</label>
+        {{ edit_form.due_day }}
+      </div>
+      <div class="p-field">
+        <label for="id_financial_owner">Titular</label>
+        {{ edit_form.financial_owner }}
+      </div>
+    </div>
+
+    <div class="p-form-grid">
+      <div class="p-field">
+        <label for="id_start_month_input">Mês inicial</label>
+        {{ edit_form.start_month_input }}
+      </div>
+      <div class="p-field">
+        <label for="id_end_month_input">Mês final (opcional)</label>
+        {{ edit_form.end_month_input }}
+      </div>
+    </div>
+
+    <div class="p-form-grid">
+      <div class="p-field">
+        <label for="id_total_installments">Total de parcelas</label>
+        {{ edit_form.total_installments }}
+      </div>
+      <div class="p-field">
+        <label for="id_starting_installment">Começa na parcela</label>
+        {{ edit_form.starting_installment }}
+      </div>
+    </div>
+
+    <div class="p-field">
+      <label for="id_notes">Observação</label>
+      {{ edit_form.notes }}
+    </div>
+
+    <div class="p-modal-foot" style="justify-content:space-between;">
+      <button type="submit" formaction="{% url 'planner:item_archive' item_id=editing_item.pk %}" class="p-btn-ghost" style="color:var(--p-terracotta); border-color:var(--p-terracotta);">
+        Arquivar item
+      </button>
+      <div style="display:flex; gap:10px;">
+        <a href="{% url 'planner:month' %}" class="p-btn-ghost">Cancelar</a>
+        <button type="submit" class="p-btn-primary">Salvar alterações</button>
+      </div>
+    </div>
+  </form>
+</section>
+{% endblock %}

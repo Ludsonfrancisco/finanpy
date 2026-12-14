@@ -22,7 +22,7 @@ from transactions.queries import without_transfers
 class HomeView(View):
     def get(self, request):
         if request.user.is_authenticated:
-            return redirect('dashboard')
+            return redirect('planner:month')
         return redirect('users:login')
 
 

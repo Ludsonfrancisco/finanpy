@@ -1,0 +1,352 @@
+import os
+from decimal import Decimal, InvalidOperation
+
+from django.contrib import messages
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404, redirect
+from django.urls import reverse
+from django.utils import timezone
+from django.views import View
+from django.views.generic import TemplateView
+
+from households.mixins import HouseholdContextMixin
+from households.models import FinancialOwner
+from openfinance.models import PluggyAccountLink, PluggyItem
+from planner.forms import MonthlyPlanItemForm
+from planner.models import MonthlyEntry, MonthlyPlanItem, add_months, normalize_month
+from planner.services import (
+    build_cards_and_debts,
+    build_month_snapshot,
+    build_projection_matrix,
+    parse_month_param,
+    quantize_money,
+)
+from planner.templatetags.planner_tags import format_brl_number
+
+
+def parse_ptbr_decimal(raw: str | None) -> Decimal:
+    """Parse pt-BR or standard decimal input into exact Decimal."""
+    text = (raw or '').strip().replace('R$', '').replace(' ', '')
+    if not text:
+        raise ValueError('Informe um valor.')
+    if ',' in text and '.' in text:
+        # e.g. 1.234,56 -> 1234.56
+        text = text.replace('.', '').replace(',', '.')
+    elif ',' in text:
+        text = text.replace(',', '.')
+    try:
+        value = Decimal(text)
+    except InvalidOperation as exc:
+        raise ValueError('Valor inválido.') from exc
+    if value < Decimal('0.00'):
+        raise ValueError('O valor não pode ser negativo.')
+    return quantize_money(value)
+
+
+class PlannerBaseMixin(LoginRequiredMixin, HouseholdContextMixin):
+    active_tab = 'month'
+
+    def get_current_month(self):
+        return parse_month_param(self.request.GET.get('mes'))
+
+    def get_owner_param(self):
+        raw = (self.request.GET.get('owner') or 'all').strip().lower()
+        return raw if raw in {'all', 'self', 'spouse', 'shared'} else 'all'
+
+    def get_shared_context(self):
+        household = self.household
+        current_month = self.get_current_month()
+        owners = list(
+            FinancialOwner.objects.filter(household=household, is_active=True).order_by('id')
+        )
+        pluggy_items = list(PluggyItem.objects.filter(household=household))
+        pluggy_card_links = PluggyAccountLink.objects.filter(
+            household=household,
+            pluggy_subtype='CREDIT_CARD',
+        ).count()
+        return {
+            'active_tab': self.active_tab,
+            'owners': owners,
+            'item_form': MonthlyPlanItemForm(
+                household=household,
+                default_month=current_month,
+            ),
+            'pluggy_items_count': len(pluggy_items),
+            'pluggy_card_links_count': pluggy_card_links,
+            'current_month_key': f'{current_month:%Y-%m}',
+        }
+
+
+class PlannerMonthView(PlannerBaseMixin, TemplateView):
+    template_name = 'planner/month.html'
+    active_tab = 'month'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update(self.get_shared_context())
+        snapshot = build_month_snapshot(
+            household=self.household,
+            month=self.get_current_month(),
+            owner_param=self.get_owner_param(),
+        )
+        context.update(snapshot)
+        return context
+
+
+class PlannerProjectionView(PlannerBaseMixin, TemplateView):
+    template_name = 'planner/projection.html'
+    active_tab = 'projection'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update(self.get_shared_context())
+        current_month = self.get_current_month()
+        raw_span = self.request.GET.get('meses', '8')
+        months_count = 12 if raw_span == '12' else (6 if raw_span == '6' else 8)
+        start_month = add_months(current_month, -2) if months_count == 8 else current_month
+        matrix = build_projection_matrix(
+            household=self.household,
+            start_month=start_month,
+            months_count=months_count,
+            owner_param=self.get_owner_param(),
+        )
+        context.update(matrix)
+        return context
+
+
+class PlannerCardsView(PlannerBaseMixin, TemplateView):
+    template_name = 'planner/cards.html'
+    active_tab = 'cards'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update(self.get_shared_context())
+        cards_ctx = build_cards_and_debts(
+            household=self.household,
+            month=self.get_current_month(),
+            owner_param=self.get_owner_param(),
+        )
+        context.update(cards_ctx)
+        return context
+
+
+class PlannerConnectionsView(PlannerBaseMixin, TemplateView):
+    template_name = 'planner/connections.html'
+    active_tab = 'connections'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update(self.get_shared_context())
+        items = list(
+            PluggyItem.objects.filter(household=self.household).prefetch_related('account_links')
+        )
+        context.update(
+            {
+                'pluggy_items': items,
+                'has_pluggy_self': bool(os.environ.get('PLUGGY_CLIENT_ID', '').strip()),
+                'has_pluggy_spouse': bool(
+                    os.environ.get('PLUGGY_SPOUSE_CLIENT_ID', '').strip()
+                ),
+                'has_gemini_key': bool(os.environ.get('GEMINI_API_KEY', '').strip()),
+                'has_telegram_token': bool(
+                    os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
+                ),
+            }
+        )
+        return context
+
+
+class PlanItemCreateView(PlannerBaseMixin, View):
+    def post(self, request):
+        target_month = parse_month_param(request.POST.get('start_month_input'))
+        post_data = request.POST.copy()
+        if post_data.get('default_amount'):
+            try:
+                post_data['default_amount'] = str(
+                    parse_ptbr_decimal(post_data.get('default_amount'))
+                )
+            except ValueError:
+                pass
+        if post_data.get('percentage_of_income'):
+            try:
+                post_data['percentage_of_income'] = str(
+                    parse_ptbr_decimal(post_data.get('percentage_of_income'))
+                )
+            except ValueError:
+                pass
+
+        form = MonthlyPlanItemForm(
+            post_data,
+            household=self.household,
+            default_month=target_month,
+        )
+        if form.is_valid():
+            item = form.save(user=request.user)
+            if form.cleaned_data.get('paid_this_month'):
+                MonthlyEntry.objects.update_or_create(
+                    household=self.household,
+                    item=item,
+                    month=normalize_month(item.start_month),
+                    defaults={'is_paid': True, 'paid_at': timezone.now()},
+                )
+            messages.success(request, f'"{item.name}" foi salvo no plano.')
+            return redirect(f"{reverse('planner:month')}?mes={item.start_month:%Y-%m}")
+
+        for field, errs in form.errors.items():
+            for err in errs:
+                messages.error(request, f'{err}')
+        return redirect(f"{reverse('planner:month')}?mes={target_month:%Y-%m}")
+
+
+class PlanItemUpdateView(PlannerBaseMixin, TemplateView):
+    template_name = 'planner/item_edit.html'
+    active_tab = 'month'
+
+    def get_item(self):
+        return get_object_or_404(
+            MonthlyPlanItem,
+            pk=self.kwargs['item_id'],
+            household=self.household,
+        )
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update(self.get_shared_context())
+        item = self.get_item()
+        context['editing_item'] = item
+        context['edit_form'] = kwargs.get('edit_form') or MonthlyPlanItemForm(
+            instance=item,
+            household=self.household,
+            default_month=item.start_month,
+        )
+        return context
+
+    def post(self, request, item_id):
+        item = self.get_item()
+        post_data = request.POST.copy()
+        if post_data.get('default_amount'):
+            try:
+                post_data['default_amount'] = str(
+                    parse_ptbr_decimal(post_data.get('default_amount'))
+                )
+            except ValueError:
+                pass
+        if post_data.get('percentage_of_income'):
+            try:
+                post_data['percentage_of_income'] = str(
+                    parse_ptbr_decimal(post_data.get('percentage_of_income'))
+                )
+            except ValueError:
+                pass
+
+        form = MonthlyPlanItemForm(
+            post_data,
+            instance=item,
+            household=self.household,
+            default_month=item.start_month,
+        )
+        if form.is_valid():
+            form.save(user=request.user)
+            messages.success(request, f'"{item.name}" atualizado.')
+            return redirect(reverse('planner:month'))
+        return self.render_to_response(self.get_context_data(edit_form=form))
+
+
+class PlanItemArchiveView(PlannerBaseMixin, View):
+    def post(self, request, item_id):
+        item = get_object_or_404(
+            MonthlyPlanItem,
+            pk=item_id,
+            household=self.household,
+        )
+        item.is_active = False
+        item.save(update_fields=['is_active', 'updated_at'])
+        if request.headers.get('Accept') == 'application/json':
+            return JsonResponse({'status': 'archived', 'item_id': item.pk})
+        messages.success(request, f'"{item.name}" foi arquivado.')
+        return redirect(reverse('planner:month'))
+
+
+class EntryTogglePaidView(PlannerBaseMixin, View):
+    def post(self, request, item_id, month_key):
+        item = get_object_or_404(
+            MonthlyPlanItem,
+            pk=item_id,
+            household=self.household,
+            is_active=True,
+        )
+        month = parse_month_param(month_key)
+        entry, _ = MonthlyEntry.objects.get_or_create(
+            household=self.household,
+            item=item,
+            month=month,
+        )
+        entry.is_paid = not entry.is_paid
+        entry.paid_at = timezone.now() if entry.is_paid else None
+        entry.full_clean()
+        entry.save()
+
+        owner_param = request.POST.get('owner') or request.GET.get('owner') or 'all'
+        snapshot = build_month_snapshot(
+            household=self.household,
+            month=month,
+            owner_param=owner_param,
+        )
+        if 'application/json' in (request.headers.get('Accept') or ''):
+            return JsonResponse(
+                {
+                    'item_id': item.pk,
+                    'month': f'{month:%Y-%m}',
+                    'is_paid': entry.is_paid,
+                    'paid_total': f"{snapshot['paid_total']:.2f}",
+                    'paid_total_fmt': format_brl_number(snapshot['paid_total']),
+                    'remaining_total': f"{snapshot['remaining_total']:.2f}",
+                    'remaining_total_fmt': format_brl_number(snapshot['remaining_total']),
+                    'paid_pct': snapshot['paid_pct'],
+                    'open_count': snapshot['open_count'],
+                }
+            )
+        return redirect(f"{reverse('planner:month')}?mes={month:%Y-%m}&owner={owner_param}")
+
+
+class EntryUpdateAmountView(PlannerBaseMixin, View):
+    def post(self, request, item_id, month_key):
+        item = get_object_or_404(
+            MonthlyPlanItem,
+            pk=item_id,
+            household=self.household,
+            is_active=True,
+        )
+        month = parse_month_param(month_key)
+        try:
+            amount = parse_ptbr_decimal(request.POST.get('amount'))
+        except ValueError as exc:
+            if 'application/json' in (request.headers.get('Accept') or ''):
+                return JsonResponse({'error': str(exc)}, status=400)
+            messages.error(request, str(exc))
+            return redirect(f"{reverse('planner:month')}?mes={month:%Y-%m}")
+
+        entry, _ = MonthlyEntry.objects.get_or_create(
+            household=self.household,
+            item=item,
+            month=month,
+        )
+        entry.amount = amount
+        entry.full_clean()
+        entry.save()
+
+        if 'application/json' in (request.headers.get('Accept') or ''):
+            snapshot = build_month_snapshot(household=self.household, month=month)
+            return JsonResponse(
+                {
+                    'item_id': item.pk,
+                    'month': f'{month:%Y-%m}',
+                    'amount': f'{amount:.2f}',
+                    'amount_fmt': format_brl_number(amount),
+                    'expenses_total_fmt': format_brl_number(snapshot['expenses_total']),
+                    'remaining_total_fmt': format_brl_number(snapshot['remaining_total']),
+                    'surplus_fmt': format_brl_number(snapshot['surplus']),
+                }
+            )
+        return redirect(f"{reverse('planner:month')}?mes={month:%Y-%m}")

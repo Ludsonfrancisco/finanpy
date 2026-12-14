@@ -1,0 +1,201 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{% block title %}Lar Finance{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'css/planner-fonts.css' %}">
+  <link rel="stylesheet" href="{% static 'css/planner.css' %}">
+</head>
+<body>
+  <a href="#conteudo-principal" class="sr-only">Ir para o conteúdo principal</a>
+
+  <header class="p-topbar">
+    <a href="{% url 'planner:month' %}" class="p-brand">
+      <span class="p-brand-dot" aria-hidden="true"></span>
+      <span>Lar Finance</span>
+    </a>
+
+    <nav class="p-nav" aria-label="Navegação principal">
+      <a href="{% url 'planner:month' %}?mes={{ current_month_key }}" class="p-nav-link {% if active_tab == 'month' %}is-active{% endif %}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M8 2.5v4M16 2.5v4M3 9.5h18"/></svg>
+        <span>Mês atual</span>
+      </a>
+      <a href="{% url 'planner:projection' %}?mes={{ current_month_key }}" class="p-nav-link {% if active_tab == 'projection' %}is-active{% endif %}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l5.5-5.5 4 4L21 7"/><path d="M15 7h6v6"/></svg>
+        <span>Projeção</span>
+      </a>
+      <a href="{% url 'planner:cards' %}?mes={{ current_month_key }}" class="p-nav-link {% if active_tab == 'cards' %}is-active{% endif %}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6.5 15h4"/></svg>
+        <span>Cartões e dívidas</span>
+      </a>
+      <a href="{% url 'planner:connections' %}?mes={{ current_month_key }}" class="p-nav-link {% if active_tab == 'connections' %}is-active{% endif %}">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a4.5 4.5 0 0 0 6.4 0l2.1-2.1a4.5 4.5 0 0 0-6.4-6.4L10.8 5.8"/><path d="M14 11a4.5 4.5 0 0 0-6.4 0l-2.1 2.1a4.5 4.5 0 0 0 6.4 6.4l1.3-1.3"/></svg>
+        <span>Conexões</span>
+        {% if pluggy_items_count %}
+          <span class="p-nav-chip">{{ pluggy_items_count }}</span>
+        {% endif %}
+      </a>
+    </nav>
+
+    <div class="p-top-actions">
+      <button type="button" class="p-btn-cmd" data-open-modal="assistant-preview-modal" title="Assistente (Fase 3)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#D8A24A" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5A2.5 2.5 0 0 1 7 4h10a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 17 16h-5.5L7 19.5V16H7a2.5 2.5 0 0 1-2.5-2.5v-7z"/></svg>
+        <span class="p-cmd-label">Perguntar ou lançar</span>
+        <kbd>⌘J</kbd>
+      </button>
+      <button type="button" class="p-btn-primary" data-open-modal="new-item-modal">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Novo lançamento</span>
+      </button>
+      <form method="post" action="{% url 'users:logout' %}" style="display:inline;">
+        {% csrf_token %}
+        <button type="submit" class="p-logout-btn" title="Sair">Sair</button>
+      </form>
+    </div>
+  </header>
+
+  <main id="conteudo-principal" class="p-main">
+    {% if messages %}
+      <div class="p-alerts" role="status">
+        {% for message in messages %}
+          <div class="p-alert {% if message.tags == 'error' %}p-alert-error{% else %}p-alert-success{% endif %}">
+            {{ message }}
+          </div>
+        {% endfor %}
+      </div>
+    {% endif %}
+
+    {% block content %}{% endblock %}
+  </main>
+
+  <!-- Mobile Bottom Bar (< 900px) -->
+  <nav class="p-mobile-nav" aria-label="Navegação mobile">
+    <a href="{% url 'planner:month' %}?mes={{ current_month_key }}" class="{% if active_tab == 'month' %}is-active{% endif %}">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M8 2.5v4M16 2.5v4M3 9.5h18"/></svg>
+      <span>Mês</span>
+    </a>
+    <a href="{% url 'planner:projection' %}?mes={{ current_month_key }}" class="{% if active_tab == 'projection' %}is-active{% endif %}">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l5.5-5.5 4 4L21 7"/><path d="M15 7h6v6"/></svg>
+      <span>Projeção</span>
+    </a>
+    <a href="{% url 'planner:cards' %}?mes={{ current_month_key }}" class="{% if active_tab == 'cards' %}is-active{% endif %}">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6.5 15h4"/></svg>
+      <span>Cartões</span>
+    </a>
+    <a href="{% url 'planner:connections' %}?mes={{ current_month_key }}" class="{% if active_tab == 'connections' %}is-active{% endif %}">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a4.5 4.5 0 0 0 6.4 0l2.1-2.1a4.5 4.5 0 0 0-6.4-6.4L10.8 5.8"/><path d="M14 11a4.5 4.5 0 0 0-6.4 0l-2.1 2.1a4.5 4.5 0 0 0 6.4 6.4l1.3-1.3"/></svg>
+      <span>Conexões</span>
+    </a>
+  </nav>
+
+  <!-- Modal: Novo lançamento -->
+  <div id="new-item-modal" class="p-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="new-item-title">
+    <div class="p-modal">
+      <div class="p-modal-head">
+        <h2 id="new-item-title" class="p-modal-title">Novo lançamento no plano</h2>
+        <button type="button" class="p-modal-close" data-close-modal aria-label="Fechar">&times;</button>
+      </div>
+      <form method="post" action="{% url 'planner:item_create' %}">
+        {% csrf_token %}
+        <div class="p-form-grid">
+          <div class="p-field">
+            <label for="id_direction">Natureza</label>
+            {{ item_form.direction }}
+          </div>
+          <div class="p-field">
+            <label for="id_debt_type">Tipo</label>
+            {{ item_form.debt_type }}
+          </div>
+        </div>
+
+        <div class="p-field">
+          <label for="id_name">Nome</label>
+          <input type="text" name="name" id="id_name" required maxlength="120" placeholder="Ex.: Fatura Nubank, Acordo de luz, Salário">
+        </div>
+
+        <div class="p-form-grid">
+          <div class="p-field" id="field-amount-wrap">
+            <label for="id_default_amount">Valor mensal (R$)</label>
+            <input type="text" name="default_amount" id="id_default_amount" inputmode="decimal" placeholder="0,00">
+          </div>
+          <div class="p-field" id="field-percentage-wrap" style="display:none;">
+            <label for="id_percentage_of_income">Percentual sobre entradas (%)</label>
+            <input type="text" name="percentage_of_income" id="id_percentage_of_income" inputmode="decimal" placeholder="10,00">
+          </div>
+          <div class="p-field">
+            <label for="id_due_day">Dia do vencimento</label>
+            <input type="number" name="due_day" id="id_due_day" min="1" max="31" placeholder="Ex.: 10">
+          </div>
+        </div>
+
+        <div class="p-form-grid">
+          <div class="p-field">
+            <label for="id_financial_owner">Titular</label>
+            {{ item_form.financial_owner }}
+          </div>
+          <div class="p-field">
+            <label for="id_start_month_input">Mês inicial</label>
+            <input type="month" name="start_month_input" id="id_start_month_input" value="{{ current_month_key }}">
+          </div>
+        </div>
+
+        <div class="p-form-grid" id="field-installments-wrap" style="display:none;">
+          <div class="p-field">
+            <label for="id_total_installments">Total de parcelas</label>
+            <input type="number" name="total_installments" id="id_total_installments" min="1" max="360" placeholder="Ex.: 8">
+          </div>
+          <div class="p-field">
+            <label for="id_starting_installment">Começa na parcela</label>
+            <input type="number" name="starting_installment" id="id_starting_installment" min="1" value="1">
+          </div>
+        </div>
+
+        <div class="p-form-grid">
+          <div class="p-field">
+            <label for="id_end_month_input">Mês final (opcional)</label>
+            <input type="month" name="end_month_input" id="id_end_month_input">
+          </div>
+          <div class="p-field" style="justify-content:center; padding-top:16px;">
+            <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; color:var(--p-ink);">
+              <input type="checkbox" name="paid_this_month" id="id_paid_this_month" style="width:16px; height:16px;">
+              <span>Já está pago no mês inicial</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="p-field">
+          <label for="id_notes">Observação (opcional)</label>
+          <input type="text" name="notes" id="id_notes" maxlength="240" placeholder="Ex.: valor devolvido no salário">
+        </div>
+
+        <div class="p-modal-foot">
+          <button type="button" class="p-btn-ghost" data-close-modal>Cancelar</button>
+          <button type="submit" class="p-btn-primary">Salvar no plano</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Atalho do Assistente (ativado na Fase 3) -->
+  <div id="assistant-preview-modal" class="p-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="assistant-preview-title">
+    <div class="p-modal">
+      <div class="p-modal-head">
+        <h2 id="assistant-preview-title" class="p-modal-title">Assistente do Lar Finance</h2>
+        <button type="button" class="p-modal-close" data-close-modal aria-label="Fechar">&times;</button>
+      </div>
+      <p style="font-size:13.5px; color:var(--p-ink-muted); line-height:1.6;">
+        O atalho <strong>⌘J / Ctrl+J</strong> já está reservado para o assistente com Gemini gratuito e fallback local, previsto na Fase 3, junto com o servidor MCP local e os canais de mensagem.
+      </p>
+      <div class="p-modal-foot">
+        <a href="{% url 'planner:connections' %}" class="p-btn-ghost">Ver conexões</a>
+        <button type="button" class="p-btn-primary" data-close-modal>Entendi</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="{% static 'js/planner.js' %}"></script>
+</body>
+</html>
