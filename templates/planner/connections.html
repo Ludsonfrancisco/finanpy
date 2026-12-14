@@ -8,7 +8,11 @@
     <h1 class="p-page-title">Conexões e automações</h1>
   </div>
   <div class="p-context-right">
-    <a href="{% url 'dashboard' %}" class="p-btn-ghost">Abrir painel de extrato detalhado</a>
+    <form method="post" action="{% url 'planner:sync_cards' %}" style="display:inline;">
+      {% csrf_token %}
+      <input type="hidden" name="profile" value="all">
+      <button type="submit" class="p-btn-primary">Sincronizar todos os cartões</button>
+    </form>
   </div>
 </section>
 
@@ -19,7 +23,7 @@
       <div class="p-phead">
         <div>
           <h3 class="p-ptitle">Titular: Eu (CPF 1)</h3>
-          <p class="p-psub">Credenciais em ambiente: PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET</p>
+          <p class="p-psub">Credenciais no ambiente: PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET</p>
         </div>
         {% if has_pluggy_self %}
           <span class="p-status-paid">Configurado</span>
@@ -27,9 +31,14 @@
           <span class="p-status-open">Aguardando chave no EasyPanel</span>
         {% endif %}
       </div>
-      <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55;">
-        Conexões vinculadas neste Lar: <strong>{{ pluggy_items_count }}</strong> {% if pluggy_items_count == 1 %}item{% else %}itens{% endif %} e <strong>{{ pluggy_card_links_count }}</strong> {% if pluggy_card_links_count == 1 %}cartão{% else %}cartões{% endif %}. Na Fase 2 a sincronização automática de faturas alimenta o plano mensal sem duplicar lançamentos.
+      <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55; margin-bottom:12px;">
+        {{ pluggy_self_items }} conexão{{ pluggy_self_items|pluralize:"ões" }} vinculada{{ pluggy_self_items|pluralize }} a este perfil.
       </p>
+      <form method="post" action="{% url 'planner:sync_cards' %}">
+        {% csrf_token %}
+        <input type="hidden" name="profile" value="self">
+        <button type="submit" class="p-btn-ghost">Sincronizar agora</button>
+      </form>
     </div>
 
     <div class="p-panel">
@@ -41,56 +50,79 @@
         {% if has_pluggy_spouse %}
           <span class="p-status-paid">Configurado</span>
         {% else %}
-          <span class="p-status-open">Pronto para Fase 2</span>
+          <span class="p-status-open">Aguardando chave no EasyPanel</span>
         {% endif %}
       </div>
-      <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55;">
-        Permite conectar a conta gratuita Meu Pluggy do segundo CPF no mesmo Lar, mantendo cada cartão atribuído ao titular correspondente.
+      <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55; margin-bottom:12px;">
+        {{ pluggy_spouse_items }} conexão{{ pluggy_spouse_items|pluralize:"ões" }} vinculada{{ pluggy_spouse_items|pluralize }} a este perfil.
       </p>
+      <form method="post" action="{% url 'planner:sync_cards' %}">
+        {% csrf_token %}
+        <input type="hidden" name="profile" value="spouse">
+        <button type="submit" class="p-btn-ghost">Sincronizar agora</button>
+      </form>
     </div>
   </div>
 </section>
 
 <section>
-  <h2 class="p-ptitle" style="margin-bottom:10px;">Assistente IA e canais (custo extra R$ 0)</h2>
+  <h2 class="p-ptitle" style="margin-bottom:10px;">Assistente e canais de mensagem</h2>
   <div class="p-conn-grid-3">
     <div class="p-panel">
       <div class="p-phead">
-        <h3 class="p-ptitle">Assistente Web (⌘J)</h3>
+        <h3 class="p-ptitle">Assistente na tela (⌘J)</h3>
         {% if has_gemini_key %}
-          <span class="p-status-paid">Chave detectada</span>
+          <span class="p-status-paid">Gemini ativo</span>
         {% else %}
-          <span class="p-status-open">Fase 3</span>
+          <span class="p-status-open">Busca local ativa</span>
         {% endif %}
       </div>
       <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55;">
-        API gratuita do Google AI Studio (Gemini 2.5 Flash) com fallback local no SQLite, ações seguras e atualização imediata da tela.
+        Usa a API gratuita do Google AI Studio quando <code>GEMINI_API_KEY</code> está definida. Sem a chave, responde por busca direta no banco, sem custo e sem quebrar a tela.
       </p>
     </div>
 
     <div class="p-panel">
       <div class="p-phead">
-        <h3 class="p-ptitle">Bot Telegram</h3>
+        <h3 class="p-ptitle">Telegram</h3>
         {% if has_telegram_token %}
-          <span class="p-status-paid">Token detectado</span>
+          <span class="p-status-paid">Token definido</span>
         {% else %}
-          <span class="p-status-open">Fase 4</span>
+          <span class="p-status-open">Aguardando token</span>
         {% endif %}
       </div>
       <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55;">
-        Canal oficial gratuito por webhook para lançar contas fora do cartão, dar baixa em pagamentos e pedir resumos do mês.
+        Webhook em <code>/ai/webhooks/telegram/</code>, restrito aos chats listados em <code>TELEGRAM_ALLOWED_CHAT_IDS</code>.
       </p>
     </div>
 
     <div class="p-panel">
       <div class="p-phead">
-        <h3 class="p-ptitle">WhatsApp e MCP local</h3>
-        <span class="p-status-open">Fases 3 e 4</span>
+        <h3 class="p-ptitle">WhatsApp</h3>
+        {% if has_whatsapp_config %}
+          <span class="p-status-paid">Segredo definido</span>
+        {% else %}
+          <span class="p-status-open">Aguardando segredo</span>
+        {% endif %}
       </div>
       <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55;">
-        Servidor MCP local em stdio para operar o Lar Finance direto pelo Antigravity, compartilhando o mesmo motor do WhatsApp e Telegram.
+        Webhook em <code>/ai/webhooks/whatsapp/</code>, compatível com Meta Cloud API e Evolution API, restrito aos números de <code>WHATSAPP_ALLOWED_NUMBERS</code>.
       </p>
     </div>
+  </div>
+
+  <div class="p-panel" style="margin-top:16px;">
+    <div class="p-phead">
+      <h3 class="p-ptitle">Servidor MCP local (Antigravity)</h3>
+      {% if has_mcp_token %}
+        <span class="p-status-paid">Token definido</span>
+      {% else %}
+        <span class="p-status-open">Aguardando token</span>
+      {% endif %}
+    </div>
+    <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55;">
+      Arquivo <code>mcp/lar-finance-mcp/server.py</code>, autenticado por <code>LAR_FINANCE_API_TOKEN</code> nos endpoints <code>/api/planner/</code>. As instruções de registro estão no README da pasta.
+    </p>
   </div>
 </section>
 {% endblock %}

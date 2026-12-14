@@ -12,6 +12,7 @@ from django.views.generic import TemplateView
 
 from households.mixins import HouseholdContextMixin
 from households.models import FinancialOwner
+from openfinance.card_sync import sync_household_cards
 from openfinance.models import PluggyAccountLink, PluggyItem
 from planner.forms import MonthlyPlanItemForm
 from planner.models import MonthlyEntry, MonthlyPlanItem, add_months, normalize_month
@@ -144,6 +145,12 @@ class PlannerConnectionsView(PlannerBaseMixin, TemplateView):
         context.update(
             {
                 'pluggy_items': items,
+                'pluggy_self_items': sum(
+                    1 for i in items if i.owner_profile == PluggyItem.PROFILE_SELF
+                ),
+                'pluggy_spouse_items': sum(
+                    1 for i in items if i.owner_profile == PluggyItem.PROFILE_SPOUSE
+                ),
                 'has_pluggy_self': bool(os.environ.get('PLUGGY_CLIENT_ID', '').strip()),
                 'has_pluggy_spouse': bool(
                     os.environ.get('PLUGGY_SPOUSE_CLIENT_ID', '').strip()
@@ -152,9 +159,50 @@ class PlannerConnectionsView(PlannerBaseMixin, TemplateView):
                 'has_telegram_token': bool(
                     os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
                 ),
+                'has_whatsapp_config': bool(
+                    os.environ.get('WHATSAPP_VERIFY_TOKEN', '').strip()
+                    or os.environ.get('WHATSAPP_WEBHOOK_SECRET', '').strip()
+                ),
+                'has_mcp_token': bool(
+                    os.environ.get('LAR_FINANCE_API_TOKEN', '').strip()
+                ),
             }
         )
         return context
+
+
+class PlannerSyncCardsView(PlannerBaseMixin, View):
+    def post(self, request):
+        profile = (request.POST.get('profile') or 'all').strip().lower()
+        if profile not in {'self', 'spouse', 'all'}:
+            profile = 'all'
+
+        summary = sync_household_cards(
+            household=self.household,
+            user=request.user,
+            profile=profile,
+        )
+        if 'application/json' in (request.headers.get('Accept') or ''):
+            return JsonResponse(summary)
+
+        if summary['errors']:
+            messages.error(
+                request,
+                'A sincronização terminou com erro: '
+                + '; '.join(e['error'] for e in summary['errors'])[:240],
+            )
+        elif summary['items_processed'] == 0:
+            messages.error(
+                request,
+                'Nenhuma conexão Open Finance encontrada para este perfil.',
+            )
+        else:
+            messages.success(
+                request,
+                f"{summary['cards_synced']} cartão(ões) sincronizado(s), "
+                f"{summary['entries_updated']} fatura(s) atualizada(s).",
+            )
+        return redirect(reverse('planner:connections'))
 
 
 class PlanItemCreateView(PlannerBaseMixin, View):

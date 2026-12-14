@@ -1,0 +1,730 @@
+"""Tests for Dual-CPF Meu Pluggy support and credit card sync into planner."""
+
+import datetime
+import io
+import os
+from decimal import Decimal
+from unittest import mock
+
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
+
+from accounts.models import Account
+from households.models import FinancialOwner
+from households.services import ensure_household_for_user
+from openfinance.card_sync import (
+    sync_household_cards,
+    sync_item_cards_to_planner,
+)
+from openfinance.client import (
+    PluggyAuthError,
+    PluggyClient,
+    PluggyCredentials,
+    PluggyRequestError,
+)
+from openfinance.ingestion import link_item_accounts
+from openfinance.models import PluggyAccountLink, PluggyItem
+from openfinance.tests.support import FakePluggyServer, json_route
+from planner.models import MonthlyEntry, MonthlyPlanItem
+
+User = get_user_model()
+
+SYNTHETIC_ENV_KEYS = (
+    'PLUGGY_CLIENT_ID',
+    'PLUGGY_CLIENT_SECRET',
+    'PLUGGY_SPOUSE_CLIENT_ID',
+    'PLUGGY_SPOUSE_CLIENT_SECRET',
+    'PLUGGY_BASE_URL',
+)
+
+
+def _clean_env(extra=None):
+    cleaned = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in SYNTHETIC_ENV_KEYS
+    }
+    if extra:
+        cleaned.update(extra)
+    return cleaned
+
+
+class FakeCardClient:
+    def __init__(
+        self,
+        *,
+        accounts=None,
+        bills_by_account=None,
+        bills_error=None,
+        item=None,
+    ):
+        self._accounts = accounts or []
+        self._bills_by_account = bills_by_account or {}
+        self._bills_error = bills_error
+        self._item = item or {}
+        self.bills_calls = []
+
+    def item(self, *, item_id):
+        return {
+            'id': item_id,
+            'status': 'UPDATED',
+            'connector': {'id': 200, 'name': 'MeuPluggy'},
+            **self._item,
+        }
+
+    def accounts(self, *, item_id):
+        return self._accounts
+
+    def credit_card_bills(self, *, account_id):
+        self.bills_calls.append(account_id)
+        if self._bills_error is not None:
+            raise self._bills_error
+        return self._bills_by_account.get(account_id, [])
+
+
+def card_account(
+    account_id,
+    *,
+    name='Cartão Principal',
+    marketing_name=None,
+    balance=1250.45,
+    balance_due_date='2026-08-15T00:00:00.000Z',
+):
+    credit_data = {}
+    if balance_due_date is not None:
+        credit_data['balanceDueDate'] = balance_due_date
+    payload = {
+        'id': account_id,
+        'type': 'CREDIT',
+        'subtype': 'CREDIT_CARD',
+        'currencyCode': 'BRL',
+        'name': name,
+        'balance': balance,
+        'creditData': credit_data,
+    }
+    if marketing_name is not None:
+        payload['marketingName'] = marketing_name
+    return payload
+
+
+def checking_account(account_id, *, name='Conta Corrente'):
+    return {
+        'id': account_id,
+        'type': 'BANK',
+        'subtype': 'CHECKING_ACCOUNT',
+        'currencyCode': 'BRL',
+        'name': name,
+        'balance': 500.00,
+    }
+
+
+class DualCpfCredentialsAndBillsClientTest(SimpleTestCase):
+    def test_from_environment_reads_self_and_spouse_profiles(self):
+        env = _clean_env(
+            {
+                'PLUGGY_CLIENT_ID': 'synthetic-client-id-1',
+                'PLUGGY_CLIENT_SECRET': 'synthetic-client-secret-1',
+                'PLUGGY_SPOUSE_CLIENT_ID': 'synthetic-client-id-2',
+                'PLUGGY_SPOUSE_CLIENT_SECRET': 'synthetic-client-secret-2',
+            }
+        )
+        with mock.patch.dict(os.environ, env, clear=True):
+            self_creds = PluggyCredentials.from_environment('self')
+            spouse_creds = PluggyCredentials.from_environment('spouse')
+            profiles = PluggyCredentials.configured_profiles()
+
+        self.assertEqual(self_creds.client_id, 'synthetic-client-id-1')
+        self.assertEqual(spouse_creds.client_id, 'synthetic-client-id-2')
+        self.assertEqual(profiles, ['self', 'spouse'])
+
+    def test_configured_profiles_handles_partial_and_empty_configurations(self):
+        with mock.patch.dict(os.environ, _clean_env(), clear=True):
+            self.assertEqual(PluggyCredentials.configured_profiles(), [])
+
+        only_self = _clean_env(
+            {
+                'PLUGGY_CLIENT_ID': 'synthetic-client-id-1',
+                'PLUGGY_CLIENT_SECRET': 'synthetic-client-secret-1',
+            }
+        )
+        with mock.patch.dict(os.environ, only_self, clear=True):
+            self.assertEqual(PluggyCredentials.configured_profiles(), ['self'])
+
+        only_spouse = _clean_env(
+            {
+                'PLUGGY_SPOUSE_CLIENT_ID': 'synthetic-client-id-2',
+                'PLUGGY_SPOUSE_CLIENT_SECRET': 'synthetic-client-secret-2',
+            }
+        )
+        with mock.patch.dict(os.environ, only_spouse, clear=True):
+            self.assertEqual(PluggyCredentials.configured_profiles(), ['spouse'])
+
+    def test_unknown_profile_or_missing_spouse_credentials_raises_auth_error(self):
+        with mock.patch.dict(os.environ, _clean_env(), clear=True):
+            with self.assertRaises(PluggyAuthError):
+                PluggyCredentials.from_environment('other')
+            with self.assertRaises(PluggyAuthError) as raised:
+                PluggyCredentials.from_environment('spouse')
+
+        self.assertIn('PLUGGY_SPOUSE_CLIENT_ID', str(raised.exception))
+
+    def test_credit_card_bills_calls_bills_endpoint_over_http(self):
+        routes = {
+            ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
+            ('GET', '/bills'): json_route(
+                {
+                    'results': [
+                        {
+                            'id': 'bill-1',
+                            'dueDate': '2026-08-10T00:00:00.000Z',
+                            'totalAmount': 899.90,
+                        }
+                    ]
+                }
+            ),
+        }
+        with FakePluggyServer(routes) as server:
+            client = PluggyClient(
+                PluggyCredentials(
+                    client_id='synthetic-client-id-1',
+                    client_secret='synthetic-client-secret-1',
+                    base_url=server.base_url,
+                )
+            )
+            bills = client.credit_card_bills(account_id='synthetic-card-1')
+
+            request = [r for r in server.requests if r.path.startswith('/bills')][0]
+            self.assertIn('accountId=synthetic-card-1', request.path)
+            self.assertEqual(len(bills), 1)
+            self.assertEqual(bills[0]['id'], 'bill-1')
+
+    def test_credit_card_bills_404_raises_request_error(self):
+        routes = {
+            ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
+        }
+        with FakePluggyServer(routes) as server:
+            client = PluggyClient(
+                PluggyCredentials(
+                    client_id='synthetic-client-id-1',
+                    client_secret='synthetic-client-secret-1',
+                    base_url=server.base_url,
+                )
+            )
+            with self.assertRaises(PluggyRequestError) as raised:
+                client.credit_card_bills(account_id='synthetic-card-1')
+
+        self.assertEqual(raised.exception.status, 404)
+
+
+class DualCpfCardSyncTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='cards@example.com', password='synthetic-password-1'
+        )
+        self.household = ensure_household_for_user(self.user)
+        self.self_owner = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SELF
+        )
+        self.spouse_owner = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SPOUSE
+        )
+        self.reference_month = datetime.date(2026, 8, 20)
+
+    def test_link_item_accounts_persists_spouse_profile_and_owner(self):
+        client = FakeCardClient(
+            accounts=[
+                checking_account('spouse-checking-1'),
+                card_account('spouse-card-1', marketing_name='Inter Black'),
+            ]
+        )
+
+        link_item_accounts(
+            household=self.household,
+            user=self.user,
+            client=client,
+            item_id='synthetic-spouse-item-1',
+            owner_profile=PluggyItem.PROFILE_SPOUSE,
+        )
+
+        item = PluggyItem.objects.get(
+            household=self.household, item_id='synthetic-spouse-item-1'
+        )
+        self.assertEqual(item.owner_profile, PluggyItem.PROFILE_SPOUSE)
+        accounts = Account.objects.filter(household=self.household)
+        self.assertEqual(accounts.count(), 2)
+        for account in accounts:
+            self.assertEqual(account.financial_owner, self.spouse_owner)
+
+    def test_sync_item_cards_creates_distinct_self_and_spouse_cards(self):
+        self_client = FakeCardClient(
+            accounts=[
+                checking_account('self-checking'),
+                card_account(
+                    'self-card-1',
+                    marketing_name='Nubank Ultravioleta',
+                    balance=-1450.73,
+                    balance_due_date='2026-08-12T00:00:00.000Z',
+                ),
+            ]
+        )
+        spouse_client = FakeCardClient(
+            accounts=[
+                card_account(
+                    'spouse-card-1',
+                    marketing_name='Itaú Personalité',
+                    balance=890.07,
+                    balance_due_date='2026-08-25',
+                ),
+            ]
+        )
+
+        self_result = sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=self_client,
+            item_id='synthetic-item-self',
+            owner_profile=PluggyItem.PROFILE_SELF,
+            reference_month=self.reference_month,
+        )
+        spouse_result = sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=spouse_client,
+            item_id='synthetic-item-spouse',
+            owner_profile=PluggyItem.PROFILE_SPOUSE,
+            reference_month=self.reference_month,
+        )
+
+        self.assertEqual(
+            self_result,
+            {
+                'item_id': 'synthetic-item-self',
+                'owner_profile': 'self',
+                'cards_synced': 1,
+                'entries_updated': 1,
+            },
+        )
+        self.assertEqual(
+            spouse_result,
+            {
+                'item_id': 'synthetic-item-spouse',
+                'owner_profile': 'spouse',
+                'cards_synced': 1,
+                'entries_updated': 1,
+            },
+        )
+
+        items = MonthlyPlanItem.objects.filter(household=self.household)
+        self.assertEqual(items.count(), 2)
+
+        self_link = PluggyAccountLink.objects.get(pluggy_account_id='self-card-1')
+        spouse_link = PluggyAccountLink.objects.get(
+            pluggy_account_id='spouse-card-1'
+        )
+        self_plan = items.get(pluggy_account_link=self_link)
+        spouse_plan = items.get(pluggy_account_link=spouse_link)
+
+        self.assertEqual(self_plan.financial_owner, self.self_owner)
+        self.assertEqual(self_plan.direction, MonthlyPlanItem.EXPENSE)
+        self.assertEqual(self_plan.debt_type, MonthlyPlanItem.CARD)
+        self.assertEqual(self_plan.name, 'Cartão Nubank Ultravioleta')
+        self.assertEqual(self_plan.due_day, 12)
+        self.assertEqual(self_plan.start_month, datetime.date(2026, 8, 1))
+
+        self.assertEqual(spouse_plan.financial_owner, self.spouse_owner)
+        self.assertEqual(spouse_plan.name, 'Cartão Itaú Personalité')
+        self.assertEqual(spouse_plan.due_day, 25)
+
+        self_entry = MonthlyEntry.objects.get(
+            household=self.household,
+            item=self_plan,
+            month=datetime.date(2026, 8, 1),
+        )
+        spouse_entry = MonthlyEntry.objects.get(
+            household=self.household,
+            item=spouse_plan,
+            month=datetime.date(2026, 8, 1),
+        )
+        self.assertEqual(self_entry.amount, Decimal('1450.73'))
+        self.assertEqual(spouse_entry.amount, Decimal('890.07'))
+
+        for item_id in ('synthetic-item-self', 'synthetic-item-spouse'):
+            pluggy_item = PluggyItem.objects.get(
+                household=self.household, item_id=item_id
+            )
+            self.assertIsNotNone(pluggy_item.last_synced_at)
+
+    def test_sync_preserves_is_paid_and_does_not_guess_missing_due_day(self):
+        first_client = FakeCardClient(
+            accounts=[
+                card_account(
+                    'card-no-due',
+                    marketing_name='Cartão C6',
+                    balance=500.00,
+                    balance_due_date=None,
+                )
+            ]
+        )
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=first_client,
+            item_id='synthetic-item-c6',
+            reference_month=self.reference_month,
+        )
+
+        plan_item = MonthlyPlanItem.objects.get(household=self.household)
+        self.assertIsNone(plan_item.due_day)
+        self.assertEqual(plan_item.name, 'Cartão C6')
+
+        paid_time = timezone.now()
+        entry = MonthlyEntry.objects.get(
+            household=self.household,
+            item=plan_item,
+            month=datetime.date(2026, 8, 1),
+        )
+        entry.is_paid = True
+        entry.paid_at = paid_time
+        entry.save()
+
+        second_client = FakeCardClient(
+            accounts=[
+                card_account(
+                    'card-no-due',
+                    marketing_name='Cartão C6',
+                    balance=612.34,
+                    balance_due_date='not-a-date',
+                )
+            ]
+        )
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=second_client,
+            item_id='synthetic-item-c6',
+            reference_month=self.reference_month,
+        )
+
+        plan_item.refresh_from_db()
+        entry.refresh_from_db()
+        self.assertIsNone(plan_item.due_day)
+        self.assertEqual(entry.amount, Decimal('612.34'))
+        self.assertTrue(entry.is_paid)
+        self.assertEqual(entry.paid_at, paid_time)
+
+    def test_sync_handles_multi_month_bills_and_graceful_404_fallback(self):
+        bills_client = FakeCardClient(
+            accounts=[
+                card_account(
+                    'card-bills',
+                    marketing_name='BTG Black',
+                    balance=2100.55,
+                    balance_due_date='2026-08-18T00:00:00.000Z',
+                )
+            ],
+            bills_by_account={
+                'card-bills': [
+                    {
+                        'id': 'bill-jul',
+                        'dueDate': '2026-07-18T00:00:00.000Z',
+                        'totalAmount': 1980.10,
+                    },
+                    {
+                        'id': 'bill-aug',
+                        'dueDate': '2026-08-18T00:00:00.000Z',
+                        'totalAmount': 2150.25,
+                    },
+                    {
+                        'id': 'bill-sep',
+                        'dueDate': '2026-09-18T00:00:00.000Z',
+                        'totalAmount': 430.00,
+                    },
+                ]
+            },
+        )
+
+        result = sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=bills_client,
+            item_id='synthetic-item-btg',
+            reference_month=self.reference_month,
+        )
+
+        self.assertEqual(result['cards_synced'], 1)
+        self.assertEqual(result['entries_updated'], 3)
+
+        plan_item = MonthlyPlanItem.objects.get(household=self.household)
+        self.assertEqual(plan_item.start_month, datetime.date(2026, 7, 1))
+        entries = {
+            e.month: e.amount
+            for e in MonthlyEntry.objects.filter(
+                household=self.household, item=plan_item
+            )
+        }
+        self.assertEqual(
+            entries,
+            {
+                datetime.date(2026, 7, 1): Decimal('1980.10'),
+                datetime.date(2026, 8, 1): Decimal('2150.25'),
+                datetime.date(2026, 9, 1): Decimal('430.00'),
+            },
+        )
+
+        fallback_client = FakeCardClient(
+            accounts=[
+                card_account(
+                    'card-404',
+                    marketing_name='Santander SX',
+                    balance=321.09,
+                    balance_due_date='2026-08-05',
+                )
+            ],
+            bills_error=PluggyRequestError('Pluggy respondeu HTTP 404.', status=404),
+        )
+        fallback_result = sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=fallback_client,
+            item_id='synthetic-item-santander',
+            reference_month=self.reference_month,
+        )
+
+        self.assertEqual(fallback_result['cards_synced'], 1)
+        self.assertEqual(fallback_result['entries_updated'], 1)
+        santander_entry = MonthlyEntry.objects.get(
+            household=self.household,
+            item__name='Cartão Santander SX',
+            month=datetime.date(2026, 8, 1),
+        )
+        self.assertEqual(santander_entry.amount, Decimal('321.09'))
+
+    def test_sync_household_cards_across_profiles_and_household_isolation(self):
+        PluggyItem.objects.create(
+            household=self.household,
+            owner_profile=PluggyItem.PROFILE_SELF,
+            item_id='item-self-1',
+            connector_id=200,
+            connector_name='MeuPluggy',
+            status='UPDATED',
+        )
+        PluggyItem.objects.create(
+            household=self.household,
+            owner_profile=PluggyItem.PROFILE_SPOUSE,
+            item_id='item-spouse-1',
+            connector_id=200,
+            connector_name='MeuPluggy',
+            status='UPDATED',
+        )
+
+        other_user = User.objects.create_user(
+            email='other-household@example.com', password='synthetic-password-2'
+        )
+        other_household = ensure_household_for_user(other_user)
+        PluggyItem.objects.create(
+            household=other_household,
+            owner_profile=PluggyItem.PROFILE_SELF,
+            item_id='item-other-household',
+            connector_id=200,
+            connector_name='MeuPluggy',
+            status='UPDATED',
+        )
+
+        clients_by_profile = {
+            PluggyItem.PROFILE_SELF: FakeCardClient(
+                accounts=[
+                    card_account(
+                        'self-acc-1', marketing_name='XP Visa', balance=1000.00
+                    )
+                ]
+            ),
+            PluggyItem.PROFILE_SPOUSE: FakeCardClient(
+                accounts=[
+                    card_account(
+                        'spouse-acc-1', marketing_name='Bradesco', balance=750.50
+                    )
+                ]
+            ),
+        }
+        factory_calls = []
+
+        def client_factory(profile):
+            factory_calls.append(profile)
+            return clients_by_profile[profile]
+
+        summary = sync_household_cards(
+            household=self.household,
+            user=self.user,
+            profile='all',
+            reference_month=self.reference_month,
+            client_factory=client_factory,
+        )
+
+        self.assertEqual(summary['items_processed'], 2)
+        self.assertEqual(summary['cards_synced'], 2)
+        self.assertEqual(summary['entries_updated'], 2)
+        self.assertEqual(summary['errors'], [])
+        self.assertEqual(sorted(factory_calls), ['self', 'spouse'])
+
+        self.assertEqual(
+            MonthlyPlanItem.objects.filter(household=self.household).count(), 2
+        )
+        self.assertEqual(
+            MonthlyPlanItem.objects.filter(household=other_household).count(), 0
+        )
+
+        spouse_only = sync_household_cards(
+            household=self.household,
+            user=self.user,
+            profile=PluggyItem.PROFILE_SPOUSE,
+            reference_month=self.reference_month,
+            client_factory=client_factory,
+        )
+        self.assertEqual(spouse_only['items_processed'], 1)
+        self.assertEqual(spouse_only['items'][0]['owner_profile'], 'spouse')
+
+    def test_sync_household_cards_collects_profile_errors_without_leaking_secrets(
+        self,
+    ):
+        PluggyItem.objects.create(
+            household=self.household,
+            owner_profile=PluggyItem.PROFILE_SELF,
+            item_id='item-self-ok',
+            connector_id=200,
+            connector_name='MeuPluggy',
+            status='UPDATED',
+        )
+        PluggyItem.objects.create(
+            household=self.household,
+            owner_profile=PluggyItem.PROFILE_SPOUSE,
+            item_id='item-spouse-missing-env',
+            connector_id=200,
+            connector_name='MeuPluggy',
+            status='UPDATED',
+        )
+
+        routes = {
+            ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
+            ('GET', '/items/item-self-ok'): json_route(
+                {
+                    'id': 'item-self-ok',
+                    'status': 'UPDATED',
+                    'connector': {'id': 200, 'name': 'MeuPluggy'},
+                }
+            ),
+            ('GET', '/accounts'): json_route(
+                {
+                    'results': [
+                        card_account(
+                            'self-http-card',
+                            marketing_name='Nubank',
+                            balance=300.00,
+                        )
+                    ]
+                }
+            ),
+        }
+        with FakePluggyServer(routes) as server:
+            env = _clean_env(
+                {
+                    'PLUGGY_CLIENT_ID': 'synthetic-client-id-1',
+                    'PLUGGY_CLIENT_SECRET': 'synthetic-client-secret-1',
+                    'PLUGGY_BASE_URL': server.base_url,
+                }
+            )
+            with mock.patch.dict(os.environ, env, clear=True):
+                summary = sync_household_cards(
+                    household=self.household,
+                    user=self.user,
+                    profile='all',
+                    reference_month=self.reference_month,
+                )
+
+        self.assertEqual(summary['items_processed'], 1)
+        self.assertEqual(summary['cards_synced'], 1)
+        self.assertEqual(len(summary['errors']), 1)
+        self.assertEqual(summary['errors'][0]['profile'], 'spouse')
+        self.assertNotIn(
+            'synthetic-client-secret-1', summary['errors'][0]['error']
+        )
+
+    def test_pluggy_sync_cards_command_dry_run_and_write(self):
+        routes = {
+            ('POST', '/auth'): json_route({'apiKey': 'synthetic-api-key-1'}),
+            ('GET', '/items/synthetic-cmd-item'): json_route(
+                {
+                    'id': 'synthetic-cmd-item',
+                    'status': 'UPDATED',
+                    'connector': {'id': 200, 'name': 'MeuPluggy'},
+                }
+            ),
+            ('GET', '/accounts'): json_route(
+                {
+                    'results': [
+                        card_account(
+                            'cmd-card-1',
+                            marketing_name='Inter',
+                            balance=420.50,
+                            balance_due_date='2026-08-10',
+                        )
+                    ]
+                }
+            ),
+            ('GET', '/bills'): json_route({'results': []}),
+        }
+        with FakePluggyServer(routes) as server:
+            env = _clean_env(
+                {
+                    'PLUGGY_SPOUSE_CLIENT_ID': 'synthetic-client-id-2',
+                    'PLUGGY_SPOUSE_CLIENT_SECRET': 'synthetic-client-secret-2',
+                    'PLUGGY_BASE_URL': server.base_url,
+                }
+            )
+            with mock.patch.dict(os.environ, env, clear=True):
+                dry_out = io.StringIO()
+                call_command(
+                    'pluggy_sync_cards',
+                    '--profile',
+                    'spouse',
+                    '--item',
+                    'synthetic-cmd-item',
+                    '--household',
+                    str(self.household.pk),
+                    '--month',
+                    '2026-08',
+                    stdout=dry_out,
+                )
+                self.assertIn('Ensaio', dry_out.getvalue())
+                self.assertEqual(
+                    MonthlyPlanItem.objects.filter(household=self.household).count(),
+                    0,
+                )
+
+                write_out = io.StringIO()
+                call_command(
+                    'pluggy_sync_cards',
+                    '--profile',
+                    'spouse',
+                    '--item',
+                    'synthetic-cmd-item',
+                    '--household',
+                    str(self.household.pk),
+                    '--month',
+                    '2026-08',
+                    '--write',
+                    stdout=write_out,
+                )
+                self.assertIn('Gravado.', write_out.getvalue())
+
+        plan_item = MonthlyPlanItem.objects.get(household=self.household)
+        self.assertEqual(plan_item.financial_owner, self.spouse_owner)
+        self.assertEqual(plan_item.name, 'Cartão Inter')
+        self.assertEqual(plan_item.due_day, 10)
+        entry = MonthlyEntry.objects.get(
+            household=self.household,
+            item=plan_item,
+            month=datetime.date(2026, 8, 1),
+        )
+        self.assertEqual(entry.amount, Decimal('420.50'))

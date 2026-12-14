@@ -9,6 +9,11 @@ urlpatterns = [
     path('projecao/', views.PlannerProjectionView.as_view(), name='projection'),
     path('cartoes/', views.PlannerCardsView.as_view(), name='cards'),
     path('conexoes/', views.PlannerConnectionsView.as_view(), name='connections'),
+    path(
+        'conexoes/sincronizar-cartoes/',
+        views.PlannerSyncCardsView.as_view(),
+        name='sync_cards',
+    ),
     path('itens/novo/', views.PlanItemCreateView.as_view(), name='item_create'),
     path(
         'itens/<int:item_id>/editar/',

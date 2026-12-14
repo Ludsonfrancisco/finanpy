@@ -27,11 +27,23 @@ def account_type_for(pluggy_type, pluggy_subtype):
 class PluggyItem(models.Model):
     """One authorised connection — in practice, one bank."""
 
+    PROFILE_SELF = 'self'
+    PROFILE_SPOUSE = 'spouse'
+    OWNER_PROFILE_CHOICES = [
+        (PROFILE_SELF, 'Eu'),
+        (PROFILE_SPOUSE, 'Esposa'),
+    ]
+
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     household = models.ForeignKey(
         'households.Household',
         on_delete=models.PROTECT,
         related_name='pluggy_items',
+    )
+    owner_profile = models.CharField(
+        max_length=12,
+        choices=OWNER_PROFILE_CHOICES,
+        default=PROFILE_SELF,
     )
     item_id = models.CharField(max_length=64, verbose_name='item Pluggy')
     connector_id = models.PositiveIntegerField()

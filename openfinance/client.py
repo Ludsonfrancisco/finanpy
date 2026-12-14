@@ -49,6 +49,12 @@ class PluggyRequestError(PluggyError):
         self.code = code
 
 
+PROFILE_ENV_VARS = {
+    'self': ('PLUGGY_CLIENT_ID', 'PLUGGY_CLIENT_SECRET'),
+    'spouse': ('PLUGGY_SPOUSE_CLIENT_ID', 'PLUGGY_SPOUSE_CLIENT_SECRET'),
+}
+
+
 @dataclass(frozen=True)
 class PluggyCredentials:
     client_id: str
@@ -56,12 +62,16 @@ class PluggyCredentials:
     base_url: str = DEFAULT_BASE_URL
 
     @classmethod
-    def from_environment(cls):
-        client_id = os.environ.get('PLUGGY_CLIENT_ID', '').strip()
-        client_secret = os.environ.get('PLUGGY_CLIENT_SECRET', '').strip()
+    def from_environment(cls, profile='self'):
+        env_vars = PROFILE_ENV_VARS.get(profile)
+        if env_vars is None:
+            raise PluggyAuthError(f'Perfil Pluggy desconhecido: {profile}.')
+        id_var, secret_var = env_vars
+        client_id = os.environ.get(id_var, '').strip()
+        client_secret = os.environ.get(secret_var, '').strip()
         if not client_id or not client_secret:
             raise PluggyAuthError(
-                'PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET precisam estar no '
+                f'{id_var} e {secret_var} precisam estar no '
                 'ambiente. Nunca versione esses valores.'
             )
         return cls(
@@ -69,6 +79,15 @@ class PluggyCredentials:
             client_secret=client_secret,
             base_url=os.environ.get('PLUGGY_BASE_URL', DEFAULT_BASE_URL).rstrip('/'),
         )
+
+    @classmethod
+    def configured_profiles(cls):
+        return [
+            profile
+            for profile, (id_var, secret_var) in PROFILE_ENV_VARS.items()
+            if os.environ.get(id_var, '').strip()
+            and os.environ.get(secret_var, '').strip()
+        ]
 
 
 class PluggyClient:
@@ -81,6 +100,9 @@ class PluggyClient:
 
     def accounts(self, *, item_id):
         return self._get('/accounts', {'itemId': item_id})['results']
+
+    def credit_card_bills(self, *, account_id):
+        return self._get('/bills', {'accountId': account_id}).get('results') or []
 
     def transactions(self, *, account_id, since=None):
         """Every transaction of one account, following the documented cursor.

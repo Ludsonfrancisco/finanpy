@@ -3,6 +3,7 @@ from pathlib import Path
 from django.core.management.base import BaseCommand, CommandError
 
 from openfinance.client import PluggyClient, PluggyCredentials, PluggyError
+from openfinance.models import PluggyItem
 from openfinance.shape import collect_urls, describe
 
 MEU_PLUGGY_CONNECTOR = 200
@@ -26,10 +27,18 @@ class Command(BaseCommand):
             default='pluggy-link.txt',
             help='Arquivo onde gravar o item id e o link. Vazio desliga.',
         )
+        parser.add_argument(
+            '--profile',
+            choices=[PluggyItem.PROFILE_SELF, PluggyItem.PROFILE_SPOUSE],
+            default=PluggyItem.PROFILE_SELF,
+            help='Perfil Pluggy (self ou spouse). Padrão: self.',
+        )
 
     def handle(self, *args, **options):
         try:
-            credentials = PluggyCredentials.from_environment()
+            credentials = PluggyCredentials.from_environment(
+                profile=options['profile']
+            )
         except PluggyError as error:
             raise CommandError(str(error)) from None
 

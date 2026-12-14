@@ -30,12 +30,17 @@ ACCOUNT_LABEL = {
 
 
 @db_transaction.atomic
-def link_item_accounts(*, household, user, client, item_id):
+def link_item_accounts(
+    *, household, user, client, item_id, owner_profile=PluggyItem.PROFILE_SELF
+):
     """Register a connection and give each of its accounts a ledger account.
 
     Cards arrive linked but switched off: until invoices are modelled, a card
     beside its own bill counts the same money twice.
     """
+    if owner_profile not in {PluggyItem.PROFILE_SELF, PluggyItem.PROFILE_SPOUSE}:
+        raise ValueError(f'Perfil Pluggy desconhecido: {owner_profile}.')
+
     remote = client.item(item_id=item_id)
     connector = remote.get('connector') or {}
     item, _ = PluggyItem.objects.update_or_create(
@@ -45,11 +50,17 @@ def link_item_accounts(*, household, user, client, item_id):
             'connector_id': connector.get('id') or 0,
             'connector_name': connector.get('name') or 'Pluggy',
             'status': remote.get('status') or '',
+            'owner_profile': owner_profile,
         },
     )
 
+    owner_type = (
+        FinancialOwner.SPOUSE
+        if owner_profile == PluggyItem.PROFILE_SPOUSE
+        else FinancialOwner.SELF
+    )
     owner = FinancialOwner.objects.filter(
-        household=household, type=FinancialOwner.SELF, is_active=True
+        household=household, type=owner_type, is_active=True
     ).first() or FinancialOwner.objects.filter(
         household=household, is_active=True
     ).first()

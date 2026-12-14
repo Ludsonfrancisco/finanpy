@@ -6,6 +6,7 @@ from django.db import transaction
 from households.models import Household, HouseholdMembership
 from openfinance.client import PluggyClient, PluggyCredentials, PluggyError
 from openfinance.ingestion import link_item_accounts, pull_linked_account
+from openfinance.models import PluggyItem
 
 
 class Rollback(Exception):
@@ -33,10 +34,18 @@ class Command(BaseCommand):
             default=None,
             help='Só lançamentos desta data em diante, AAAA-MM-DD.',
         )
+        parser.add_argument(
+            '--profile',
+            choices=[PluggyItem.PROFILE_SELF, PluggyItem.PROFILE_SPOUSE],
+            default=PluggyItem.PROFILE_SELF,
+            help='Perfil Pluggy (self ou spouse). Padrão: self.',
+        )
 
     def handle(self, *args, **options):
         try:
-            credentials = PluggyCredentials.from_environment()
+            credentials = PluggyCredentials.from_environment(
+                profile=options['profile']
+            )
         except PluggyError as error:
             raise CommandError(str(error)) from None
 
@@ -50,7 +59,12 @@ class Command(BaseCommand):
         try:
             with transaction.atomic():
                 report = self._run(
-                    client, household, user, options['items'], since
+                    client,
+                    household,
+                    user,
+                    options['items'],
+                    since,
+                    owner_profile=options['profile'],
                 )
                 if not options['write']:
                     raise Rollback
@@ -67,12 +81,24 @@ class Command(BaseCommand):
         else:
             self.stdout.write('Ensaio: nada foi gravado. Use --write para valer.')
 
-    def _run(self, client, household, user, item_ids, since=None):
+    def _run(
+        self,
+        client,
+        household,
+        user,
+        item_ids,
+        since=None,
+        owner_profile=PluggyItem.PROFILE_SELF,
+    ):
         report = []
         total = 0
         for item_id in item_ids:
             links = link_item_accounts(
-                household=household, user=user, client=client, item_id=item_id
+                household=household,
+                user=user,
+                client=client,
+                item_id=item_id,
+                owner_profile=owner_profile,
             )
             report.append(f'item={item_id} contas={len(links)}')
             for link in links:
