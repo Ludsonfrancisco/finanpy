@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -399,3 +400,77 @@ class PlannerViewsTest(TestCase):
         )
         self.assertEqual(resp2.status_code, 400)
 
+
+
+class PlannerIntegrationTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='integracao@example.com',
+            password='strong-password-123',
+        )
+        self.household = ensure_household_for_user(self.user)
+
+    def test_sync_cards_requires_login_and_redirects_after_post(self):
+        url = reverse('planner:sync_cards')
+        self.assertEqual(self.client.post(url).status_code, 302)
+        self.assertIn('/login/', self.client.post(url).url)
+
+        self.client.force_login(self.user)
+        summary = {
+            'household_id': self.household.pk,
+            'profile': 'all',
+            'items_processed': 1,
+            'cards_synced': 2,
+            'entries_updated': 3,
+            'items': [],
+            'errors': [],
+        }
+        with mock.patch('planner.views.sync_household_cards', return_value=summary) as sync:
+            response = self.client.post(url, {'profile': 'spouse'})
+        self.assertRedirects(response, reverse('planner:connections'))
+        self.assertEqual(sync.call_args.kwargs['profile'], 'spouse')
+
+        with mock.patch('planner.views.sync_household_cards', return_value=summary):
+            json_response = self.client.post(
+                url, {'profile': 'bogus'}, HTTP_ACCEPT='application/json'
+            )
+        self.assertEqual(json_response.status_code, 200)
+        self.assertEqual(json_response.json()['cards_synced'], 2)
+
+    def test_chat_endpoint_answers_in_local_fallback_without_gemini_key(self):
+        self.client.force_login(self.user)
+        with mock.patch.dict('os.environ', {'GEMINI_API_KEY': ''}):
+            response = self.client.post(
+                '/ai/chat/',
+                data={'message': 'Quanto falta pagar este mês?', 'history': []},
+                content_type='application/json',
+            )
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        for key in ('answer', 'mode', 'model', 'sources', 'actions', 'tools_used'):
+            self.assertIn(key, body)
+        self.assertEqual(body['mode'], 'local_fallback')
+
+    def test_month_page_renders_global_assistant_drawer(self):
+        self.client.force_login(self.user)
+        html = self.client.get('/plano/').content.decode('utf-8')
+        self.assertIn('id="lar-assistant-drawer"', html)
+        self.assertIn('data-chat-url="/ai/chat/"', html)
+        self.assertNotRegex(html, r'(?i)\b(?:purple|violet)\b')
+
+    def test_planner_api_is_mounted_and_requires_token(self):
+        self.assertEqual(self.client.get('/api/planner/summary/').status_code, 401)
+        with mock.patch.dict('os.environ', {'LAR_FINANCE_API_TOKEN': 'synthetic-api-token-1'}):
+            response = self.client.get(
+                '/api/planner/summary/',
+                HTTP_AUTHORIZATION='Bearer synthetic-api-token-1',
+            )
+        self.assertEqual(response.status_code, 200)
+
+    def test_webhook_routes_are_mounted(self):
+        telegram = self.client.post(
+            '/ai/webhooks/telegram/', data='{}', content_type='application/json'
+        )
+        self.assertIn(telegram.status_code, {403, 503})
+        whatsapp = self.client.get('/ai/webhooks/whatsapp/')
+        self.assertNotEqual(whatsapp.status_code, 404)

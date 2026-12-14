@@ -36,12 +36,201 @@
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape') {
       closeAllModals();
+      closeAssistant();
     }
     if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'j') {
       ev.preventDefault();
-      openModal('assistant-preview-modal');
+      toggleAssistant();
     }
   });
+
+
+  // ---- Assistente flutuante global ----
+  var HISTORY_KEY = 'lar_finance_ai_history_v1';
+  var OPEN_KEY = 'lar_finance_ai_open_v1';
+  var drawer = document.getElementById('lar-assistant-drawer');
+  var messagesEl = document.getElementById('lar-ai-messages');
+  var emptyEl = document.getElementById('lar-ai-empty');
+  var formEl = document.getElementById('lar-ai-form');
+  var inputEl = document.getElementById('lar-ai-input');
+  var modeEl = document.getElementById('lar-ai-mode');
+  var clearBtn = document.getElementById('lar-ai-clear');
+
+  function loadHistory() {
+    try {
+      var raw = window.sessionStorage.getItem(HISTORY_KEY);
+      var parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function saveHistory(items) {
+    try {
+      window.sessionStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(-12)));
+    } catch (e) {
+      /* armazenamento indisponivel */
+    }
+  }
+
+  function addBubble(role, text) {
+    var div = document.createElement('div');
+    div.className = 'p-ai-msg ' + (role === 'user' ? 'p-ai-msg-user' : 'p-ai-msg-bot');
+    div.textContent = text;
+    messagesEl.appendChild(div);
+    return div;
+  }
+
+  function addActions(actions) {
+    (actions || []).forEach(function (action) {
+      var box = document.createElement('div');
+      box.className = 'p-ai-action';
+      var label = document.createElement('span');
+      label.textContent = '\u2713 ' + (action.label || 'A\u00e7\u00e3o executada');
+      box.appendChild(label);
+      if (action.url) {
+        var link = document.createElement('a');
+        link.href = action.url;
+        link.textContent = 'Ver';
+        box.appendChild(link);
+      }
+      messagesEl.appendChild(box);
+    });
+  }
+
+  function addSources(sources) {
+    if (!sources || !sources.length) return;
+    var wrap = document.createElement('div');
+    wrap.className = 'p-ai-sources';
+    sources.slice(0, 6).forEach(function (src) {
+      var link = document.createElement('a');
+      link.href = src.url || '#';
+      link.textContent = src.label || 'Fonte';
+      wrap.appendChild(link);
+    });
+    messagesEl.appendChild(wrap);
+  }
+
+  function scrollMessages() {
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function renderStoredHistory() {
+    var items = loadHistory();
+    if (!items.length) return;
+    if (emptyEl) emptyEl.style.display = 'none';
+    items.forEach(function (m) {
+      addBubble(m.role === 'user' ? 'user' : 'bot', m.text);
+    });
+    scrollMessages();
+  }
+
+  function openAssistant() {
+    if (!drawer) return;
+    drawer.hidden = false;
+    try { window.sessionStorage.setItem(OPEN_KEY, '1'); } catch (e) { /* noop */ }
+    if (inputEl) inputEl.focus();
+  }
+
+  function closeAssistant() {
+    if (!drawer) return;
+    drawer.hidden = true;
+    try { window.sessionStorage.setItem(OPEN_KEY, '0'); } catch (e) { /* noop */ }
+  }
+
+  function toggleAssistant() {
+    if (!drawer) return;
+    if (drawer.hidden) {
+      openAssistant();
+    } else {
+      closeAssistant();
+    }
+  }
+
+  document.addEventListener('click', function (ev) {
+    if (ev.target.closest('[data-toggle-assistant]')) {
+      ev.preventDefault();
+      toggleAssistant();
+    }
+    var quick = ev.target.closest('[data-quick]');
+    if (quick && inputEl) {
+      inputEl.value = quick.getAttribute('data-quick');
+      sendMessage(inputEl.value);
+    }
+  });
+
+  function sendMessage(text) {
+    var message = (text || '').trim();
+    if (!message || !drawer) return;
+    if (emptyEl) emptyEl.style.display = 'none';
+
+    var history = loadHistory();
+    addBubble('user', message);
+    var pending = addBubble('bot', '...');
+    scrollMessages();
+    if (inputEl) inputEl.value = '';
+
+    fetch(drawer.getAttribute('data-chat-url'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': getCsrfToken(),
+        'Accept': 'application/json',
+      },
+      body: JSON.stringify({
+        message: message,
+        history: history.slice(-6),
+        month: drawer.getAttribute('data-month-key'),
+      }),
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error('Falha ao falar com o assistente.');
+        return r.json();
+      })
+      .then(function (data) {
+        pending.textContent = data.answer || 'Sem resposta.';
+        addActions(data.actions);
+        addSources(data.sources);
+        if (modeEl) {
+          modeEl.textContent = data.mode === 'gemini' ? 'Gemini (' + data.model + ')' : 'Busca local';
+        }
+        history.push({ role: 'user', text: message });
+        history.push({ role: 'model', text: data.answer || '' });
+        saveHistory(history);
+        scrollMessages();
+        if (data.actions && data.actions.length > 0) {
+          try { window.sessionStorage.setItem(OPEN_KEY, '1'); } catch (e) { /* noop */ }
+          window.setTimeout(function () { window.location.reload(); }, 650);
+        }
+      })
+      .catch(function (err) {
+        pending.textContent = err.message;
+      });
+  }
+
+  if (formEl) {
+    formEl.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      sendMessage(inputEl ? inputEl.value : '');
+    });
+  }
+
+  if (clearBtn) {
+    clearBtn.addEventListener('click', function () {
+      saveHistory([]);
+      messagesEl.querySelectorAll('.p-ai-msg, .p-ai-action, .p-ai-sources').forEach(function (n) {
+        n.remove();
+      });
+      if (emptyEl) emptyEl.style.display = '';
+      if (modeEl) modeEl.textContent = 'Pronto';
+    });
+  }
+
+  renderStoredHistory();
+  try {
+    if (window.sessionStorage.getItem(OPEN_KEY) === '1') openAssistant();
+  } catch (e) { /* noop */ }
 
   // Dynamic fields inside "+ Novo lançamento" modal
   function syncFormFields() {

@@ -41,7 +41,7 @@
     </nav>
 
     <div class="p-top-actions">
-      <button type="button" class="p-btn-cmd" data-open-modal="assistant-preview-modal" title="Assistente (Fase 3)">
+      <button type="button" class="p-btn-cmd" data-toggle-assistant title="Assistente">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#D8A24A" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5A2.5 2.5 0 0 1 7 4h10a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 17 16h-5.5L7 19.5V16H7a2.5 2.5 0 0 1-2.5-2.5v-7z"/></svg>
         <span class="p-cmd-label">Perguntar ou lançar</span>
         <kbd>⌘J</kbd>
@@ -179,22 +179,43 @@
     </div>
   </div>
 
-  <!-- Modal: Atalho do Assistente (ativado na Fase 3) -->
-  <div id="assistant-preview-modal" class="p-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="assistant-preview-title">
-    <div class="p-modal">
-      <div class="p-modal-head">
-        <h2 id="assistant-preview-title" class="p-modal-title">Assistente do Lar Finance</h2>
-        <button type="button" class="p-modal-close" data-close-modal aria-label="Fechar">&times;</button>
+  <!-- Assistente flutuante global -->
+  <button type="button" id="lar-assistant-fab" class="p-ai-fab" data-toggle-assistant aria-label="Abrir assistente">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5A2.5 2.5 0 0 1 7 4h10a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 17 16h-5.5L7 19.5V16H7a2.5 2.5 0 0 1-2.5-2.5v-7z"/></svg>
+    <span>Assistente</span>
+    <kbd>⌘J</kbd>
+  </button>
+
+  <aside id="lar-assistant-drawer" class="p-ai-drawer" hidden
+         data-chat-url="{% url 'ai:chat' %}"
+         data-month-key="{{ current_month_key }}"
+         aria-label="Assistente Lar Finance">
+    <header class="p-ai-head">
+      <div>
+        <div class="p-ai-title">Assistente Lar Finance</div>
+        <div id="lar-ai-mode" class="p-ai-mode">Pronto</div>
       </div>
-      <p style="font-size:13.5px; color:var(--p-ink-muted); line-height:1.6;">
-        O atalho <strong>⌘J / Ctrl+J</strong> já está reservado para o assistente com Gemini gratuito e fallback local, previsto na Fase 3, junto com o servidor MCP local e os canais de mensagem.
-      </p>
-      <div class="p-modal-foot">
-        <a href="{% url 'planner:connections' %}" class="p-btn-ghost">Ver conexões</a>
-        <button type="button" class="p-btn-primary" data-close-modal>Entendi</button>
+      <div class="p-ai-head-actions">
+        <button type="button" id="lar-ai-clear" class="p-ai-link">Limpar</button>
+        <button type="button" class="p-ai-close" data-toggle-assistant aria-label="Fechar (Esc)">&times;</button>
+      </div>
+    </header>
+    <div id="lar-ai-messages" class="p-ai-messages" aria-live="polite">
+      <div id="lar-ai-empty" class="p-ai-empty">
+        <p>Pergunte sobre o mês ou peça para lançar algo que não seja cartão.</p>
+        <div class="p-ai-quick">
+          <button type="button" data-quick="Quanto falta pagar este mês?">Quanto falta pagar este mês?</button>
+          <button type="button" data-quick="Quanto devo de cartão nos próximos meses?">Quanto devo de cartão nos próximos meses?</button>
+          <button type="button" data-quick="Qual tipo de dívida pesa mais?">Qual tipo de dívida pesa mais?</button>
+          <button type="button" data-quick="Lança 150 de farmácia dia 18 como variável">Lança 150 de farmácia dia 18 como variável</button>
+        </div>
       </div>
     </div>
-  </div>
+    <form id="lar-ai-form" class="p-ai-form" autocomplete="off">
+      <input type="text" id="lar-ai-input" maxlength="600" placeholder="Pergunte ou peça para lançar" aria-label="Mensagem para o assistente">
+      <button type="submit" class="p-btn-primary">Enviar</button>
+    </form>
+  </aside>
 
   <script src="{% static 'js/planner.js' %}"></script>
 </body>
