@@ -6,9 +6,12 @@ and updates `MonthlyEntry` rows with exact `Decimal` amounts without ever
 erasing a manual payment mark (`is_paid=True`).
 """
 
+import threading
+from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
+from django.db import connection
 from django.db import transaction as db_transaction
 from django.utils import timezone
 
@@ -44,7 +47,38 @@ KNOWN_BANKS = (
 )
 
 
-@db_transaction.atomic
+_SQLITE_HOUSEHOLD_LOCKS = {}
+_SQLITE_HOUSEHOLD_LOCKS_GUARD = threading.Lock()
+
+
+def _get_sqlite_household_lock(household_pk):
+    with _SQLITE_HOUSEHOLD_LOCKS_GUARD:
+        lock, references = _SQLITE_HOUSEHOLD_LOCKS.get(
+            household_pk, (threading.Lock(), 0)
+        )
+        _SQLITE_HOUSEHOLD_LOCKS[household_pk] = (lock, references + 1)
+        return lock
+
+
+@contextmanager
+def _sqlite_household_lock(household_pk):
+    lock = _get_sqlite_household_lock(household_pk)
+    lock.acquire()
+    try:
+        yield
+    finally:
+        lock.release()
+        with _SQLITE_HOUSEHOLD_LOCKS_GUARD:
+            registered_lock, references = _SQLITE_HOUSEHOLD_LOCKS[household_pk]
+            if references == 1:
+                del _SQLITE_HOUSEHOLD_LOCKS[household_pk]
+            else:
+                _SQLITE_HOUSEHOLD_LOCKS[household_pk] = (
+                    registered_lock,
+                    references - 1,
+                )
+
+
 def sync_item_cards_to_planner(
     *,
     household,
@@ -58,19 +92,77 @@ def sync_item_cards_to_planner(
     if owner_profile not in VALID_PROFILES:
         raise ValueError(f'Perfil Pluggy desconhecido: {owner_profile}.')
 
+    # Fetch all remote Pluggy payloads before opening a SQLite transaction so
+    # network latency never holds a database write lock.
+    remote_item = client.item(item_id=item_id)
+    accounts = list(client.accounts(item_id=item_id))
+    bills_by_account = {}
+    for entry in accounts:
+        if entry.get('type') != 'CREDIT' or entry.get('subtype') != 'CREDIT_CARD':
+            continue
+        account_id = entry.get('id')
+        if not account_id:
+            continue
+        try:
+            bills = client.credit_card_bills(account_id=account_id)
+        except PluggyRequestError:
+            bills = []
+        bills_by_account[account_id] = list(bills or [])
+
+    if connection.vendor == 'sqlite':
+        with _sqlite_household_lock(household.pk):
+            return _write_item_cards_to_planner(
+                household=household,
+                user=user,
+                client=client,
+                item_id=item_id,
+                owner_profile=owner_profile,
+                reference_month=reference_month,
+                remote_item=remote_item,
+                accounts=accounts,
+                bills_by_account=bills_by_account,
+            )
+
+    return _write_item_cards_to_planner(
+        household=household,
+        user=user,
+        client=client,
+        item_id=item_id,
+        owner_profile=owner_profile,
+        reference_month=reference_month,
+        remote_item=remote_item,
+        accounts=accounts,
+        bills_by_account=bills_by_account,
+    )
+
+
+@db_transaction.atomic
+def _write_item_cards_to_planner(
+    *,
+    household,
+    user,
+    client,
+    item_id,
+    owner_profile,
+    reference_month,
+    remote_item,
+    accounts,
+    bills_by_account,
+) -> dict:
     links = link_item_accounts(
         household=household,
         user=user,
         client=client,
         item_id=item_id,
         owner_profile=owner_profile,
+        remote_item=remote_item,
+        remote_accounts=accounts,
     )
     links_by_pluggy_id = {link.pluggy_account_id: link for link in links}
     pluggy_item = PluggyItem.objects.get(household=household, item_id=item_id)
     ref_date = reference_month or timezone.localdate()
     target_month = normalize_month(ref_date)
 
-    accounts = client.accounts(item_id=item_id)
     bank_label = _detect_bank_label(accounts)
 
     cards_synced = 0
@@ -100,15 +192,12 @@ def sync_item_cards_to_planner(
             target_month=target_month,
         )
 
-        try:
-            bills = client.credit_card_bills(account_id=entry['id'])
-        except PluggyRequestError:
-            bills = []
+        bills = bills_by_account.get(entry.get('id'), [])
 
         bill_months = set()
         positive_bill_months = set()
 
-        for bill in bills or []:
+        for bill in bills:
             if not isinstance(bill, dict):
                 continue
             bill_due_date = _parse_iso_date(bill.get('dueDate'))

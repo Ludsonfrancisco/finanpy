@@ -353,4 +353,25 @@
         window.alert(err.message);
       });
   });
+
+  // Prevent accidental double-clicks during Pluggy sync requests
+  document.addEventListener('submit', function (ev) {
+    var form = ev.target && ev.target.closest ? ev.target.closest('form[data-sync-form]') : null;
+    if (!form) return;
+    if (form.dataset.submitting === '1') {
+      ev.preventDefault();
+      return;
+    }
+    document.querySelectorAll('form[data-sync-form]').forEach(function (syncForm) {
+      syncForm.dataset.submitting = '1';
+    });
+    if (ev.submitter) {
+      ev.submitter.textContent = 'Sincronizando...';
+    }
+    window.setTimeout(function () {
+      document.querySelectorAll('form[data-sync-form] button[type="submit"]').forEach(function (btn) {
+        btn.disabled = true;
+      });
+    }, 0);
+  });
 })();

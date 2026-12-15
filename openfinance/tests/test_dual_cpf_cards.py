@@ -8,7 +8,8 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.test import SimpleTestCase, TestCase
+from django.db import connection
+from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from django.utils import timezone
 
 from accounts.models import Account
@@ -913,3 +914,76 @@ class DualCpfCardSyncTest(TestCase):
         )
         self.assertEqual(itau_nov.amount, Decimal('36.65'))
         self.assertTrue(itau_nov.is_paid)
+
+
+class PluggySyncTransactionBoundaryTests(TransactionTestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='sync-tx-boundary@example.com',
+            password='pass-tx-boundary',
+        )
+        self.household = ensure_household_for_user(self.user)
+
+    def test_remote_calls_happen_outside_atomic_block_and_accounts_fetched_once(self):
+        observed_in_atomic = []
+        accounts_calls = []
+
+        class RecordingClient:
+            def item(self, *, item_id):
+                observed_in_atomic.append(('item', connection.in_atomic_block))
+                return {
+                    'id': item_id,
+                    'status': 'UPDATED',
+                    'connector': {'id': 200, 'name': 'MeuPluggy'},
+                }
+
+            def accounts(self, *, item_id):
+                observed_in_atomic.append(('accounts', connection.in_atomic_block))
+                accounts_calls.append(item_id)
+                return [
+                    checking_account('chk-tx-1', name='Itau'),
+                    card_account(
+                        'card-tx-1',
+                        name='Click',
+                        balance=500.00,
+                        balance_due_date='2026-12-10T00:00:00.000Z',
+                    ),
+                ]
+
+            def credit_card_bills(self, *, account_id):
+                observed_in_atomic.append(('bills', connection.in_atomic_block))
+                return [
+                    {
+                        'id': 'bill-tx-1',
+                        'dueDate': '2026-12-10T00:00:00.000Z',
+                        'totalAmount': 500.00,
+                    }
+                ]
+
+        client = RecordingClient()
+        link_item_accounts(
+            household=self.household,
+            user=self.user,
+            client=client,
+            item_id='tx-boundary-link',
+        )
+        self.assertEqual(
+            observed_in_atomic,
+            [('item', False), ('accounts', False)],
+        )
+
+        observed_in_atomic.clear()
+        accounts_calls.clear()
+
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=client,
+            item_id='tx-boundary-sync',
+            reference_month=datetime.date(2026, 12, 5),
+        )
+        self.assertEqual(accounts_calls, ['tx-boundary-sync'])
+        self.assertEqual(
+            observed_in_atomic,
+            [('item', False), ('accounts', False), ('bills', False)],
+        )

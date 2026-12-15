@@ -29,9 +29,15 @@ ACCOUNT_LABEL = {
 }
 
 
-@db_transaction.atomic
 def link_item_accounts(
-    *, household, user, client, item_id, owner_profile=PluggyItem.PROFILE_SELF
+    *,
+    household,
+    user,
+    client,
+    item_id,
+    owner_profile=PluggyItem.PROFILE_SELF,
+    remote_item=None,
+    remote_accounts=None,
 ):
     """Register a connection and give each of its accounts a ledger account.
 
@@ -41,130 +47,139 @@ def link_item_accounts(
     if owner_profile not in {PluggyItem.PROFILE_SELF, PluggyItem.PROFILE_SPOUSE}:
         raise ValueError(f'Perfil Pluggy desconhecido: {owner_profile}.')
 
-    remote = client.item(item_id=item_id)
+    remote = remote_item if remote_item is not None else client.item(item_id=item_id)
+    accounts = (
+        list(remote_accounts)
+        if remote_accounts is not None
+        else list(client.accounts(item_id=item_id))
+    )
     connector = remote.get('connector') or {}
-    item, _ = PluggyItem.objects.update_or_create(
-        household=household,
-        item_id=item_id,
-        defaults={
-            'connector_id': connector.get('id') or 0,
-            'connector_name': connector.get('name') or 'Pluggy',
-            'status': remote.get('status') or '',
-            'owner_profile': owner_profile,
-        },
-    )
 
-    owner_type = (
-        FinancialOwner.SPOUSE
-        if owner_profile == PluggyItem.PROFILE_SPOUSE
-        else FinancialOwner.SELF
-    )
-    owner = FinancialOwner.objects.filter(
-        household=household, type=owner_type, is_active=True
-    ).first() or FinancialOwner.objects.filter(
-        household=household, is_active=True
-    ).first()
+    with db_transaction.atomic():
+        item, _ = PluggyItem.objects.update_or_create(
+            household=household,
+            item_id=item_id,
+            defaults={
+                'connector_id': connector.get('id') or 0,
+                'connector_name': connector.get('name') or 'Pluggy',
+                'status': remote.get('status') or '',
+                'owner_profile': owner_profile,
+            },
+        )
 
-    links = []
-    for entry in client.accounts(item_id=item_id):
-        existing = PluggyAccountLink.objects.filter(
-            household=household, pluggy_account_id=entry['id']
+        owner_type = (
+            FinancialOwner.SPOUSE
+            if owner_profile == PluggyItem.PROFILE_SPOUSE
+            else FinancialOwner.SELF
+        )
+        owner = FinancialOwner.objects.filter(
+            household=household, type=owner_type, is_active=True
+        ).first() or FinancialOwner.objects.filter(
+            household=household, is_active=True
         ).first()
-        if existing is not None:
-            links.append(existing)
-            continue
 
-        account_type = account_type_for(entry.get('type'), entry.get('subtype'))
-        account = Account(
-            user=user,
-            household=household,
-            financial_owner=owner,
-            name=_account_name(entry, account_type),
-            type=account_type,
-            initial_balance=Decimal('0.00'),
-        )
-        account.full_clean()
-        account.save()
+        links = []
+        for entry in accounts:
+            existing = PluggyAccountLink.objects.filter(
+                household=household, pluggy_account_id=entry['id']
+            ).first()
+            if existing is not None:
+                links.append(existing)
+                continue
 
-        link = PluggyAccountLink(
-            household=household,
-            item=item,
-            pluggy_account_id=entry['id'],
-            account=account,
-            pluggy_type=entry.get('type') or '',
-            pluggy_subtype=entry.get('subtype') or '',
-            is_tracked=account_type != Account.CREDIT,
-        )
-        link.full_clean()
-        link.save()
-        links.append(link)
+            account_type = account_type_for(entry.get('type'), entry.get('subtype'))
+            account = Account(
+                user=user,
+                household=household,
+                financial_owner=owner,
+                name=_account_name(entry, account_type),
+                type=account_type,
+                initial_balance=Decimal('0.00'),
+            )
+            account.full_clean()
+            account.save()
+
+            link = PluggyAccountLink(
+                household=household,
+                item=item,
+                pluggy_account_id=entry['id'],
+                account=account,
+                pluggy_type=entry.get('type') or '',
+                pluggy_subtype=entry.get('subtype') or '',
+                is_tracked=account_type != Account.CREDIT,
+            )
+            link.full_clean()
+            link.save()
+            links.append(link)
     return links
 
 
-@db_transaction.atomic
 def pull_linked_account(*, link, user, client, since=None):
     """Write whatever this account has that the ledger does not. Returns the count."""
     if not link.is_tracked:
         return 0
 
     household = link.household
-    rules = load_rules(household)
-    pending = {}
-    written = 0
+    entries = list(
+        client.transactions(account_id=link.pluggy_account_id, since=since)
+    )
 
-    for entry in client.transactions(
-        account_id=link.pluggy_account_id, since=since
-    ):
-        external_id = entry.get('id')
-        if not external_id:
-            continue
-        posted_on = _civil_date(entry.get('date'))
-        # The API refuses a `from` parameter outright, so the cutoff lives here.
-        if since is not None and posted_on < since:
-            continue
-        if SourceReference.objects.filter(
-            account=link.account, provider=PROVIDER, external_id=external_id
-        ).exists():
-            continue
+    with db_transaction.atomic():
+        rules = load_rules(household)
+        pending = {}
+        written = 0
 
-        amount = _exact(entry.get('amount'))
-        if amount is None:
-            continue
-        kind = Transaction.EXPENSE if amount < 0 else Transaction.INCOME
-        description = (entry.get('description') or '').strip()
+        for entry in entries:
+            external_id = entry.get('id')
+            if not external_id:
+                continue
+            posted_on = _civil_date(entry.get('date'))
+            # The API refuses a `from` parameter outright, so the cutoff lives here.
+            if since is not None and posted_on < since:
+                continue
+            if SourceReference.objects.filter(
+                account=link.account, provider=PROVIDER, external_id=external_id
+            ).exists():
+                continue
 
-        category = match_category(
-            description=description, transaction_type=kind, rules=rules
-        )
-        if category is None:
-            category = pending.get(kind)
-        if category is None:
-            category = ensure_pending_category(
-                household=household, user=user, transaction_type=kind
+            amount = _exact(entry.get('amount'))
+            if amount is None:
+                continue
+            kind = Transaction.EXPENSE if amount < 0 else Transaction.INCOME
+            description = (entry.get('description') or '').strip()
+
+            category = match_category(
+                description=description, transaction_type=kind, rules=rules
             )
-            pending[kind] = category
+            if category is None:
+                category = pending.get(kind)
+            if category is None:
+                category = ensure_pending_category(
+                    household=household, user=user, transaction_type=kind
+                )
+                pending[kind] = category
 
-        ledger = Transaction(
-            user=user,
-            household=household,
-            financial_owner=link.account.financial_owner,
-            account=link.account,
-            category=category,
-            description=description,
-            amount=abs(amount),
-            date=posted_on,
-            type=kind,
-        )
-        ledger.full_clean()
-        ledger.save()
+            ledger = Transaction(
+                user=user,
+                household=household,
+                financial_owner=link.account.financial_owner,
+                account=link.account,
+                category=category,
+                description=description,
+                amount=abs(amount),
+                date=posted_on,
+                type=kind,
+            )
+            ledger.full_clean()
+            ledger.save()
 
-        SourceReference.objects.create(
-            account=link.account,
-            provider=PROVIDER,
-            external_id=external_id,
-            transaction=ledger,
-        )
-        written += 1
+            SourceReference.objects.create(
+                account=link.account,
+                provider=PROVIDER,
+                external_id=external_id,
+                transaction=ledger,
+            )
+            written += 1
     return written
 
 

@@ -8,7 +8,7 @@
     <h1 class="p-page-title">Conexões e automações</h1>
   </div>
   <div class="p-context-right">
-    <form method="post" action="{% url 'planner:sync_cards' %}" style="display:inline;">
+    <form method="post" action="{% url 'planner:sync_cards' %}" data-sync-form style="display:inline;">
       {% csrf_token %}
       <input type="hidden" name="profile" value="all">
       <button type="submit" class="p-btn-primary">Sincronizar todos os cartões</button>
@@ -44,7 +44,7 @@
           {% endfor %}
         </ul>
       {% endif %}
-      <form method="post" action="{% url 'planner:connect_pluggy_items' %}" style="margin-bottom:10px;">
+      <form method="post" action="{% url 'planner:connect_pluggy_items' %}" data-sync-form style="margin-bottom:10px;">
         {% csrf_token %}
         <input type="hidden" name="profile" value="self">
         <label for="id_self_item_ids" style="display:block; font-size:11.5px; font-weight:600; color:var(--p-ink-muted); margin-bottom:5px;">
@@ -85,7 +85,7 @@
           {% endfor %}
         </ul>
       {% endif %}
-      <form method="post" action="{% url 'planner:connect_pluggy_items' %}" style="margin-bottom:10px;">
+      <form method="post" action="{% url 'planner:connect_pluggy_items' %}" data-sync-form style="margin-bottom:10px;">
         {% csrf_token %}
         <input type="hidden" name="profile" value="spouse">
         <label for="id_spouse_item_ids" style="display:block; font-size:11.5px; font-weight:600; color:var(--p-ink-muted); margin-bottom:5px;">

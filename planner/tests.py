@@ -277,6 +277,8 @@ class PlannerViewsTest(TestCase):
                 self.assertIn('Cartões e dívidas', html)
                 self.assertIn('Conexões', html)
                 self.assertNotRegex(html, r'(?i)\b(?:purple|violet)\b')
+                if route == 'planner:connections':
+                    self.assertIn('data-sync-form', html)
 
     def test_create_plan_item_and_mark_paid_this_month(self):
         response = self.client.post(
