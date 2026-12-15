@@ -18,10 +18,12 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
+from django.views.generic.base import RedirectView
 
 from core.views import DashboardView, HomeView
 
 urlpatterns = [
+    path('favicon.ico', RedirectView.as_view(url='/static/img/favicon.ico', permanent=True), name='favicon'),
     path('', HomeView.as_view(), name='home'),
     path('', include('users.urls')),
     path('', include('profiles.urls')),

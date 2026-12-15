@@ -6,6 +6,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <title>{% block title %}Lar Finance{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'img/favicon.svg' %}">
+  <link rel="icon" type="image/png" sizes="32x32" href="{% static 'img/favicon-32x32.png' %}">
+  <link rel="shortcut icon" href="{% static 'img/favicon.ico' %}">
+  <link rel="apple-touch-icon" sizes="180x180" href="{% static 'img/apple-touch-icon.png' %}">
+  <meta name="theme-color" content="#222428">
   <link rel="stylesheet" href="{% static 'css/planner-fonts.css' %}">
   <link rel="stylesheet" href="{% static 'css/planner.css' %}">
 </head>
@@ -14,7 +19,11 @@
 
   <header class="p-topbar">
     <a href="{% url 'planner:month' %}" class="p-brand">
-      <span class="p-brand-dot" aria-hidden="true"></span>
+      <svg class="p-brand-mark" width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <rect x="1" y="1" width="30" height="30" rx="8" fill="#2A2D32" stroke="#3E424A" stroke-width="1"/>
+        <path d="M8 14.5L16 8.5L24 14.5" stroke="#F3F0EA" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M12.25 14.25V22.25H21" stroke="#D8A24A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
       <span>Lar Finance</span>
     </a>
 
