@@ -68,6 +68,11 @@ class PlannerBaseMixin(LoginRequiredMixin, HouseholdContextMixin):
             household=household,
             pluggy_subtype='CREDIT_CARD',
         ).count()
+        synced_dates = [
+            item.last_synced_at
+            for item in pluggy_items
+            if item.last_synced_at is not None
+        ]
         return {
             'active_tab': self.active_tab,
             'owners': owners,
@@ -77,6 +82,7 @@ class PlannerBaseMixin(LoginRequiredMixin, HouseholdContextMixin):
             ),
             'pluggy_items_count': len(pluggy_items),
             'pluggy_card_links_count': pluggy_card_links,
+            'pluggy_last_synced_at': max(synced_dates) if synced_dates else None,
             'current_month_key': f'{current_month:%Y-%m}',
         }
 

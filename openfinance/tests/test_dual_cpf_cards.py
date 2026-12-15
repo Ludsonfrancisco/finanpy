@@ -741,3 +741,175 @@ class DualCpfCardSyncTest(TestCase):
             month=datetime.date(2026, 8, 1),
         )
         self.assertEqual(entry.amount, Decimal('420.50'))
+
+    def test_bank_name_detection_negative_bill_paid_detection_and_next_cycle_projection(
+        self,
+    ):
+        # Simulate real Pluggy shape on 2026-12-14:
+        # 1) Nubank ('Nu Pagamentos S.A.') with card named 'gold', Dec bill FULL_PAYMENT,
+        #    and open balance after dueDate (2026-12-11) -> projected ONLY into Jan (next month).
+        # 2) Banco Inter ('BANCO INTER') with card named 'GOLD', Dec bill negative (-20.26),
+        #    Nov bill FULL_PAYMENT, and open balance after dueDate (2026-12-12) -> Jan only.
+        # 3) Itaú ('itau') with Nov bill paid via OTHER_PAYMENT matching total.
+        nu_client = FakeCardClient(
+            accounts=[
+                checking_account(
+                    'nu-chk',
+                    name='Nu Pagamentos S.A. - Instituição de Pagamento',
+                ),
+                card_account(
+                    'nu-card',
+                    name='gold',
+                    balance=2803.64,
+                    balance_due_date='2026-12-11',
+                ),
+            ],
+            bills_by_account={
+                'nu-card': [
+                    {
+                        'id': 'nu-dec',
+                        'dueDate': '2026-12-11T00:00:00.000Z',
+                        'totalAmount': 4647.7302,
+                        'payments': [
+                            {
+                                'valueType': 'FULL_PAYMENT',
+                                'paymentDate': '2026-12-04T00:00:00.000Z',
+                                'amount': 4647.73,
+                            }
+                        ],
+                    }
+                ]
+            },
+        )
+        inter_client = FakeCardClient(
+            accounts=[
+                checking_account('inter-chk', name='BANCO INTER'),
+                card_account(
+                    'inter-card',
+                    name='GOLD',
+                    balance=2464.74,
+                    balance_due_date='2026-12-12',
+                ),
+            ],
+            bills_by_account={
+                'inter-card': [
+                    {
+                        'id': 'inter-dec',
+                        'dueDate': '2026-12-12T00:00:00.000Z',
+                        'totalAmount': -20.26,
+                        'payments': [],
+                    },
+                    {
+                        'id': 'inter-nov',
+                        'dueDate': '2026-11-12T00:00:00.000Z',
+                        'totalAmount': 3086.25,
+                        'payments': [
+                            {
+                                'valueType': 'FULL_PAYMENT',
+                                'paymentDate': '2026-11-12T00:00:00.000Z',
+                                'amount': 3086.25,
+                            }
+                        ],
+                    },
+                ]
+            },
+        )
+        itau_client = FakeCardClient(
+            accounts=[
+                checking_account('itau-chk', name='itau'),
+                card_account(
+                    'itau-card',
+                    name='Itaú Click Múltiplo MC Plat',
+                    balance=0,
+                    balance_due_date='2026-12-10',
+                ),
+            ],
+            bills_by_account={
+                'itau-card': [
+                    {
+                        'id': 'itau-nov',
+                        'dueDate': '2026-11-10T00:00:00.000Z',
+                        'totalAmount': 36.65,
+                        'payments': [
+                            {
+                                'valueType': 'OTHER_PAYMENT',
+                                'paymentDate': '2026-11-08T00:00:00.000Z',
+                                'amount': 36.65,
+                            }
+                        ],
+                    }
+                ]
+            },
+        )
+
+        ref_dec14 = datetime.date(2026, 12, 14)
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=nu_client,
+            item_id='real-shape-nu',
+            reference_month=ref_dec14,
+        )
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=inter_client,
+            item_id='real-shape-inter',
+            reference_month=ref_dec14,
+        )
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=itau_client,
+            item_id='real-shape-itau',
+            reference_month=ref_dec14,
+        )
+
+        nu_item = MonthlyPlanItem.objects.get(
+            household=self.household, name='Cartão Nubank (gold)'
+        )
+        inter_item = MonthlyPlanItem.objects.get(
+            household=self.household, name='Cartão Inter (GOLD)'
+        )
+        itau_item = MonthlyPlanItem.objects.get(
+            household=self.household, name='Cartão Itaú Click Múltiplo MC Plat'
+        )
+
+        # No phantom repeating default amount in future months (Feb, Mar, ...)
+        self.assertEqual(nu_item.default_amount, Decimal('0.00'))
+        self.assertEqual(inter_item.default_amount, Decimal('0.00'))
+
+        # Dec Nubank bill paid via FULL_PAYMENT; open balance goes to Jan (unpaid)
+        nu_dec = MonthlyEntry.objects.get(item=nu_item, month=datetime.date(2026, 12, 1))
+        self.assertEqual(nu_dec.amount, Decimal('4647.73'))
+        self.assertTrue(nu_dec.is_paid)
+        self.assertIsNotNone(nu_dec.paid_at)
+
+        nu_jan = MonthlyEntry.objects.get(item=nu_item, month=datetime.date(2027, 1, 1))
+        self.assertEqual(nu_jan.amount, Decimal('2803.64'))
+        self.assertFalse(nu_jan.is_paid)
+        self.assertFalse(
+            MonthlyEntry.objects.filter(
+                item=nu_item, month=datetime.date(2027, 2, 1)
+            ).exists()
+        )
+
+        # Inter negative Dec bill (-20.26) -> 0.00 & paid; open balance goes to Jan
+        inter_dec = MonthlyEntry.objects.get(
+            item=inter_item, month=datetime.date(2026, 12, 1)
+        )
+        self.assertEqual(inter_dec.amount, Decimal('0.00'))
+        self.assertTrue(inter_dec.is_paid)
+
+        inter_jan = MonthlyEntry.objects.get(
+            item=inter_item, month=datetime.date(2027, 1, 1)
+        )
+        self.assertEqual(inter_jan.amount, Decimal('2464.74'))
+        self.assertFalse(inter_jan.is_paid)
+
+        # Itaú Nov paid via OTHER_PAYMENT matching totalAmount
+        itau_nov = MonthlyEntry.objects.get(
+            item=itau_item, month=datetime.date(2026, 11, 1)
+        )
+        self.assertEqual(itau_nov.amount, Decimal('36.65'))
+        self.assertTrue(itau_nov.is_paid)

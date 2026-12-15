@@ -6,7 +6,7 @@ and updates `MonthlyEntry` rows with exact `Decimal` amounts without ever
 erasing a manual payment mark (`is_paid=True`).
 """
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction as db_transaction
@@ -20,10 +20,28 @@ from openfinance.client import (
 )
 from openfinance.ingestion import link_item_accounts
 from openfinance.models import PluggyItem
-from planner.models import MonthlyEntry, MonthlyPlanItem, normalize_month
+from planner.models import MonthlyEntry, MonthlyPlanItem, add_months, normalize_month
 
 VALID_PROFILES = {PluggyItem.PROFILE_SELF, PluggyItem.PROFILE_SPOUSE}
 CENT = Decimal('0.01')
+PAYMENT_TOLERANCE = Decimal('0.05')
+
+KNOWN_BANKS = (
+    ('nu pagamentos', 'Nubank'),
+    ('nubank', 'Nubank'),
+    ('banco inter', 'Inter'),
+    ('inter', 'Inter'),
+    ('mercado pago', 'Mercado Pago'),
+    ('itaú', 'Itaú'),
+    ('itau', 'Itaú'),
+    ('santander', 'Santander'),
+    ('bradesco', 'Bradesco'),
+    ('banco do brasil', 'Banco do Brasil'),
+    ('caixa', 'Caixa'),
+    ('c6', 'C6 Bank'),
+    ('btg', 'BTG Pactual'),
+    ('xp', 'XP'),
+)
 
 
 @db_transaction.atomic
@@ -49,12 +67,16 @@ def sync_item_cards_to_planner(
     )
     links_by_pluggy_id = {link.pluggy_account_id: link for link in links}
     pluggy_item = PluggyItem.objects.get(household=household, item_id=item_id)
-    target_month = normalize_month(reference_month or timezone.localdate())
+    ref_date = reference_month or timezone.localdate()
+    target_month = normalize_month(ref_date)
+
+    accounts = client.accounts(item_id=item_id)
+    bank_label = _detect_bank_label(accounts)
 
     cards_synced = 0
     updated_entries = set()
 
-    for entry in client.accounts(item_id=item_id):
+    for entry in accounts:
         if entry.get('type') != 'CREDIT' or entry.get('subtype') != 'CREDIT_CARD':
             continue
 
@@ -63,54 +85,93 @@ def sync_item_cards_to_planner(
             continue
 
         due_day = _parse_due_day(entry.get('creditData'))
-        bill_amount = _exact_non_negative(entry.get('balance'))
-        if bill_amount is None:
-            bill_amount = Decimal('0.00')
+        due_date = _parse_iso_date((entry.get('creditData') or {}).get('balanceDueDate'))
 
         plan_item = _upsert_card_plan_item(
             household=household,
             user=user,
             link=link,
-            name=_card_plan_name(entry, pluggy_item.connector_name),
+            name=_card_plan_name(
+                entry,
+                connector_name=pluggy_item.connector_name,
+                bank_label=bank_label,
+            ),
             due_day=due_day,
-            default_amount=bill_amount,
             target_month=target_month,
         )
-
-        _upsert_monthly_entry(
-            household=household,
-            plan_item=plan_item,
-            month=target_month,
-            amount=bill_amount,
-        )
-        updated_entries.add((plan_item.pk, target_month))
 
         try:
             bills = client.credit_card_bills(account_id=entry['id'])
         except PluggyRequestError:
             bills = []
 
+        bill_months = set()
+        positive_bill_months = set()
+
         for bill in bills or []:
             if not isinstance(bill, dict):
                 continue
-            due_date = _parse_iso_date(bill.get('dueDate'))
-            bill_total = _exact_non_negative(bill.get('totalAmount'))
-            if due_date is None or bill_total is None:
+            bill_due_date = _parse_iso_date(bill.get('dueDate'))
+            bill_total = _exact_bill_amount(bill.get('totalAmount'))
+            if bill_due_date is None or bill_total is None:
                 continue
 
-            bill_month = normalize_month(due_date)
+            bill_month = normalize_month(bill_due_date)
             if bill_month < plan_item.start_month:
                 plan_item.start_month = bill_month
                 plan_item.full_clean()
                 plan_item.save(update_fields=['start_month', 'updated_at'])
 
+            bill_paid, paid_dt = _parse_bill_payment(bill, bill_total)
             _upsert_monthly_entry(
                 household=household,
                 plan_item=plan_item,
                 month=bill_month,
                 amount=bill_total,
+                is_paid=bill_paid if bill_paid else None,
+                paid_at=paid_dt,
             )
+            bill_months.add(bill_month)
+            if bill_total > Decimal('0.00'):
+                positive_bill_months.add(bill_month)
             updated_entries.add((plan_item.pk, bill_month))
+
+        balance = _exact_non_negative(entry.get('balance'))
+        if balance is None:
+            balance = Decimal('0.00')
+
+        if balance > Decimal('0.00'):
+            if (
+                due_date is not None
+                and ref_date > due_date
+                and target_month in bill_months
+            ):
+                next_month = add_months(target_month, 1)
+                if next_month not in positive_bill_months:
+                    _upsert_monthly_entry(
+                        household=household,
+                        plan_item=plan_item,
+                        month=next_month,
+                        amount=balance,
+                    )
+                    updated_entries.add((plan_item.pk, next_month))
+            elif target_month not in positive_bill_months:
+                _upsert_monthly_entry(
+                    household=household,
+                    plan_item=plan_item,
+                    month=target_month,
+                    amount=balance,
+                )
+                updated_entries.add((plan_item.pk, target_month))
+        elif target_month not in bill_months:
+            _upsert_monthly_entry(
+                household=household,
+                plan_item=plan_item,
+                month=target_month,
+                amount=Decimal('0.00'),
+                is_paid=True,
+            )
+            updated_entries.add((plan_item.pk, target_month))
 
         cards_synced += 1
 
@@ -216,7 +277,6 @@ def _upsert_card_plan_item(
     link,
     name,
     due_day,
-    default_amount,
     target_month,
 ):
     plan_item = MonthlyPlanItem.objects.filter(
@@ -232,7 +292,7 @@ def _upsert_card_plan_item(
             direction=MonthlyPlanItem.EXPENSE,
             debt_type=MonthlyPlanItem.CARD,
             due_day=due_day,
-            default_amount=default_amount,
+            default_amount=Decimal('0.00'),
             start_month=target_month,
             pluggy_account_link=link,
             is_active=True,
@@ -242,7 +302,7 @@ def _upsert_card_plan_item(
         plan_item.name = name
         plan_item.direction = MonthlyPlanItem.EXPENSE
         plan_item.debt_type = MonthlyPlanItem.CARD
-        plan_item.default_amount = default_amount
+        plan_item.default_amount = Decimal('0.00')
         if due_day is not None:
             plan_item.due_day = due_day
         if target_month < plan_item.start_month:
@@ -253,7 +313,15 @@ def _upsert_card_plan_item(
     return plan_item
 
 
-def _upsert_monthly_entry(*, household, plan_item, month, amount):
+def _upsert_monthly_entry(
+    *,
+    household,
+    plan_item,
+    month,
+    amount,
+    is_paid=None,
+    paid_at=None,
+):
     normalized = normalize_month(month)
     entry = MonthlyEntry.objects.filter(
         household=household,
@@ -266,9 +334,14 @@ def _upsert_monthly_entry(*, household, plan_item, month, amount):
             item=plan_item,
             month=normalized,
             amount=amount,
+            is_paid=bool(is_paid),
+            paid_at=(paid_at or timezone.now()) if is_paid else None,
         )
     else:
         entry.amount = amount
+        if is_paid is True and not entry.is_paid:
+            entry.is_paid = True
+            entry.paid_at = paid_at or timezone.now()
 
     entry.full_clean()
     entry.save()
@@ -295,6 +368,23 @@ def _parse_iso_date(value):
         return None
 
 
+def _parse_iso_datetime(value):
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    if text.endswith('Z'):
+        text = f'{text[:-1]}+00:00'
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if timezone.is_naive(parsed):
+        return timezone.make_aware(parsed, timezone.get_current_timezone())
+    return parsed
+
+
 def _exact_non_negative(value):
     if value is None or isinstance(value, bool):
         return None
@@ -305,10 +395,73 @@ def _exact_non_negative(value):
     return abs(amount)
 
 
-def _card_plan_name(entry, connector_name=''):
+def _exact_bill_amount(value):
+    """Parse bill totalAmount; negative/zero credit means R$ 0,00 to pay."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        amount = Decimal(str(value)).quantize(CENT)
+    except (InvalidOperation, ValueError):
+        return None
+    if amount <= Decimal('0.00'):
+        return Decimal('0.00')
+    return amount
+
+
+def _parse_bill_payment(bill, bill_total: Decimal) -> tuple[bool, datetime | None]:
+    if bill_total <= Decimal('0.00'):
+        return (True, None)
+
+    payments = bill.get('payments')
+    if not isinstance(payments, list) or not payments:
+        return (False, None)
+
+    paid_sum = Decimal('0.00')
+    has_full = False
+    latest_dt = None
+
+    for payment in payments:
+        if not isinstance(payment, dict):
+            continue
+        if payment.get('valueType') == 'FULL_PAYMENT':
+            has_full = True
+        amt = _exact_bill_amount(payment.get('amount'))
+        if amt is not None:
+            paid_sum += amt
+        pdt = _parse_iso_datetime(payment.get('paymentDate'))
+        if pdt is not None and (latest_dt is None or pdt > latest_dt):
+            latest_dt = pdt
+
+    if has_full or paid_sum >= (bill_total - PAYMENT_TOLERANCE):
+        return (True, latest_dt)
+    return (False, None)
+
+
+def _detect_bank_label(accounts) -> str:
+    """Resolve known bank name from sibling checking/savings accounts in item."""
+    for account in accounts or []:
+        if account.get('type') != 'BANK':
+            continue
+        raw_name = (account.get('marketingName') or account.get('name') or '').strip()
+        if not raw_name:
+            continue
+        lower = raw_name.lower()
+        for needle, label in KNOWN_BANKS:
+            if needle in lower:
+                return label
+    return ''
+
+
+def _card_plan_name(entry, connector_name='', bank_label=''):
     raw = (entry.get('marketingName') or entry.get('name') or '').strip()
     if not raw:
-        raw = (connector_name or 'Crédito').strip()
+        raw = bank_label or (connector_name or 'Crédito').strip()
+
+    if bank_label and bank_label.lower() not in raw.lower():
+        if raw.lower().startswith(('cartão', 'cartao')):
+            return f'{raw} ({bank_label})'[:120]
+        return f'Cartão {bank_label} ({raw})'[:120]
+
     if raw.lower().startswith(('cartão', 'cartao')):
         return raw[:120]
     return f'Cartão {raw}'[:120]

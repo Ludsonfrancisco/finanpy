@@ -17,7 +17,7 @@
     <span class="p-sync-inline">
       <span class="p-dot-live" aria-hidden="true"></span>
       {% if pluggy_items_count %}
-        Open Finance com {% if pluggy_items_count == 1 %}1 conexão ativa{% else %}{{ pluggy_items_count }} conexões ativas{% endif %}
+        Open Finance: {{ pluggy_items_count }} banco{{ pluggy_items_count|pluralize }} sincronizado{{ pluggy_items_count|pluralize }}{% if pluggy_last_synced_at %} em {{ pluggy_last_synced_at|date:"d/m às H\hi" }}{% endif %}
       {% else %}
         Plano manual pronto para conectar Open Finance
       {% endif %}
