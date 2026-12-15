@@ -232,13 +232,15 @@
     if (window.sessionStorage.getItem(OPEN_KEY) === '1') openAssistant();
   } catch (e) { /* noop */ }
 
-  // Dynamic fields inside "+ Novo lançamento" modal
-  function syncFormFields() {
-    var dir = document.getElementById('id_direction');
-    var debtType = document.getElementById('id_debt_type');
-    var pctWrap = document.getElementById('field-percentage-wrap');
-    var amountWrap = document.getElementById('field-amount-wrap');
-    var instWrap = document.getElementById('field-installments-wrap');
+  // Dynamic fields inside plan item forms (modal + edit page)
+  function syncPlanForm(form) {
+    var dir = form.querySelector('select[name="direction"]');
+    var debtType = form.querySelector('select[name="debt_type"]');
+    var pctWrap = form.querySelector('[data-field-percentage]');
+    var amountWrap = form.querySelector('[data-field-amount]');
+    var instWrap = form.querySelector('[data-field-installments]');
+    var dueLabel = form.querySelector('[data-due-day-label]');
+    var paidLabel = form.querySelector('[data-paid-label]');
     if (!dir || !debtType) return;
 
     var isIncome = dir.value === 'income';
@@ -257,13 +259,24 @@
     if (pctWrap) pctWrap.style.display = isAutoPct ? 'flex' : 'none';
     if (amountWrap) amountWrap.style.display = isAutoPct ? 'none' : 'flex';
     if (instWrap) instWrap.style.display = isInstallment ? 'grid' : 'none';
+    if (dueLabel) {
+      dueLabel.textContent = isIncome ? 'Dia que entra (1 a 31)' : 'Dia do vencimento (1 a 31)';
+    }
+    if (paidLabel) {
+      paidLabel.textContent = isIncome ? 'Já entrou no mês inicial' : 'Já está pago no mês inicial';
+    }
   }
 
-  var dirEl = document.getElementById('id_direction');
-  var debtEl = document.getElementById('id_debt_type');
-  if (dirEl) dirEl.addEventListener('change', syncFormFields);
-  if (debtEl) debtEl.addEventListener('change', syncFormFields);
-  syncFormFields();
+  document.querySelectorAll('form[data-plan-item-form]').forEach(function (form) {
+    var dirEl = form.querySelector('select[name="direction"]');
+    var debtEl = form.querySelector('select[name="debt_type"]');
+    var handler = function () {
+      syncPlanForm(form);
+    };
+    if (dirEl) dirEl.addEventListener('change', handler);
+    if (debtEl) debtEl.addEventListener('change', handler);
+    syncPlanForm(form);
+  });
 
   // 1-click Paid Toggle (JSON fetch, zero page reload)
   document.addEventListener('click', function (ev) {

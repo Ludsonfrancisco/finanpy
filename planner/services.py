@@ -239,6 +239,14 @@ def resolve_month_rows(
             )
         )
 
+    income_rows.sort(
+        key=lambda r: (
+            1 if r.item.due_day is None else 0,
+            r.item.due_day or 99,
+            r.item.sort_order,
+            r.item.name.lower(),
+        )
+    )
     regular_expenses.sort(
         key=lambda r: (
             1 if r.item.due_day is None else 0,

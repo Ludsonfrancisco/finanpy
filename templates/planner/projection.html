@@ -119,4 +119,72 @@
     </div>
   {% endif %}
 </section>
+
+{% if income_matrix %}
+<section class="p-panel">
+  <div class="p-phead">
+    <div>
+      <h2 class="p-ptitle">Grade mensal de entradas</h2>
+      <p class="p-psub">Clique no nome ou dia para editar quando entra; clique no valor para ajustar só aquele mês</p>
+    </div>
+  </div>
+
+  <div class="p-table-wrap">
+    <table class="p-table">
+      <thead>
+        <tr>
+          <th>Entrada</th>
+          <th style="width:86px;">Dia</th>
+          <th>Tipo</th>
+          {% for h in month_headers %}
+            <th style="text-align:right;">
+              <a href="{% url 'planner:month' %}?mes={{ h.key }}&owner={{ owner_filter }}">{{ h.label }}/{{ h.year|stringformat:"s"|slice:"2:" }}</a>
+            </th>
+          {% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in income_matrix %}
+          <tr>
+            <td>
+              <a href="{% url 'planner:item_edit' item_id=row.item.pk %}" style="font-weight:600;">{{ row.item.name }}</a>
+              <span style="font-size:11.5px; color:var(--p-ink-muted); margin-left:4px;">{{ row.item.financial_owner.name }}</span>
+            </td>
+            <td class="num" style="color:var(--p-ink-muted);">
+              <a href="{% url 'planner:item_edit' item_id=row.item.pk %}" class="p-link-muted" style="color:var(--p-ink-muted);">
+                {% if row.item.due_day %}Dia {{ row.item.due_day|stringformat:"02d" }}{% else %}Sem dia{% endif %}
+              </a>
+            </td>
+            <td><span class="p-kind p-kind-auto_percent">{{ row.item.get_debt_type_display }}</span></td>
+            {% for cell in row.cells %}
+              <td style="text-align:right;" class="num">
+                {% if cell %}
+                  <button type="button"
+                          class="p-amount-btn num"
+                          style="color:var(--p-sage);"
+                          data-edit-amount-url="{% url 'planner:entry_update_amount' item_id=cell.item.pk month_key=cell.month|date:'Y-m' %}"
+                          data-current-amount="{{ cell.amount|brl }}"
+                          data-item-name="{{ cell.item.name }}">
+                    {{ cell.amount|brl }}
+                  </button>
+                {% else %}
+                  <span style="color:var(--p-ink-subtle);">-</span>
+                {% endif %}
+              </td>
+            {% endfor %}
+          </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td colspan="3" style="color:var(--p-sage);">Total de entradas</td>
+          {% for total in totals_incomes %}
+            <td style="text-align:right; color:var(--p-sage);" class="num">R$ {{ total|brl }}</td>
+          {% endfor %}
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</section>
+{% endif %}
 {% endblock %}

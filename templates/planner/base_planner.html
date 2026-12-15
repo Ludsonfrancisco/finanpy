@@ -98,7 +98,7 @@
         <h2 id="new-item-title" class="p-modal-title">Novo lançamento no plano</h2>
         <button type="button" class="p-modal-close" data-close-modal aria-label="Fechar">&times;</button>
       </div>
-      <form method="post" action="{% url 'planner:item_create' %}">
+      <form method="post" action="{% url 'planner:item_create' %}" data-plan-item-form>
         {% csrf_token %}
         <div class="p-form-grid">
           <div class="p-field">
@@ -117,16 +117,16 @@
         </div>
 
         <div class="p-form-grid">
-          <div class="p-field" id="field-amount-wrap">
+          <div class="p-field" id="field-amount-wrap" data-field-amount>
             <label for="id_default_amount">Valor mensal (R$)</label>
             <input type="text" name="default_amount" id="id_default_amount" inputmode="decimal" placeholder="0,00">
           </div>
-          <div class="p-field" id="field-percentage-wrap" style="display:none;">
+          <div class="p-field" id="field-percentage-wrap" data-field-percentage style="display:none;">
             <label for="id_percentage_of_income">Percentual sobre entradas (%)</label>
             <input type="text" name="percentage_of_income" id="id_percentage_of_income" inputmode="decimal" placeholder="10,00">
           </div>
           <div class="p-field">
-            <label for="id_due_day">Dia do vencimento</label>
+            <label for="id_due_day" data-due-day-label>Dia do vencimento (1 a 31)</label>
             <input type="number" name="due_day" id="id_due_day" min="1" max="31" placeholder="Ex.: 10">
           </div>
         </div>
@@ -142,7 +142,7 @@
           </div>
         </div>
 
-        <div class="p-form-grid" id="field-installments-wrap" style="display:none;">
+        <div class="p-form-grid" id="field-installments-wrap" data-field-installments style="display:none;">
           <div class="p-field">
             <label for="id_total_installments">Total de parcelas</label>
             <input type="number" name="total_installments" id="id_total_installments" min="1" max="360" placeholder="Ex.: 8">
@@ -161,7 +161,7 @@
           <div class="p-field" style="justify-content:center; padding-top:16px;">
             <label style="display:inline-flex; align-items:center; gap:8px; cursor:pointer; color:var(--p-ink);">
               <input type="checkbox" name="paid_this_month" id="id_paid_this_month" style="width:16px; height:16px;">
-              <span>Já está pago no mês inicial</span>
+              <span data-paid-label>Já está pago no mês inicial</span>
             </label>
           </div>
         </div>

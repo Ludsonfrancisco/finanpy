@@ -298,6 +298,7 @@
       <table class="p-table">
         <thead>
           <tr>
+            <th style="width:94px;">Dia que entra</th>
             <th>Origem</th>
             <th>Tipo</th>
             <th>Titular</th>
@@ -309,7 +310,12 @@
         <tbody>
           {% for r in income_rows %}
             <tr>
-              <td><strong>{{ r.item.name }}</strong></td>
+              <td class="num" style="color:var(--p-ink-muted);">
+                <a href="{% url 'planner:item_edit' item_id=r.item.pk %}" class="p-link-muted" style="color:var(--p-ink-muted);">{{ r.due_label }}</a>
+              </td>
+              <td>
+                <a href="{% url 'planner:item_edit' item_id=r.item.pk %}" style="font-weight:600;">{{ r.item.name }}</a>
+              </td>
               <td><span class="p-kind p-kind-auto_percent">{{ r.item.get_debt_type_display }}</span></td>
               <td style="color:var(--p-ink-muted);">{{ r.item.financial_owner.name }}</td>
               <td style="color:var(--p-ink-muted);">

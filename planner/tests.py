@@ -597,3 +597,90 @@ class PlannerIntegrationTest(TestCase):
         self.assertIn('Cartões em aberto', cards_html)
         self.assertIn('R$</span>0,00', cards_html)
         self.assertIn('Quitada: R$ 1.908,00', cards_html)
+
+    def test_income_arrival_day_is_editable_and_shown_in_month_and_projection(self):
+        owner_self = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SELF
+        )
+        sal = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=owner_self,
+            name='Salário principal',
+            direction=MonthlyPlanItem.INCOME,
+            debt_type=MonthlyPlanItem.INCOME_FIXED,
+            due_day=None,
+            default_amount=Decimal('8000.00'),
+            start_month=date(2026, 1, 1),
+        )
+        freela = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=owner_self,
+            name='Projeto extra',
+            direction=MonthlyPlanItem.INCOME,
+            debt_type=MonthlyPlanItem.INCOME_EXTRA,
+            due_day=2,
+            default_amount=Decimal('1000.00'),
+            start_month=date(2026, 1, 1),
+        )
+        expense = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=owner_self,
+            name='Internet',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.FIXED,
+            due_day=10,
+            default_amount=Decimal('109.00'),
+            start_month=date(2026, 1, 1),
+        )
+
+        self.client.force_login(self.user)
+
+        inc_edit_html = self.client.get(
+            reverse('planner:item_edit', kwargs={'item_id': sal.pk})
+        ).content.decode('utf-8')
+        self.assertIn('Dia que entra (1 a 31)', inc_edit_html)
+
+        exp_edit_html = self.client.get(
+            reverse('planner:item_edit', kwargs={'item_id': expense.pk})
+        ).content.decode('utf-8')
+        self.assertIn('Dia do vencimento (1 a 31)', exp_edit_html)
+
+        post_resp = self.client.post(
+            reverse('planner:item_edit', kwargs={'item_id': sal.pk}),
+            {
+                'direction': MonthlyPlanItem.INCOME,
+                'debt_type': MonthlyPlanItem.INCOME_FIXED,
+                'name': 'Salário principal',
+                'financial_owner': owner_self.pk,
+                'due_day': 5,
+                'default_amount': '8500,00',
+                'start_month_input': '2026-01',
+                'end_month_input': '',
+                'notes': '',
+            },
+        )
+        self.assertEqual(post_resp.status_code, 302)
+        sal.refresh_from_db()
+        self.assertEqual(sal.due_day, 5)
+        self.assertEqual(sal.default_amount, Decimal('8500.00'))
+
+        month_html = self.client.get(
+            reverse('planner:month'), {'mes': '2026-01'}
+        ).content.decode('utf-8')
+        self.assertIn('Dia que entra', month_html)
+        self.assertIn('Dia 02', month_html)
+        self.assertIn('Dia 05', month_html)
+        incomes_section = month_html[month_html.index('Entradas de'):]
+        self.assertLess(incomes_section.index(freela.name), incomes_section.index(sal.name))
+
+        proj_html = self.client.get(
+            reverse('planner:projection'), {'mes': '2026-01'}
+        ).content.decode('utf-8')
+        self.assertIn('Grade mensal de entradas', proj_html)
+        self.assertIn(
+            reverse('planner:item_edit', kwargs={'item_id': sal.pk}),
+            proj_html,
+        )

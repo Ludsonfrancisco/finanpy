@@ -13,7 +13,7 @@
 </section>
 
 <section class="p-panel" style="max-width:640px;">
-  <form method="post">
+  <form method="post" data-plan-item-form>
     {% csrf_token %}
     {% if edit_form.errors %}
       <div class="p-alert p-alert-error" style="margin-bottom:14px;">
@@ -38,11 +38,11 @@
     </div>
 
     <div class="p-form-grid">
-      <div class="p-field">
+      <div class="p-field" data-field-amount>
         <label for="id_default_amount">Valor mensal padrão (R$)</label>
         {{ edit_form.default_amount }}
       </div>
-      <div class="p-field">
+      <div class="p-field" data-field-percentage>
         <label for="id_percentage_of_income">Percentual sobre entradas (%)</label>
         {{ edit_form.percentage_of_income }}
       </div>
@@ -50,7 +50,9 @@
 
     <div class="p-form-grid">
       <div class="p-field">
-        <label for="id_due_day">Dia do vencimento</label>
+        <label for="id_due_day" data-due-day-label>
+          {% if editing_item.direction == 'income' %}Dia que entra (1 a 31){% else %}Dia do vencimento (1 a 31){% endif %}
+        </label>
         {{ edit_form.due_day }}
       </div>
       <div class="p-field">
@@ -70,7 +72,7 @@
       </div>
     </div>
 
-    <div class="p-form-grid">
+    <div class="p-form-grid" data-field-installments>
       <div class="p-field">
         <label for="id_total_installments">Total de parcelas</label>
         {{ edit_form.total_installments }}
