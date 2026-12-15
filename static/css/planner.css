@@ -1326,3 +1326,131 @@ select {
     border-radius: 16px 16px 0 0;
   }
 }
+
+.p-status-btn {
+  background: rgba(30, 29, 26, 0.05);
+  border: 1px solid var(--p-border);
+  border-radius: 999px;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.p-status-btn:hover {
+  background: var(--p-alabaster-hover);
+  border-color: var(--p-ink-muted);
+}
+
+.p-link-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.p-mc-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.p-mc-btn:hover span {
+  color: var(--p-ink);
+  font-weight: 600;
+}
+
+.p-stmt-months {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.p-stmt-pill {
+  border: 1px solid var(--p-border);
+  background: transparent;
+  color: var(--p-ink-muted);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.p-stmt-pill.is-on {
+  background: var(--p-titanium);
+  border-color: var(--p-titanium);
+  color: var(--p-titanium-text);
+}
+
+.p-stmt-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.p-stmt-search {
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--p-border);
+  background: #ffffff;
+  color: var(--p-ink);
+  font-size: 12.5px;
+  min-width: 210px;
+}
+
+.p-stmt-list {
+  max-height: 380px;
+  overflow-y: auto;
+  border-top: 1px solid var(--p-border);
+  display: flex;
+  flex-direction: column;
+}
+
+.p-stmt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--p-border);
+  font-size: 13px;
+}
+
+.p-stmt-desc {
+  font-weight: 600;
+  color: var(--p-ink);
+}
+
+.p-stmt-meta {
+  font-size: 11.5px;
+  color: var(--p-ink-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.p-stmt-proj {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(43, 107, 142, 0.12);
+  color: var(--p-steel);
+  font-weight: 600;
+  font-size: 10.5px;
+}
+
+.p-stmt-amt {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.p-stmt-credit {
+  color: var(--p-sage);
+}

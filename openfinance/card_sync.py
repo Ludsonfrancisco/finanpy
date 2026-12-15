@@ -23,7 +23,13 @@ from openfinance.client import (
 )
 from openfinance.ingestion import link_item_accounts
 from openfinance.models import PluggyItem
-from planner.models import MonthlyEntry, MonthlyPlanItem, add_months, normalize_month
+from planner.models import (
+    CardStatementCharge,
+    MonthlyEntry,
+    MonthlyPlanItem,
+    add_months,
+    normalize_month,
+)
 
 VALID_PROFILES = {PluggyItem.PROFILE_SELF, PluggyItem.PROFILE_SPOUSE}
 CENT = Decimal('0.01')
@@ -314,6 +320,18 @@ def _write_item_cards_to_planner(
                 is_paid=True,
             )
             updated_entries.add((plan_item.pk, target_month))
+
+        _sync_card_statement_charges(
+            household=household,
+            plan_item=plan_item,
+            txs=txs,
+            bills=bills,
+            payment_amounts=payment_amounts,
+            latest_bill_month=latest_bill_month,
+            latest_bill_id=latest_bill_id,
+            open_cycle_month=open_cycle_month,
+            min_bill_month=add_months(target_month, -6),
+        )
 
         cards_synced += 1
 
@@ -667,6 +685,210 @@ def _build_future_card_schedule(
         for month_key, total in by_month.items()
         if total > Decimal('0.00')
     }
+
+
+def _sync_card_statement_charges(
+    *,
+    household,
+    plan_item: MonthlyPlanItem,
+    txs: list[dict],
+    bills: list[dict],
+    payment_amounts: set[Decimal],
+    latest_bill_month: date | None,
+    latest_bill_id: str | None,
+    open_cycle_month: date,
+    min_bill_month: date,
+) -> int:
+    """Persist detailed card purchases/refunds (and projected installments)."""
+    bill_month_by_id: dict[str, date] = {}
+    for bill in bills or []:
+        if not isinstance(bill, dict):
+            continue
+        bid = bill.get('id')
+        due_dt = _parse_iso_date(bill.get('dueDate'))
+        if bid and due_dt is not None:
+            bill_month_by_id[str(bid)] = normalize_month(due_dt)
+
+    has_preemitted_future = False
+    for tx in txs:
+        if not isinstance(tx, dict) or _is_bill_payment_tx(tx, payment_amounts):
+            continue
+        meta = tx.get('creditCardMetadata') or {}
+        fc_month = _parse_year_month(meta.get('billForecastDate'))
+        amt = _exact_decimal(tx.get('amount'))
+        if (
+            fc_month is not None
+            and fc_month > open_cycle_month
+            and amt is not None
+            and amt > Decimal('0.00')
+        ):
+            has_preemitted_future = True
+            break
+
+    desired: dict[str, dict] = {}
+    for tx in txs:
+        if not isinstance(tx, dict):
+            continue
+        amt = _exact_decimal(tx.get('amount'))
+        if (
+            amt is None
+            or amt == Decimal('0.00')
+            or _is_bill_payment_tx(tx, payment_amounts)
+        ):
+            continue
+        meta = tx.get('creditCardMetadata') or {}
+        bill_month = (
+            bill_month_by_id.get(str(meta.get('billId')))
+            if meta.get('billId')
+            else None
+        ) or _parse_year_month(meta.get('billForecastDate'))
+        if bill_month is None or bill_month < min_bill_month:
+            continue
+
+        ext_id = str(tx.get('id') or '').strip()[:128]
+        if not ext_id:
+            continue
+
+        tx_date = _parse_iso_date(tx.get('date')) or bill_month
+        desc = (
+            tx.get('description') or tx.get('descriptionRaw') or 'Compra no cartão'
+        ).strip()[:200] or 'Compra no cartão'
+        cat = (tx.get('category') or '').strip()[:80]
+        inst_num = meta.get('installmentNumber')
+        inst_total = meta.get('totalInstallments')
+        if (
+            not isinstance(inst_num, int)
+            or isinstance(inst_num, bool)
+            or not isinstance(inst_total, int)
+            or isinstance(inst_total, bool)
+            or not (1 <= inst_num <= inst_total <= 60)
+        ):
+            inst_num = None
+            inst_total = None
+
+        desired[ext_id] = {
+            'bill_month': bill_month,
+            'transaction_date': tx_date,
+            'description': desc,
+            'category': cat,
+            'amount': amt,
+            'installment_number': inst_num,
+            'total_installments': inst_total,
+            'is_projected': False,
+        }
+
+    if not has_preemitted_future and latest_bill_month is not None:
+        for tx in txs:
+            if not isinstance(tx, dict):
+                continue
+            meta = tx.get('creditCardMetadata') or {}
+            if latest_bill_id:
+                if meta.get('billId') != latest_bill_id:
+                    continue
+            elif _parse_year_month(meta.get('billForecastDate')) != latest_bill_month:
+                continue
+
+            amt = _exact_decimal(tx.get('amount'))
+            if amt is None or amt <= Decimal('0.00'):
+                continue
+
+            inst_num = meta.get('installmentNumber')
+            inst_total = meta.get('totalInstallments')
+            if (
+                not isinstance(inst_num, int)
+                or isinstance(inst_num, bool)
+                or not isinstance(inst_total, int)
+                or isinstance(inst_total, bool)
+                or not (1 <= inst_num < inst_total <= 60)
+            ):
+                continue
+
+            base_id = str(tx.get('id') or '').strip()
+            if not base_id:
+                continue
+            tx_date = _parse_iso_date(tx.get('date')) or latest_bill_month
+            desc = (
+                tx.get('description') or tx.get('descriptionRaw') or 'Compra no cartão'
+            ).strip()[:200] or 'Compra no cartão'
+            cat = (tx.get('category') or '').strip()[:80]
+
+            for offset in range(1, inst_total - inst_num + 1):
+                proj_month = add_months(latest_bill_month, offset)
+                if proj_month < open_cycle_month:
+                    continue
+                proj_ext_id = f'{base_id}#proj-{proj_month:%Y-%m}'[:128]
+                desired[proj_ext_id] = {
+                    'bill_month': proj_month,
+                    'transaction_date': tx_date,
+                    'description': desc,
+                    'category': cat,
+                    'amount': amt,
+                    'installment_number': inst_num + offset,
+                    'total_installments': inst_total,
+                    'is_projected': True,
+                }
+
+    existing_map = {
+        charge.external_id: charge
+        for charge in CardStatementCharge.objects.filter(
+            household=household,
+            item=plan_item,
+        )
+    }
+
+    to_create = []
+    to_update = []
+    tracked_fields = (
+        'bill_month',
+        'transaction_date',
+        'description',
+        'category',
+        'amount',
+        'installment_number',
+        'total_installments',
+        'is_projected',
+    )
+
+    for ext_id, attrs in desired.items():
+        current = existing_map.get(ext_id)
+        if current is None:
+            to_create.append(
+                CardStatementCharge(
+                    household=household,
+                    item=plan_item,
+                    external_id=ext_id,
+                    **attrs,
+                )
+            )
+            continue
+
+        changed = False
+        for field in tracked_fields:
+            if getattr(current, field) != attrs[field]:
+                setattr(current, field, attrs[field])
+                changed = True
+        if changed:
+            current.updated_at = timezone.now()
+            to_update.append(current)
+
+    if to_create:
+        CardStatementCharge.objects.bulk_create(to_create, batch_size=250)
+    if to_update:
+        CardStatementCharge.objects.bulk_update(
+            to_update,
+            tracked_fields + ('updated_at',),
+            batch_size=250,
+        )
+
+    stale_projected_ids = [
+        charge.pk
+        for ext_id, charge in existing_map.items()
+        if charge.is_projected and ext_id not in desired
+    ]
+    if stale_projected_ids:
+        CardStatementCharge.objects.filter(pk__in=stale_projected_ids).delete()
+
+    return len(desired)
 
 
 def _exact_non_negative(value):

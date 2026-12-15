@@ -73,7 +73,7 @@
         <span style="color:var(--p-sage); font-weight:700;">{% if cards_count == 1 %}1 cartão{% else %}{{ cards_count }} cartões{% endif %}</span>
       {% endif %}
     </div>
-    <div class="p-vval num"><span class="rs">R$</span>{{ cards_open_total|brl }}</div>
+    <div class="p-vval num"><span class="rs">R$</span><span data-kpi-cards-open>{{ cards_open_total|brl }}</span></div>
     <div class="p-mini-cols" aria-label="Projeção de faturas dos próximos 5 meses">
       {% for pt in card_future_series %}
         <div class="p-mc" title="{{ pt.label }}: R$ {{ pt.total|brl }}">
@@ -267,7 +267,15 @@
                   <span class="rs">R$</span>{{ r.amount|brl }}
                 </button>
               </td>
-              <td style="text-align:right;">
+              <td style="text-align:right; white-space:nowrap;">
+                {% if r.item.debt_type == 'card' %}
+                  <button type="button"
+                          class="p-link-muted p-link-btn"
+                          style="margin-right:8px;"
+                          data-open-statement-url="{% url 'planner:card_statement' item_id=r.item.pk month_key=month_key %}">
+                    Fatura
+                  </button>
+                {% endif %}
                 <a href="{% url 'planner:item_edit' item_id=r.item.pk %}" class="p-link-muted">Editar</a>
               </td>
             </tr>
@@ -330,7 +338,15 @@
                   <span class="rs">R$</span>{{ r.amount|brl }}
                 </button>
               </td>
-              <td style="text-align:right;">
+              <td style="text-align:right; white-space:nowrap;">
+                {% if r.item.debt_type == 'card' %}
+                  <button type="button"
+                          class="p-link-muted p-link-btn"
+                          style="margin-right:8px;"
+                          data-open-statement-url="{% url 'planner:card_statement' item_id=r.item.pk month_key=month_key %}">
+                    Fatura
+                  </button>
+                {% endif %}
                 <a href="{% url 'planner:item_edit' item_id=r.item.pk %}" class="p-link-muted">Editar</a>
               </td>
             </tr>

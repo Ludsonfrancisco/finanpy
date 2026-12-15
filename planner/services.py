@@ -8,11 +8,17 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from django.db.models import QuerySet
+from django.db.models import Count, QuerySet
 from django.utils import timezone
 
 from households.models import FinancialOwner, Household
-from planner.models import MonthlyEntry, MonthlyPlanItem, add_months, normalize_month
+from planner.models import (
+    CardStatementCharge,
+    MonthlyEntry,
+    MonthlyPlanItem,
+    add_months,
+    normalize_month,
+)
 
 ZERO = Decimal('0.00')
 HUNDRED = Decimal('100.00')
@@ -577,6 +583,33 @@ def build_cards_and_debts(
     future_months = [add_months(target, idx) for idx in range(6)]
     entries = _entries_map(household, future_months)
 
+    card_item_ids = [i.pk for i in items if i.debt_type == MonthlyPlanItem.CARD]
+    charges_count_by_item = (
+        dict(
+            CardStatementCharge.objects.filter(
+                household=household,
+                item_id__in=card_item_ids,
+                bill_month=target,
+            )
+            .values_list('item_id')
+            .annotate(total=Count('id'))
+        )
+        if card_item_ids
+        else {}
+    )
+    total_charges_by_item = (
+        dict(
+            CardStatementCharge.objects.filter(
+                household=household,
+                item_id__in=card_item_ids,
+            )
+            .values_list('item_id')
+            .annotate(total=Count('id'))
+        )
+        if card_item_ids
+        else {}
+    )
+
     cards_by_owner: dict[str, list[dict]] = {}
     cards_current_total = ZERO
     cards_current_open_total = ZERO
@@ -637,6 +670,11 @@ def build_cards_and_debts(
                 'series': series[:5],
                 'future_total': sum((s['amount'] for s in series[1:]), ZERO),
                 'is_auto': item.pluggy_account_link_id is not None,
+                'charges_count': charges_count_by_item.get(item.pk, 0),
+                'has_statement': (
+                    total_charges_by_item.get(item.pk, 0) > 0
+                    or item.pluggy_account_link_id is not None
+                ),
             }
         )
 

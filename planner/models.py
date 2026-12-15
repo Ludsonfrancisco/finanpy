@@ -253,3 +253,63 @@ class MonthlyEntry(models.Model):
             errors['amount'] = 'O valor não pode ser negativo.'
         if errors:
             raise ValidationError(errors)
+
+
+class CardStatementCharge(models.Model):
+    """Individual purchase or refund synced for a credit card bill month."""
+
+    household = models.ForeignKey(
+        'households.Household',
+        on_delete=models.PROTECT,
+        related_name='card_charges',
+    )
+    item = models.ForeignKey(
+        MonthlyPlanItem,
+        on_delete=models.CASCADE,
+        related_name='card_charges',
+    )
+    external_id = models.CharField(max_length=128)
+    bill_month = models.DateField()
+    transaction_date = models.DateField()
+    description = models.CharField(max_length=200)
+    category = models.CharField(max_length=80, blank=True)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    installment_number = models.PositiveSmallIntegerField(null=True, blank=True)
+    total_installments = models.PositiveSmallIntegerField(null=True, blank=True)
+    is_projected = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'compra da fatura do cartão'
+        verbose_name_plural = 'compras da fatura do cartão'
+        ordering = ['-transaction_date', '-amount', 'description']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['household', 'item', 'external_id'],
+                name='unique_card_charge_per_item',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['household', 'item', 'bill_month']),
+        ]
+
+    def __str__(self):
+        return f'{self.item.name} — {self.description} ({self.bill_month:%Y-%m})'
+
+    @property
+    def installment_short(self) -> str:
+        if self.installment_number and self.total_installments:
+            return f'{self.installment_number}/{self.total_installments}'
+        return ''
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.bill_month:
+            self.bill_month = normalize_month(self.bill_month)
+        if self.household_id and self.item_id:
+            if self.item.household_id != self.household_id:
+                errors['item'] = 'Cartão pertence a outro Lar.'
+        if errors:
+            raise ValidationError(errors)

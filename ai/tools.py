@@ -16,7 +16,12 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 from households.models import FinancialOwner, Household
-from planner.models import MonthlyEntry, MonthlyPlanItem, normalize_month
+from planner.models import (
+    CardStatementCharge,
+    MonthlyEntry,
+    MonthlyPlanItem,
+    normalize_month,
+)
 from planner.services import (
     ZERO,
     build_cards_and_debts,
@@ -132,6 +137,35 @@ TOOL_DECLARATIONS: list[dict] = [
                     'type': 'STRING',
                     'description': "Filtro de titular: 'all', 'self', 'spouse' ou 'shared'.",
                     'enum': ['all', 'self', 'spouse', 'shared'],
+                },
+            },
+        },
+    },
+    {
+        'name': 'get_card_statement_charges',
+        'description': (
+            'Lista as compras e parcelas sincronizadas na fatura de um cartão de crédito '
+            '(estabelecimento, data, categoria, parcela e valor). Use quando o usuário '
+            'perguntar no que gastou em um cartão específico.'
+        ),
+        'parameters': {
+            'type': 'OBJECT',
+            'properties': {
+                'item_id': {
+                    'type': 'INTEGER',
+                    'description': 'ID numérico do cartão no plano (opcional).',
+                },
+                'card_query': {
+                    'type': 'STRING',
+                    'description': 'Trecho do nome do cartão, ex: Nubank, Inter, Mercado Pago.',
+                },
+                'month': {
+                    'type': 'STRING',
+                    'description': 'Mês da fatura no formato AAAA-MM (opcional; padrão mês atual).',
+                },
+                'query': {
+                    'type': 'STRING',
+                    'description': 'Filtro pelo nome do estabelecimento ou categoria (opcional).',
                 },
             },
         },
@@ -388,6 +422,7 @@ class ToolExecutor:
             'search_plan_items': self.search_plan_items,
             'get_plan_item_detail': self.get_plan_item_detail,
             'get_cards_and_projection': self.get_cards_and_projection,
+            'get_card_statement_charges': self.get_card_statement_charges,
             'create_plan_item': self.create_plan_item,
             'update_month_amount': self.update_month_amount,
             'mark_item_paid': self.mark_item_paid,
@@ -1011,4 +1046,75 @@ class ToolExecutor:
             'name': item.name,
             'month': month_key,
             'is_paid': paid_flag,
+        }
+
+    def get_card_statement_charges(
+        self,
+        item_id: int | None = None,
+        card_query: str | None = None,
+        month: str | None = None,
+        query: str | None = None,
+    ) -> dict:
+        target_month = parse_month_param(month, fallback=self.default_month)
+        month_key = f'{target_month:%Y-%m}'
+
+        cards_qs = MonthlyPlanItem.objects.filter(
+            household=self.household,
+            debt_type=MonthlyPlanItem.CARD,
+            is_active=True,
+        ).select_related('financial_owner')
+
+        coerced_id = _coerce_int(item_id) if item_id is not None else None
+        if coerced_id is not None:
+            cards_qs = cards_qs.filter(pk=coerced_id)
+
+        selected_cards = list(cards_qs.order_by('id'))
+        if card_query:
+            norm_card = normalize_text(card_query)
+            selected_cards = [
+                c for c in selected_cards if norm_card in normalize_text(c.name)
+            ]
+
+        charges_qs = CardStatementCharge.objects.filter(
+            household=self.household,
+            item__in=selected_cards,
+            bill_month=target_month,
+        ).select_related('item')
+
+        matched = []
+        norm_q = normalize_text(query) if query else ''
+        total_amount = ZERO
+        for ch in charges_qs:
+            if norm_q and (
+                norm_q not in normalize_text(ch.description)
+                and norm_q not in normalize_text(ch.category)
+            ):
+                continue
+            total_amount += ch.amount
+            matched.append(
+                {
+                    'item_id': ch.item_id,
+                    'card_name': ch.item.name,
+                    'date': f'{ch.transaction_date:%Y-%m-%d}',
+                    'description': ch.description,
+                    'category': ch.category,
+                    'amount': f'{ch.amount:.2f}',
+                    'amount_fmt': format_brl_number(ch.amount),
+                    'installment': ch.installment_short,
+                    'is_projected': ch.is_projected,
+                }
+            )
+
+        self._add_source(
+            'cards',
+            f'Cartões e faturas ({month_key})',
+            f'/plano/cartoes/?mes={month_key}',
+        )
+
+        return {
+            'month': month_key,
+            'charges_count': len(matched),
+            'charges_total': f'{quantize_money(total_amount):.2f}',
+            'charges_total_fmt': format_brl_number(quantize_money(total_amount)),
+            'charges': matched[:40],
         }

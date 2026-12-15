@@ -67,12 +67,16 @@
                   </div>
                 </div>
               </div>
-              <span class="{% if card.current.is_paid %}p-status-paid{% else %}p-status-open{% endif %}">
+              <button type="button"
+                      data-toggle-paid-url="{% url 'planner:entry_toggle_paid' item_id=card.item.pk month_key=month_key %}?owner={{ owner_filter }}"
+                      data-reload-on-toggle="1"
+                      class="p-status-btn {% if card.current.is_paid %}p-status-paid{% else %}p-status-open{% endif %}"
+                      title="Clique para marcar como pago ou em aberto">
                 {% if card.current.is_paid %}Pago{% elif card.current.amount == 0 %}Zerado{% else %}Em aberto{% endif %}
-              </span>
+              </button>
             </div>
 
-            <div style="display:flex; align-items:baseline; justify-content:space-between;">
+            <div style="display:flex; align-items:baseline; justify-content:space-between; gap:8px;">
               <button type="button"
                       class="p-amount-btn num"
                       style="font-size:22px; padding:2px 4px;"
@@ -81,7 +85,14 @@
                       data-item-name="{{ card.item.name }}">
                 <span class="rs">R$</span>{{ card.current.open_amount|brl }}
               </button>
-              <a href="{% url 'planner:item_edit' item_id=card.item.pk %}" class="p-link-muted">Editar</a>
+              <div style="display:inline-flex; align-items:center; gap:10px;">
+                <button type="button"
+                        class="p-link-muted p-link-btn"
+                        data-open-statement-url="{% url 'planner:card_statement' item_id=card.item.pk month_key=month_key %}">
+                  Ver fatura
+                </button>
+                <a href="{% url 'planner:item_edit' item_id=card.item.pk %}" class="p-link-muted">Editar</a>
+              </div>
             </div>
             {% if card.current.is_paid and card.current.amount > 0 %}
               <div class="num" style="font-size:11.5px; color:var(--p-ink-muted); margin-top:-6px;">
@@ -91,10 +102,13 @@
 
             <div class="p-mini-cols" style="margin-top:0;">
               {% for pt in card.series %}
-                <div class="p-mc" title="{{ pt.label }}: R$ {{ pt.open_amount|brl }}{% if pt.is_paid %} (pago){% endif %}">
+                <button type="button"
+                        class="p-mc p-mc-btn"
+                        data-open-statement-url="{% url 'planner:card_statement' item_id=card.item.pk month_key=pt.key %}"
+                        title="{{ pt.label }}: R$ {{ pt.open_amount|brl }}{% if pt.is_paid %} (pago){% endif %} — clique para ver compras">
                   <i style="height:{{ pt.height_pct }}%; background:{% if forloop.first %}var(--p-bronze){% else %}var(--p-steel){% endif %};"></i>
                   <span>{{ pt.label }}</span>
-                </div>
+                </button>
               {% endfor %}
             </div>
           </div>

@@ -298,6 +298,10 @@
         return r.json();
       })
       .then(function (data) {
+        if (btn.getAttribute('data-reload-on-toggle') === '1') {
+          window.location.reload();
+          return;
+        }
         btn.classList.toggle('is-paid', data.is_paid);
         btn.setAttribute('aria-pressed', data.is_paid ? 'true' : 'false');
         btn.innerHTML = data.is_paid
@@ -318,6 +322,7 @@
         var pctEl = document.querySelector('[data-kpi-paid-pct]');
         var barEl = document.querySelector('[data-kpi-paid-bar]');
         var openEl = document.querySelector('[data-kpi-open-count]');
+        var cardsOpenEl = document.querySelector('[data-kpi-cards-open]');
         if (remEl) remEl.textContent = data.remaining_total_fmt;
         if (paidEl) paidEl.textContent = 'R$ ' + data.paid_total_fmt;
         if (pctEl) pctEl.textContent = data.paid_pct + '% quitado';
@@ -325,6 +330,9 @@
         if (openEl) {
           openEl.textContent =
             data.open_count === 1 ? '1 conta aberta' : data.open_count + ' contas abertas';
+        }
+        if (cardsOpenEl && data.cards_open_total_fmt) {
+          cardsOpenEl.textContent = data.cards_open_total_fmt;
         }
       })
       .catch(function () {
@@ -386,5 +394,124 @@
         btn.disabled = true;
       });
     }, 0);
+  });
+
+  // Card statement breakdown modal
+  var stmtTitle = document.getElementById('stmt-modal-title');
+  var stmtSub = document.getElementById('stmt-modal-sub');
+  var stmtMonths = document.getElementById('stmt-months');
+  var stmtSummary = document.getElementById('stmt-summary');
+  var stmtFilter = document.getElementById('stmt-filter');
+  var stmtBody = document.getElementById('stmt-body');
+  var activeStatement = null;
+
+  function renderStatementRows() {
+    if (!stmtBody || !activeStatement) return;
+    stmtBody.innerHTML = '';
+    var needle = stmtFilter ? (stmtFilter.value || '').trim().toLowerCase() : '';
+    var rows = (activeStatement.charges || []).filter(function (ch) {
+      if (!needle) return true;
+      return (
+        (ch.description || '').toLowerCase().indexOf(needle) !== -1 ||
+        (ch.category || '').toLowerCase().indexOf(needle) !== -1
+      );
+    });
+
+    if (!rows.length) {
+      var empty = document.createElement('div');
+      empty.style.cssText = 'padding:18px 4px; font-size:13px; color:var(--p-ink-muted);';
+      empty.textContent = activeStatement.charges && activeStatement.charges.length
+        ? 'Nenhuma compra corresponde ao filtro.'
+        : 'Nenhuma compra sincronizada para este mês.';
+      stmtBody.appendChild(empty);
+      return;
+    }
+
+    rows.forEach(function (ch) {
+      var row = document.createElement('div');
+      row.className = 'p-stmt-row';
+
+      var left = document.createElement('div');
+      var desc = document.createElement('div');
+      desc.className = 'p-stmt-desc';
+      desc.textContent = ch.description;
+      left.appendChild(desc);
+
+      var meta = document.createElement('div');
+      meta.className = 'p-stmt-meta';
+      meta.textContent = ch.date + (ch.category ? ' · ' + ch.category : '') + (ch.installment ? ' · Parcela ' + ch.installment : '');
+      if (ch.is_projected) {
+        var tag = document.createElement('span');
+        tag.className = 'p-stmt-proj';
+        tag.textContent = 'Parcela prevista';
+        meta.appendChild(tag);
+      }
+      left.appendChild(meta);
+
+      var amt = document.createElement('div');
+      amt.className = 'p-stmt-amt num' + (ch.is_credit ? ' p-stmt-credit' : '');
+      amt.textContent = (ch.is_credit ? '- R$ ' + ch.amount_fmt.replace('-', '') : 'R$ ' + ch.amount_fmt);
+
+      row.appendChild(left);
+      row.appendChild(amt);
+      stmtBody.appendChild(row);
+    });
+  }
+
+  function loadCardStatement(url) {
+    if (!stmtBody) return;
+    stmtBody.innerHTML = '<div style="padding:18px 4px; font-size:13px; color:var(--p-ink-muted);">Carregando compras...</div>';
+    if (stmtFilter) stmtFilter.value = '';
+    openModal('card-statement-modal');
+
+    fetch(url, { headers: { 'Accept': 'application/json' } })
+      .then(function (r) {
+        if (!r.ok) throw new Error('Falha ao carregar fatura.');
+        return r.json();
+      })
+      .then(function (data) {
+        activeStatement = data;
+        if (stmtTitle) stmtTitle.textContent = data.card_name;
+        if (stmtSub) {
+          stmtSub.textContent = data.month_label + ' · ' + data.owner_name + ' · ' + (data.is_paid ? 'Pago' : 'Em aberto');
+        }
+        if (stmtSummary) {
+          stmtSummary.textContent =
+            data.charges_count + ' item(ns) · Soma dos itens: R$ ' + data.charges_total_fmt + ' · Fatura no plano: R$ ' + data.entry_amount_fmt;
+        }
+        if (stmtMonths) {
+          stmtMonths.innerHTML = '';
+          (data.available_months || []).forEach(function (m) {
+            var pill = document.createElement('button');
+            pill.type = 'button';
+            pill.className = 'p-stmt-pill' + (m.is_current ? ' is-on' : '');
+            pill.textContent = m.label;
+            pill.addEventListener('click', function () {
+              var nextUrl = '/plano/cartoes/' + data.item_id + '/' + m.key + '/extrato/';
+              loadCardStatement(nextUrl);
+            });
+            stmtMonths.appendChild(pill);
+          });
+        }
+        renderStatementRows();
+      })
+      .catch(function (err) {
+        stmtBody.innerHTML = '';
+        var errEl = document.createElement('div');
+        errEl.style.cssText = 'padding:18px 4px; font-size:13px; color:var(--p-terracotta);';
+        errEl.textContent = err.message || 'Erro ao carregar fatura.';
+        stmtBody.appendChild(errEl);
+      });
+  }
+
+  if (stmtFilter) {
+    stmtFilter.addEventListener('input', renderStatementRows);
+  }
+
+  document.addEventListener('click', function (ev) {
+    var opener = ev.target.closest('[data-open-statement-url]');
+    if (!opener) return;
+    ev.preventDefault();
+    loadCardStatement(opener.getAttribute('data-open-statement-url'));
   });
 })();

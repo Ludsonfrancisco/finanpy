@@ -40,4 +40,9 @@ urlpatterns = [
         views.EntryUpdateAmountView.as_view(),
         name='entry_update_amount',
     ),
+    path(
+        'cartoes/<int:item_id>/<str:month_key>/extrato/',
+        views.CardStatementView.as_view(),
+        name='card_statement',
+    ),
 ]

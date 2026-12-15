@@ -9,7 +9,7 @@ from django.urls import reverse
 
 from households.models import FinancialOwner
 from households.services import ensure_household_for_user
-from planner.models import MonthlyEntry, MonthlyPlanItem
+from planner.models import CardStatementCharge, MonthlyEntry, MonthlyPlanItem
 from planner.services import (
     build_cards_and_debts,
     build_month_snapshot,
@@ -684,3 +684,106 @@ class PlannerIntegrationTest(TestCase):
             reverse('planner:item_edit', kwargs={'item_id': sal.pk}),
             proj_html,
         )
+
+    def test_card_statement_endpoint_and_clickable_paid_toggle_on_cards_screen(self):
+        owner_self = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SELF
+        )
+        card = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=owner_self,
+            name='Cartão Nubank',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=11,
+            default_amount=Decimal('0.00'),
+            start_month=date(2026, 1, 1),
+        )
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=card,
+            month=date(2026, 1, 1),
+            amount=Decimal('350.00'),
+            is_paid=False,
+        )
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=card,
+            external_id='tx-stmt-1',
+            bill_month=date(2026, 1, 1),
+            transaction_date=date(2025, 12, 20),
+            description='SUPERMERCADO CENTRAL',
+            category='Groceries',
+            amount=Decimal('250.00'),
+        )
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=card,
+            external_id='tx-stmt-2',
+            bill_month=date(2026, 1, 1),
+            transaction_date=date(2025, 12, 22),
+            description='FARMACIA VIDA',
+            category='Pharmacy',
+            amount=Decimal('100.00'),
+            installment_number=2,
+            total_installments=4,
+        )
+
+        other_user = User.objects.create_user(
+            email='vizinho-stmt@example.com',
+            password='strong-password-123',
+        )
+        other_household = ensure_household_for_user(other_user)
+        other_owner = FinancialOwner.objects.get(
+            household=other_household, type=FinancialOwner.SELF
+        )
+        other_card = MonthlyPlanItem.objects.create(
+            household=other_household,
+            created_by=other_user,
+            financial_owner=other_owner,
+            name='Cartão Outro Lar',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            start_month=date(2026, 1, 1),
+        )
+
+        self.client.force_login(self.user)
+
+        cards_html = self.client.get(
+            reverse('planner:cards'), {'mes': '2026-01'}
+        ).content.decode('utf-8')
+        stmt_url = reverse(
+            'planner:card_statement',
+            kwargs={'item_id': card.pk, 'month_key': '2026-01'},
+        )
+        toggle_url = reverse(
+            'planner:entry_toggle_paid',
+            kwargs={'item_id': card.pk, 'month_key': '2026-01'},
+        )
+        self.assertIn(stmt_url, cards_html)
+        self.assertIn(toggle_url, cards_html)
+        self.assertNotRegex(cards_html, r'(?i)\b(?:purple|violet)\b')
+
+        stmt_resp = self.client.get(stmt_url)
+        self.assertEqual(stmt_resp.status_code, 200)
+        payload = stmt_resp.json()
+        self.assertEqual(payload['card_name'], 'Cartão Nubank')
+        self.assertEqual(payload['charges_count'], 2)
+        self.assertEqual(payload['charges_total_fmt'], '350,00')
+        self.assertEqual(payload['charges'][0]['description'], 'FARMACIA VIDA')
+        self.assertEqual(payload['charges'][0]['installment'], '2/4')
+
+        # Household isolation enforced on card statement endpoint
+        other_resp = self.client.get(
+            reverse(
+                'planner:card_statement',
+                kwargs={'item_id': other_card.pk, 'month_key': '2026-01'},
+            )
+        )
+        self.assertEqual(other_resp.status_code, 404)
+
+        # Toggle paid also returns updated cards_open_total_fmt
+        toggle_resp = self.client.post(toggle_url, HTTP_ACCEPT='application/json')
+        self.assertEqual(toggle_resp.status_code, 200)
+        self.assertEqual(toggle_resp.json()['cards_open_total_fmt'], '0,00')

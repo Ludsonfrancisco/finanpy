@@ -28,7 +28,7 @@ from openfinance.client import (
 from openfinance.ingestion import link_item_accounts
 from openfinance.models import PluggyAccountLink, PluggyItem
 from openfinance.tests.support import FakePluggyServer, json_route
-from planner.models import MonthlyEntry, MonthlyPlanItem
+from planner.models import CardStatementCharge, MonthlyEntry, MonthlyPlanItem
 
 User = get_user_model()
 
@@ -1411,3 +1411,40 @@ class PluggyCardMonthlyScheduleAndRecoveryTests(TestCase):
         )
         self.assertEqual(itau_dec.amount, Decimal('0.00'))
         self.assertTrue(itau_dec.is_paid)
+
+        # Statement charges synced and bill-payment credits excluded
+        inter_dec_charges = CardStatementCharge.objects.filter(
+            household=self.household,
+            item=inter_item,
+            bill_month=datetime.date(2026, 12, 1),
+        )
+        self.assertEqual(inter_dec_charges.count(), 5)
+        self.assertFalse(
+            inter_dec_charges.filter(external_id__in=['in-dec-pay-1', 'in-dec-pay-2']).exists()
+        )
+        inter_feb_proj = CardStatementCharge.objects.filter(
+            household=self.household,
+            item=inter_item,
+            bill_month=datetime.date(2027, 2, 1),
+        )
+        self.assertEqual(inter_feb_proj.count(), 2)
+        self.assertTrue(all(c.is_projected for c in inter_feb_proj))
+        proj_insts = {
+            c.description: c.installment_short for c in inter_feb_proj
+        }
+        self.assertEqual(proj_insts['Compra A 1/10'], '3/10')
+        self.assertEqual(proj_insts['Compra B 1/6'], '3/6')
+
+        # Re-syncing is idempotent (no duplicate charges)
+        before_count = CardStatementCharge.objects.filter(item=inter_item).count()
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=inter_client,
+            item_id='sched-inter',
+            reference_month=self.ref_dec14,
+        )
+        self.assertEqual(
+            CardStatementCharge.objects.filter(item=inter_item).count(),
+            before_count,
+        )

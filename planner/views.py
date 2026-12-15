@@ -17,11 +17,19 @@ from openfinance.card_sync import sync_household_cards, sync_item_cards_to_plann
 from openfinance.client import PluggyClient, PluggyCredentials, PluggyError
 from openfinance.models import PluggyAccountLink, PluggyItem
 from planner.forms import MonthlyPlanItemForm
-from planner.models import MonthlyEntry, MonthlyPlanItem, add_months, normalize_month
+from planner.models import (
+    CardStatementCharge,
+    MonthlyEntry,
+    MonthlyPlanItem,
+    add_months,
+    normalize_month,
+)
 from planner.services import (
     build_cards_and_debts,
     build_month_snapshot,
     build_projection_matrix,
+    format_month_label,
+    format_month_short,
     parse_month_param,
     quantize_money,
 )
@@ -465,6 +473,9 @@ class EntryTogglePaidView(PlannerBaseMixin, View):
                     'remaining_total_fmt': format_brl_number(snapshot['remaining_total']),
                     'paid_pct': snapshot['paid_pct'],
                     'open_count': snapshot['open_count'],
+                    'cards_open_total': f"{snapshot['cards_open_total']:.2f}",
+                    'cards_open_total_fmt': format_brl_number(snapshot['cards_open_total']),
+                    'cards_paid_total_fmt': format_brl_number(snapshot['cards_paid_total']),
                 }
             )
         return redirect(f"{reverse('planner:month')}?mes={month:%Y-%m}&owner={owner_param}")
@@ -510,3 +521,84 @@ class EntryUpdateAmountView(PlannerBaseMixin, View):
                 }
             )
         return redirect(f"{reverse('planner:month')}?mes={month:%Y-%m}")
+
+
+class CardStatementView(PlannerBaseMixin, View):
+    def get(self, request, item_id, month_key):
+        item = get_object_or_404(
+            MonthlyPlanItem,
+            pk=item_id,
+            household=self.household,
+            debt_type=MonthlyPlanItem.CARD,
+            is_active=True,
+        )
+        month = parse_month_param(month_key)
+        charges_qs = CardStatementCharge.objects.filter(
+            household=self.household,
+            item=item,
+            bill_month=month,
+        )
+
+        months_with_charges = set(
+            CardStatementCharge.objects.filter(
+                household=self.household,
+                item=item,
+            )
+            .values_list('bill_month', flat=True)
+            .distinct()
+        )
+        months_with_charges.add(month)
+        available_months = [
+            {
+                'key': f'{m:%Y-%m}',
+                'label': f'{format_month_short(m)}/{str(m.year)[2:]}',
+                'is_current': m == month,
+            }
+            for m in sorted(months_with_charges)
+        ]
+
+        entry = MonthlyEntry.objects.filter(
+            household=self.household,
+            item=item,
+            month=month,
+        ).first()
+        entry_amount = (
+            entry.amount
+            if (entry is not None and entry.amount is not None)
+            else item.default_amount
+        )
+
+        charges = []
+        charges_total = Decimal('0.00')
+        for ch in charges_qs:
+            charges_total += ch.amount
+            charges.append(
+                {
+                    'id': ch.pk,
+                    'date': f'{ch.transaction_date:%d/%m/%Y}',
+                    'description': ch.description,
+                    'category': ch.category,
+                    'amount': f'{ch.amount:.2f}',
+                    'amount_fmt': format_brl_number(ch.amount),
+                    'is_credit': ch.amount < Decimal('0.00'),
+                    'installment': ch.installment_short,
+                    'is_projected': ch.is_projected,
+                }
+            )
+
+        return JsonResponse(
+            {
+                'item_id': item.pk,
+                'card_name': item.name,
+                'owner_name': item.financial_owner.name,
+                'is_auto': item.pluggy_account_link_id is not None,
+                'month_key': f'{month:%Y-%m}',
+                'month_label': format_month_label(month),
+                'entry_amount_fmt': format_brl_number(quantize_money(entry_amount)),
+                'is_paid': bool(entry and entry.is_paid),
+                'charges_count': len(charges),
+                'charges_total_fmt': format_brl_number(quantize_money(charges_total)),
+                'available_months': available_months,
+                'charges': charges,
+            }
+        )

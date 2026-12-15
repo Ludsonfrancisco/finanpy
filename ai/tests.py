@@ -15,7 +15,11 @@ from ai.tools import ToolExecutor
 from core import urls as core_urls
 from households.models import FinancialOwner
 from households.services import ensure_household_for_user
-from planner.models import MonthlyEntry, MonthlyPlanItem
+from planner.models import (
+    CardStatementCharge,
+    MonthlyEntry,
+    MonthlyPlanItem,
+)
 
 User = get_user_model()
 
@@ -439,6 +443,59 @@ class AssistantOrchestratorTest(AssistantBaseTestCase):
         self.assertEqual(entry.amount, Decimal('1432.75'))
         self.assertEqual(executor.actions[-1]['type'], 'updated_amount')
         self.assertEqual(executor.actions[-1]['url'], '/plano/?mes=2026-02')
+
+    def test_7_get_card_statement_charges_tool_filters_and_isolates_household(self):
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='ai-ch-1',
+            bill_month=date(2026, 1, 1),
+            transaction_date=date(2025, 12, 18),
+            description='PADARIA DA VILA',
+            category='Dining',
+            amount=Decimal('42.50'),
+        )
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='ai-ch-2',
+            bill_month=date(2026, 1, 1),
+            transaction_date=date(2025, 12, 20),
+            description='POSTO ESTRELA',
+            category='Transport',
+            amount=Decimal('210.00'),
+        )
+        other_card = MonthlyPlanItem.objects.create(
+            household=self.other_household,
+            created_by=self.other_user,
+            financial_owner=self.other_owner,
+            name='Cartão Nubank Vizinho',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            start_month=date(2026, 1, 1),
+        )
+        CardStatementCharge.objects.create(
+            household=self.other_household,
+            item=other_card,
+            external_id='ai-ch-other',
+            bill_month=date(2026, 1, 1),
+            transaction_date=date(2025, 12, 21),
+            description='PADARIA DA VILA',
+            amount=Decimal('99.00'),
+        )
+
+        executor = ToolExecutor(
+            household=self.household,
+            user=self.user,
+            default_month=date(2026, 1, 1),
+        )
+        res = executor.execute(
+            'get_card_statement_charges',
+            {'card_query': 'nubank', 'month': '2026-01', 'query': 'padaria'},
+        )
+        self.assertEqual(res['charges_count'], 1)
+        self.assertEqual(res['charges_total_fmt'], '42,50')
+        self.assertEqual(res['charges'][0]['description'], 'PADARIA DA VILA')
 
 
 @override_settings(ROOT_URLCONF='ai.tests')
