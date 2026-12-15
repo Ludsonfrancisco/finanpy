@@ -28,7 +28,12 @@ from openfinance.client import (
 from openfinance.ingestion import link_item_accounts
 from openfinance.models import PluggyAccountLink, PluggyItem
 from openfinance.tests.support import FakePluggyServer, json_route
-from planner.models import CardStatementCharge, MonthlyEntry, MonthlyPlanItem
+from planner.models import (
+    CardRecurringRule,
+    CardStatementCharge,
+    MonthlyEntry,
+    MonthlyPlanItem,
+)
 
 User = get_user_model()
 
@@ -1447,4 +1452,120 @@ class PluggyCardMonthlyScheduleAndRecoveryTests(TestCase):
         self.assertEqual(
             CardStatementCharge.objects.filter(item=inter_item).count(),
             before_count,
+        )
+
+    def test_usd_charges_store_brl_and_project_recurring_at_six_reais(self):
+        client = FakeCardClient(
+            accounts=[
+                checking_account('usd-chk', name='BANCO INTER S.A.'),
+                card_account(
+                    'usd-card',
+                    name='GOLD',
+                    balance=0,
+                    balance_due_date='2026-12-12T00:00:00.000Z',
+                ),
+            ],
+            bills_by_account={
+                'usd-card': [
+                    {
+                        'id': 'usd-bill-dec',
+                        'dueDate': '2026-12-12T00:00:00.000Z',
+                        'totalAmount': 0,
+                        'payments': [],
+                    },
+                    {
+                        'id': 'usd-bill-nov',
+                        'dueDate': '2026-11-12T00:00:00.000Z',
+                        'totalAmount': 30.47,
+                        'payments': [
+                            {'valueType': 'FULL_PAYMENT', 'amount': 30.47}
+                        ],
+                    },
+                    {
+                        'id': 'usd-bill-oct',
+                        'dueDate': '2026-10-12T00:00:00.000Z',
+                        'totalAmount': 29.62,
+                        'payments': [
+                            {'valueType': 'FULL_PAYMENT', 'amount': 29.62}
+                        ],
+                    },
+                ]
+            },
+            transactions_by_account={
+                'usd-card': [
+                    {
+                        'id': 'ctb-oct-1',
+                        'date': '2026-10-03T00:00:00.000Z',
+                        'currencyCode': 'USD',
+                        'amount': 5.40,
+                        'amountInAccountCurrency': 29.62,
+                        'description': 'contabo payment munchen deu',
+                        'creditCardMetadata': {'billId': 'usd-bill-oct'},
+                    },
+                    {
+                        'id': 'ctb-nov',
+                        'date': '2026-10-30T00:00:00.000Z',
+                        'currencyCode': 'USD',
+                        'amount': 5.40,
+                        'amountInAccountCurrency': 30.47,
+                        'description': 'contabo payment munchen deu',
+                        'creditCardMetadata': {'billId': 'usd-bill-nov'},
+                    },
+                    {
+                        'id': 'ctb-dec',
+                        'date': '2026-11-29T00:00:00.000Z',
+                        'currencyCode': 'USD',
+                        'amount': 5.40,
+                        'amountInAccountCurrency': 31.43,
+                        'description': 'contabo payment munchen deu',
+                        'creditCardMetadata': {'billId': 'usd-bill-dec'},
+                    },
+                ]
+            },
+        )
+
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=client,
+            item_id='usd-contabo-item',
+            reference_month=datetime.date(2026, 12, 15),
+        )
+
+        inter_item = MonthlyPlanItem.objects.get(
+            household=self.household, name='Cartão Inter (GOLD)'
+        )
+        # Recovered Dec bill uses amountInAccountCurrency BRL (31.43), not 5.40 USD
+        dec_entry = MonthlyEntry.objects.get(item=inter_item, month=datetime.date(2026, 12, 1))
+        self.assertEqual(dec_entry.amount, Decimal('31.43'))
+        self.assertTrue(dec_entry.is_paid)
+
+        dec_charge = CardStatementCharge.objects.get(
+            item=inter_item, external_id='ctb-dec'
+        )
+        self.assertEqual(dec_charge.amount, Decimal('31.43'))
+        self.assertEqual(dec_charge.original_currency, 'USD')
+        self.assertEqual(dec_charge.original_amount, Decimal('5.40'))
+
+        rule = CardRecurringRule.objects.get(
+            household=self.household,
+            item=inter_item,
+            match_pattern='contabo payment munchen deu',
+        )
+        self.assertEqual(rule.currency_code, 'USD')
+        self.assertEqual(rule.foreign_amount, Decimal('5.40'))
+        # Forecast uses fixed R$ 6.00/USD -> 5.40 * 6.00 = 32.40
+        self.assertEqual(rule.expected_amount, Decimal('32.40'))
+
+        jan_fc = CardStatementCharge.objects.get(
+            item=inter_item,
+            bill_month=datetime.date(2027, 1, 1),
+            recurring_rule=rule,
+        )
+        self.assertEqual(jan_fc.amount, Decimal('32.40'))
+        self.assertEqual(jan_fc.original_currency, 'USD')
+        self.assertEqual(jan_fc.original_amount, Decimal('5.40'))
+        self.assertEqual(
+            MonthlyEntry.objects.get(item=inter_item, month=datetime.date(2027, 1, 1)).amount,
+            Decimal('32.40'),
         )

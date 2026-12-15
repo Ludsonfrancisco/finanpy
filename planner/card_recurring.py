@@ -9,6 +9,7 @@ from decimal import Decimal
 from django.utils import timezone
 
 from planner.models import (
+    USD_FORECAST_RATE,
     CardRecurringRule,
     CardStatementCharge,
     MonthlyEntry,
@@ -105,6 +106,45 @@ def determine_open_cycle_month(
     return add_months(target, 1) if paid_target else target
 
 
+def _comparable_amount(charge: CardStatementCharge) -> Decimal:
+    if charge.original_currency != 'BRL' and charge.original_amount is not None:
+        return charge.original_amount
+    return charge.amount
+
+
+def _series_qualifies(rows: list[CardStatementCharge], *, has_hint: bool) -> bool:
+    months = sorted({row.bill_month for row in rows})
+    if len(months) < 2:
+        return False
+
+    amounts = [_comparable_amount(row) for row in rows]
+    min_amt = min(amounts)
+    max_amt = max(amounts)
+    avg_amt = sum(amounts, ZERO) / Decimal(len(amounts))
+    days = [row.transaction_date.day for row in rows]
+    day_spread = max(days) - min(days)
+
+    if len(months) >= 3:
+        tolerance = max(Decimal('2.00'), avg_amt * Decimal('0.12'))
+        return (max_amt - min_amt) <= tolerance and (day_spread <= 10 or has_hint)
+
+    tolerance = max(Decimal('1.00'), avg_amt * Decimal('0.05'))
+    months_close = add_months(months[0], 1) == months[1]
+    return (
+        months_close
+        and (max_amt - min_amt) <= tolerance
+        and (has_hint or day_spread <= 4)
+    )
+
+
+def _rule_pricing_from_charge(latest: CardStatementCharge) -> tuple[str, Decimal | None, Decimal]:
+    if latest.original_currency == 'USD' and latest.original_amount is not None:
+        foreign = abs(latest.original_amount).quantize(CENT)
+        brl = (foreign * USD_FORECAST_RATE).quantize(CENT)
+        return ('USD', foreign, brl)
+    return ('BRL', None, latest.amount)
+
+
 def detect_recurring_rules_for_card(
     *,
     household,
@@ -141,40 +181,29 @@ def detect_recurring_rules_for_card(
 
     for key, rows in grouped.items():
         months = sorted({row.bill_month for row in rows})
-        if len(months) < 2:
-            continue
-        if months[-1] < recent_cutoff:
+        if len(months) < 2 or months[-1] < recent_cutoff:
             continue
 
-        # Take one representative charge per bill_month (avoid multi-visit spots looking fixed
-        # only when amounts bounce wildly; min/max across all rows handles variability too).
-        amounts = [row.amount for row in rows]
-        min_amt = min(amounts)
-        max_amt = max(amounts)
-        avg_amt = sum(amounts, ZERO) / Decimal(len(amounts))
-        days = [row.transaction_date.day for row in rows]
-        day_spread = max(days) - min(days)
         has_hint = any(hint in key for hint in SUBSCRIPTION_HINTS)
+        latest = rows[-1]
+        qualifies = _series_qualifies(rows, has_hint=has_hint)
 
-        qualifies = False
-        if len(months) >= 3:
-            tolerance = max(Decimal('2.00'), avg_amt * Decimal('0.12'))
-            if (max_amt - min_amt) <= tolerance and (day_spread <= 10 or has_hint):
-                qualifies = True
-        elif len(months) == 2:
-            tolerance = max(Decimal('1.00'), avg_amt * Decimal('0.05'))
-            months_close = add_months(months[0], 1) == months[1]
-            if (
-                months_close
-                and (max_amt - min_amt) <= tolerance
-                and (has_hint or day_spread <= 4)
-            ):
-                qualifies = True
+        # Fallback: ignore older outlier prices if recent consecutive months match a fixed tier
+        if not qualifies:
+            latest_cmp = _comparable_amount(latest)
+            tier_tol = max(Decimal('1.00'), latest_cmp * Decimal('0.05'))
+            recent_tier = [
+                row
+                for row in rows
+                if row.bill_month >= add_months(months[-1], -2)
+                and abs(_comparable_amount(row) - latest_cmp) <= tier_tol
+            ]
+            qualifies = _series_qualifies(recent_tier, has_hint=has_hint)
 
         if not qualifies:
             continue
 
-        latest = rows[-1]
+        cur_code, foreign_amt, expected_brl = _rule_pricing_from_charge(latest)
         rule = CardRecurringRule.objects.filter(
             household=household,
             item=plan_item,
@@ -186,15 +215,29 @@ def detect_recurring_rules_for_card(
                 continue
             if rule.auto_detected and rule.is_active:
                 updated = False
-                if rule.expected_amount != latest.amount:
-                    rule.expected_amount = latest.amount
+                if rule.currency_code != cur_code:
+                    rule.currency_code = cur_code
+                    updated = True
+                if rule.foreign_amount != foreign_amt:
+                    rule.foreign_amount = foreign_amt
+                    updated = True
+                if rule.expected_amount != expected_brl:
+                    rule.expected_amount = expected_brl
                     updated = True
                 if rule.expected_day != latest.transaction_date.day:
                     rule.expected_day = latest.transaction_date.day
                     updated = True
                 if updated:
                     rule.full_clean()
-                    rule.save(update_fields=['expected_amount', 'expected_day', 'updated_at'])
+                    rule.save(
+                        update_fields=[
+                            'currency_code',
+                            'foreign_amount',
+                            'expected_amount',
+                            'expected_day',
+                            'updated_at',
+                        ]
+                    )
             synced_rules.append(rule)
             continue
 
@@ -203,7 +246,9 @@ def detect_recurring_rules_for_card(
             item=plan_item,
             name=_display_name_for_charge(latest.description),
             match_pattern=key,
-            expected_amount=latest.amount,
+            currency_code=cur_code,
+            foreign_amount=foreign_amt,
+            expected_amount=expected_brl,
             expected_day=latest.transaction_date.day,
             auto_detected=True,
             is_active=True,
@@ -291,6 +336,8 @@ def reconcile_card_recurring_forecasts(
                 continue
 
             tx_date = safe_month_day(month, rule.expected_day)
+            orig_cur = rule.currency_code if rule.currency_code != 'BRL' else 'BRL'
+            orig_amt = rule.foreign_amount if rule.currency_code != 'BRL' else None
             forecast, created = CardStatementCharge.objects.get_or_create(
                 household=household,
                 item=plan_item,
@@ -302,6 +349,8 @@ def reconcile_card_recurring_forecasts(
                     'description': rule.name[:200],
                     'category': 'Recorrente prevista',
                     'amount': rule.expected_amount,
+                    'original_currency': orig_cur,
+                    'original_amount': orig_amt,
                     'is_projected': True,
                 },
             )
@@ -321,6 +370,12 @@ def reconcile_card_recurring_forecasts(
                     changed = True
                 if forecast.amount != rule.expected_amount:
                     forecast.amount = rule.expected_amount
+                    changed = True
+                if forecast.original_currency != orig_cur:
+                    forecast.original_currency = orig_cur
+                    changed = True
+                if forecast.original_amount != orig_amt:
+                    forecast.original_amount = orig_amt
                     changed = True
                 if not forecast.is_projected:
                     forecast.is_projected = True

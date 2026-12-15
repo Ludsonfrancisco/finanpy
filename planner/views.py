@@ -23,6 +23,7 @@ from planner.card_recurring import (
 )
 from planner.forms import MonthlyPlanItemForm
 from planner.models import (
+    USD_FORECAST_RATE,
     CardRecurringRule,
     CardStatementCharge,
     MonthlyEntry,
@@ -232,13 +233,27 @@ class CardRecurringCreateView(PlannerBaseMixin, View):
             )
             return redirect(redirect_url)
 
+        currency_code = (
+            (request.POST.get('currency_code') or 'BRL').strip().upper()
+        )
+        if currency_code not in {'BRL', 'USD'}:
+            currency_code = 'BRL'
+        if currency_code == 'USD':
+            foreign_amount = amount
+            expected_brl = (amount * USD_FORECAST_RATE).quantize(Decimal('0.01'))
+        else:
+            foreign_amount = None
+            expected_brl = amount
+
         rule, _ = CardRecurringRule.objects.get_or_create(
             household=self.household,
             item=card_item,
             match_pattern=pattern,
             defaults={
                 'name': name,
-                'expected_amount': amount,
+                'currency_code': currency_code,
+                'foreign_amount': foreign_amount,
+                'expected_amount': expected_brl,
                 'expected_day': expected_day,
                 'auto_detected': False,
                 'is_active': True,
@@ -246,7 +261,9 @@ class CardRecurringCreateView(PlannerBaseMixin, View):
             },
         )
         rule.name = name
-        rule.expected_amount = amount
+        rule.currency_code = currency_code
+        rule.foreign_amount = foreign_amount
+        rule.expected_amount = expected_brl
         rule.expected_day = expected_day
         rule.auto_detected = False
         rule.is_active = True
@@ -737,6 +754,12 @@ class CardStatementView(PlannerBaseMixin, View):
                     'installment': ch.installment_short,
                     'is_projected': ch.is_projected,
                     'is_recurring_forecast': bool(ch.recurring_rule_id),
+                    'original_currency': ch.original_currency,
+                    'original_amount_fmt': (
+                        format_brl_number(ch.original_amount)
+                        if ch.original_currency != 'BRL' and ch.original_amount is not None
+                        else ''
+                    ),
                 }
             )
 

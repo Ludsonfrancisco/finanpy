@@ -28,6 +28,7 @@ from planner.card_recurring import (
     reconcile_card_recurring_forecasts,
 )
 from planner.models import (
+    USD_FORECAST_RATE,
     CardStatementCharge,
     MonthlyEntry,
     MonthlyPlanItem,
@@ -599,8 +600,34 @@ def _collect_bill_payment_amounts(bills) -> set[Decimal]:
     return amounts
 
 
+def _tx_currency_info(tx: dict) -> tuple[Decimal | None, str, Decimal | None]:
+    """Return (brl_amount, original_currency, original_amount_if_foreign)."""
+    currency = (tx.get('currencyCode') or 'BRL').strip().upper()[:8] or 'BRL'
+    raw_amt = _exact_decimal(tx.get('amount'))
+    if raw_amt is None:
+        return (None, currency, None)
+
+    if currency != 'BRL':
+        acc_amt = _exact_decimal(tx.get('amountInAccountCurrency'))
+        if acc_amt is not None:
+            if raw_amt < Decimal('0.00') and acc_amt > Decimal('0.00'):
+                acc_amt = -acc_amt
+            return (acc_amt, currency, raw_amt)
+        if currency == 'USD':
+            return (
+                (raw_amt * USD_FORECAST_RATE).quantize(CENT),
+                currency,
+                raw_amt,
+            )
+    return (raw_amt, 'BRL', None)
+
+
+def _tx_brl_amount(tx: dict) -> Decimal | None:
+    return _tx_currency_info(tx)[0]
+
+
 def _is_bill_payment_tx(tx: dict, payment_amounts: set[Decimal]) -> bool:
-    amt = _exact_decimal(tx.get('amount'))
+    amt = _tx_brl_amount(tx)
     if amt is None or amt >= Decimal('0.00'):
         return False
     category = (tx.get('category') or '').lower()
@@ -617,7 +644,7 @@ def _sum_non_payment_txs(txs: list[dict], payment_amounts: set[Decimal]) -> Deci
     for tx in txs:
         if not isinstance(tx, dict):
             continue
-        amt = _exact_decimal(tx.get('amount'))
+        amt = _tx_brl_amount(tx)
         if amt is None or _is_bill_payment_tx(tx, payment_amounts):
             continue
         total += amt
@@ -647,7 +674,7 @@ def _build_future_card_schedule(
             or fc_month in positive_bill_months
         ):
             continue
-        amt = _exact_decimal(tx.get('amount'))
+        amt = _tx_brl_amount(tx)
         if amt is None or _is_bill_payment_tx(tx, payment_amounts):
             continue
         by_month[fc_month] = by_month.get(fc_month, Decimal('0.00')) + amt
@@ -672,7 +699,7 @@ def _build_future_card_schedule(
             elif _parse_year_month(meta.get('billForecastDate')) != latest_bill_month:
                 continue
 
-            amt = _exact_decimal(tx.get('amount'))
+            amt = _tx_brl_amount(tx)
             if amt is None or amt <= Decimal('0.00'):
                 continue
 
@@ -732,7 +759,7 @@ def _sync_card_statement_charges(
             continue
         meta = tx.get('creditCardMetadata') or {}
         fc_month = _parse_year_month(meta.get('billForecastDate'))
-        amt = _exact_decimal(tx.get('amount'))
+        amt = _tx_brl_amount(tx)
         if (
             fc_month is not None
             and fc_month > open_cycle_month
@@ -746,7 +773,7 @@ def _sync_card_statement_charges(
     for tx in txs:
         if not isinstance(tx, dict):
             continue
-        amt = _exact_decimal(tx.get('amount'))
+        amt, orig_cur, orig_amt = _tx_currency_info(tx)
         if (
             amt is None
             or amt == Decimal('0.00')
@@ -789,6 +816,8 @@ def _sync_card_statement_charges(
             'description': desc,
             'category': cat,
             'amount': amt,
+            'original_currency': orig_cur,
+            'original_amount': orig_amt,
             'installment_number': inst_num,
             'total_installments': inst_total,
             'is_projected': False,
@@ -805,7 +834,7 @@ def _sync_card_statement_charges(
             elif _parse_year_month(meta.get('billForecastDate')) != latest_bill_month:
                 continue
 
-            amt = _exact_decimal(tx.get('amount'))
+            amt, orig_cur, orig_amt = _tx_currency_info(tx)
             if amt is None or amt <= Decimal('0.00'):
                 continue
 
@@ -840,6 +869,8 @@ def _sync_card_statement_charges(
                     'description': desc,
                     'category': cat,
                     'amount': amt,
+                    'original_currency': orig_cur,
+                    'original_amount': orig_amt,
                     'installment_number': inst_num + offset,
                     'total_installments': inst_total,
                     'is_projected': True,
@@ -862,6 +893,8 @@ def _sync_card_statement_charges(
         'description',
         'category',
         'amount',
+        'original_currency',
+        'original_amount',
         'installment_number',
         'total_installments',
         'is_projected',

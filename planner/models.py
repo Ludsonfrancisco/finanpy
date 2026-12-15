@@ -8,6 +8,8 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 
+USD_FORECAST_RATE = Decimal('6.00')
+
 
 def normalize_month(value: date) -> date:
     """Return the first day of the calendar month for a given date."""
@@ -272,6 +274,10 @@ class CardRecurringRule(models.Model):
     )
     name = models.CharField(max_length=120)
     match_pattern = models.CharField(max_length=120)
+    currency_code = models.CharField(max_length=8, default='BRL')
+    foreign_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
     expected_amount = models.DecimalField(max_digits=12, decimal_places=2)
     expected_day = models.PositiveSmallIntegerField(default=10)
     auto_detected = models.BooleanField(default=False)
@@ -307,6 +313,14 @@ class CardRecurringRule(models.Model):
         self.match_pattern = self.normalize_pattern(self.match_pattern or self.name)
         if not self.match_pattern:
             errors['match_pattern'] = 'Informe o texto para identificar a compra na fatura.'
+        self.currency_code = (self.currency_code or 'BRL').strip().upper()[:8] or 'BRL'
+        if self.currency_code == 'USD' and self.foreign_amount is not None:
+            if self.foreign_amount <= Decimal('0.00'):
+                errors['foreign_amount'] = 'Informe o valor em dólar maior que zero.'
+            else:
+                self.expected_amount = (self.foreign_amount * USD_FORECAST_RATE).quantize(
+                    Decimal('0.01')
+                )
         if self.household_id and self.item_id:
             if self.item.household_id != self.household_id:
                 errors['item'] = 'Cartão pertence a outro Lar.'
@@ -344,6 +358,10 @@ class CardStatementCharge(models.Model):
     description = models.CharField(max_length=200)
     category = models.CharField(max_length=80, blank=True)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
+    original_currency = models.CharField(max_length=8, default='BRL')
+    original_amount = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
     installment_number = models.PositiveSmallIntegerField(null=True, blank=True)
     total_installments = models.PositiveSmallIntegerField(null=True, blank=True)
     is_projected = models.BooleanField(default=False)

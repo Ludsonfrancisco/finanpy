@@ -439,7 +439,11 @@
 
       var meta = document.createElement('div');
       meta.className = 'p-stmt-meta';
-      meta.textContent = ch.date + (ch.category ? ' · ' + ch.category : '') + (ch.installment ? ' · Parcela ' + ch.installment : '');
+      meta.textContent =
+        ch.date +
+        (ch.category ? ' · ' + ch.category : '') +
+        (ch.original_amount_fmt ? ' · ' + ch.original_currency + ' ' + ch.original_amount_fmt : '') +
+        (ch.installment ? ' · Parcela ' + ch.installment : '');
       if (ch.is_projected) {
         var tag = document.createElement('span');
         tag.className = ch.is_recurring_forecast ? 'p-stmt-rec' : 'p-stmt-proj';

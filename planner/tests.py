@@ -1032,3 +1032,69 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         rule.refresh_from_db()
         self.assertTrue(rule.is_dismissed)
         self.assertFalse(rule.is_active)
+
+    def test_trailing_tier_detection_and_manual_usd_recurring_rule(self):
+        # Apple one-off purchase (49.90 in Sep) plus two consecutive 5.90 charges (Dec & Jan)
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='apple-sep',
+            bill_month=date(2026, 9, 1),
+            transaction_date=date(2026, 8, 27),
+            description='Apple.Com/Bill',
+            amount=Decimal('49.90'),
+        )
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='apple-dec',
+            bill_month=date(2026, 12, 1),
+            transaction_date=date(2026, 11, 4),
+            description='Apple.Com/Bill',
+            amount=Decimal('5.90'),
+        )
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='apple-jan',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 4),
+            description='Apple.Com/Bill',
+            amount=Decimal('5.90'),
+        )
+
+        rules = detect_recurring_rules_for_card(
+            household=self.household,
+            plan_item=self.card,
+            reference_month=date(2026, 12, 15),
+        )
+        apple_rule = next(r for r in rules if r.match_pattern == 'apple com bill')
+        self.assertEqual(apple_rule.expected_amount, Decimal('5.90'))
+
+        # Manual USD recurring rule converts using R$ 6.00/USD
+        self.client.force_login(self.user)
+        resp = self.client.post(
+            reverse('planner:card_recurring_create'),
+            {
+                'mes': '2027-01',
+                'item_id': self.card.pk,
+                'name': 'ChatGPT Plus',
+                'currency_code': 'USD',
+                'expected_amount': '20,00',
+                'expected_day': 22,
+                'match_pattern': 'openai chatgpt',
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        gpt_rule = CardRecurringRule.objects.get(
+            household=self.household, item=self.card, match_pattern='openai chatgpt'
+        )
+        self.assertEqual(gpt_rule.currency_code, 'USD')
+        self.assertEqual(gpt_rule.foreign_amount, Decimal('20.00'))
+        self.assertEqual(gpt_rule.expected_amount, Decimal('120.00'))
+
+        html = self.client.get(
+            reverse('planner:card_expenses'), {'mes': '2027-01'}
+        ).content.decode('utf-8')
+        self.assertIn('120,00', html)
+        self.assertIn('US$ 20,00', html)
