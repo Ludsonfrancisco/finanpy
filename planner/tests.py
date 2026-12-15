@@ -7,9 +7,20 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
 
+from accounts.models import Account
 from households.models import FinancialOwner
 from households.services import ensure_household_for_user
-from planner.models import CardStatementCharge, MonthlyEntry, MonthlyPlanItem
+from openfinance.models import PluggyAccountLink, PluggyItem
+from planner.card_recurring import (
+    detect_recurring_rules_for_card,
+    reconcile_card_recurring_forecasts,
+)
+from planner.models import (
+    CardRecurringRule,
+    CardStatementCharge,
+    MonthlyEntry,
+    MonthlyPlanItem,
+)
 from planner.services import (
     build_cards_and_debts,
     build_month_snapshot,
@@ -787,3 +798,237 @@ class PlannerIntegrationTest(TestCase):
         toggle_resp = self.client.post(toggle_url, HTTP_ACCEPT='application/json')
         self.assertEqual(toggle_resp.status_code, 200)
         self.assertEqual(toggle_resp.json()['cards_open_total_fmt'], '0,00')
+
+
+class CardRecurringAndExpensesDetailTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='recorrentes@example.com',
+            password='strong-password-123',
+        )
+        self.household = ensure_household_for_user(self.user)
+        self.owner_self = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SELF
+        )
+        account = Account.objects.create(
+            user=self.user,
+            household=self.household,
+            financial_owner=self.owner_self,
+            name='Inter Gold',
+            type=Account.CREDIT,
+        )
+        pluggy_item = PluggyItem.objects.create(
+            household=self.household,
+            item_id='item-rec-1',
+            connector_id=200,
+            connector_name='MeuPluggy',
+            status='UPDATED',
+        )
+        link = PluggyAccountLink.objects.create(
+            household=self.household,
+            item=pluggy_item,
+            pluggy_account_id='acc-rec-1',
+            account=account,
+            pluggy_type='CREDIT',
+            pluggy_subtype='CREDIT_CARD',
+            is_tracked=False,
+        )
+        self.card = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=self.owner_self,
+            name='Cartão Inter (GOLD)',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=12,
+            default_amount=Decimal('0.00'),
+            start_month=date(2026, 9, 1),
+            pluggy_account_link=link,
+        )
+
+    def test_auto_detection_reconciliation_and_no_double_count(self):
+        # Historical charges: 3 consecutive months of Anthropic Claude (110.00)
+        # plus IOF (should be ignored) and old gym charge stopped 4 months ago.
+        for m, tx_d in (
+            (date(2026, 10, 1), date(2026, 9, 20)),
+            (date(2026, 11, 1), date(2026, 10, 20)),
+            (date(2026, 12, 1), date(2026, 11, 20)),
+        ):
+            CardStatementCharge.objects.create(
+                household=self.household,
+                item=self.card,
+                external_id=f'claude-{m:%Y-%m}',
+                bill_month=m,
+                transaction_date=tx_d,
+                description='anthropic claude sub san francisco',
+                category='Subscriptions',
+                amount=Decimal('110.00'),
+            )
+            CardStatementCharge.objects.create(
+                household=self.household,
+                item=self.card,
+                external_id=f'iof-{m:%Y-%m}',
+                bill_month=m,
+                transaction_date=tx_d,
+                description='IOF de compra internacional',
+                amount=Decimal('5.12'),
+            )
+
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=self.card,
+            month=date(2026, 12, 1),
+            amount=Decimal('500.00'),
+            is_paid=True,
+        )
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='jan-spot-1',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 14),
+            description='MERCADO CENTRAL',
+            category='Groceries',
+            amount=Decimal('44.25'),
+        )
+
+        rules = detect_recurring_rules_for_card(
+            household=self.household,
+            plan_item=self.card,
+            reference_month=date(2026, 12, 15),
+        )
+        self.assertEqual(len(rules), 1)
+        rule = rules[0]
+        self.assertEqual(rule.match_pattern, 'anthropic claude sub san francisco')
+        self.assertEqual(rule.expected_amount, Decimal('110.00'))
+
+        # Before real Jan charge arrives -> Forecast row created & Jan total = 44.25 + 110.00 = 154.25
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=self.card,
+            open_cycle_month=date(2027, 1, 1),
+            months_ahead=3,
+            sync_entry_totals=True,
+        )
+        jan_entry = MonthlyEntry.objects.get(item=self.card, month=date(2027, 1, 1))
+        self.assertEqual(jan_entry.amount, Decimal('154.25'))
+        self.assertTrue(
+            CardStatementCharge.objects.filter(
+                item=self.card,
+                bill_month=date(2027, 1, 1),
+                recurring_rule=rule,
+            ).exists()
+        )
+        # Paid Dez/26 remains untouched
+        self.assertFalse(
+            CardStatementCharge.objects.filter(
+                item=self.card,
+                bill_month=date(2026, 12, 1),
+                recurring_rule=rule,
+            ).exists()
+        )
+
+        # Now real Claude charge arrives on Jan statement -> Forecast leaves automatically!
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='claude-real-2027-01',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 20),
+            description='ANTHROPIC CLAUDE SUB SAN FRANCISCO CA',
+            category='Subscriptions',
+            amount=Decimal('112.50'),
+        )
+        rec = reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=self.card,
+            open_cycle_month=date(2027, 1, 1),
+            months_ahead=3,
+            sync_entry_totals=True,
+        )
+        self.assertEqual(rec['reconciled'], 1)
+        self.assertFalse(
+            CardStatementCharge.objects.filter(
+                item=self.card,
+                bill_month=date(2027, 1, 1),
+                recurring_rule=rule,
+            ).exists()
+        )
+        jan_entry.refresh_from_db()
+        self.assertEqual(jan_entry.amount, Decimal('156.75'))
+        # Future Feb/27 remains projected!
+        self.assertTrue(
+            CardStatementCharge.objects.filter(
+                item=self.card,
+                bill_month=date(2027, 2, 1),
+                recurring_rule=rule,
+            ).exists()
+        )
+
+    def test_detailed_card_expenses_page_manual_recurring_and_toggle(self):
+        self.client.force_login(self.user)
+        create_resp = self.client.post(
+            reverse('planner:card_recurring_create'),
+            {
+                'mes': '2027-01',
+                'item_id': self.card.pk,
+                'name': 'ChatGPT Plus',
+                'expected_amount': '105,00',
+                'expected_day': 22,
+                'match_pattern': 'openai chatgpt',
+            },
+        )
+        self.assertEqual(create_resp.status_code, 302)
+        rule = CardRecurringRule.objects.get(
+            household=self.household, item=self.card, match_pattern='openai chatgpt'
+        )
+        self.assertTrue(rule.is_active)
+
+        html = self.client.get(
+            reverse('planner:card_expenses'), {'mes': '2027-01'}
+        ).content.decode('utf-8')
+        self.assertIn('Faturas e gastos detalhados', html)
+        self.assertIn('ChatGPT Plus', html)
+        self.assertIn('Prevista (recorrente)', html)
+        self.assertIn('105,00', html)
+        self.assertNotRegex(html, r'(?i)\b(?:purple|violet)\b')
+
+        # Pausing removes forecast from Jan/27
+        toggle_resp = self.client.post(
+            reverse('planner:card_recurring_toggle', kwargs={'rule_id': rule.pk}),
+            {'mes': '2027-01', 'cartao': self.card.pk},
+        )
+        self.assertEqual(toggle_resp.status_code, 302)
+        rule.refresh_from_db()
+        self.assertFalse(rule.is_active)
+        self.assertTrue(rule.is_dismissed)
+        self.assertFalse(
+            CardStatementCharge.objects.filter(
+                item=self.card,
+                bill_month=date(2027, 1, 1),
+                recurring_rule=rule,
+            ).exists()
+        )
+
+        # Auto-detection respects dismissal flag
+        for m, tx_d in (
+            (date(2026, 11, 1), date(2026, 10, 22)),
+            (date(2026, 12, 1), date(2026, 11, 22)),
+        ):
+            CardStatementCharge.objects.create(
+                household=self.household,
+                item=self.card,
+                external_id=f'gpt-hist-{m:%Y-%m}',
+                bill_month=m,
+                transaction_date=tx_d,
+                description='OPENAI CHATGPT',
+                amount=Decimal('105.00'),
+            )
+        detect_recurring_rules_for_card(
+            household=self.household,
+            plan_item=self.card,
+            reference_month=date(2026, 12, 15),
+        )
+        rule.refresh_from_db()
+        self.assertTrue(rule.is_dismissed)
+        self.assertFalse(rule.is_active)

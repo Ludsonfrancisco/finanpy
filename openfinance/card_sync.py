@@ -23,6 +23,10 @@ from openfinance.client import (
 )
 from openfinance.ingestion import link_item_accounts
 from openfinance.models import PluggyItem
+from planner.card_recurring import (
+    detect_recurring_rules_for_card,
+    reconcile_card_recurring_forecasts,
+)
 from planner.models import (
     CardStatementCharge,
     MonthlyEntry,
@@ -331,6 +335,19 @@ def _write_item_cards_to_planner(
             latest_bill_id=latest_bill_id,
             open_cycle_month=open_cycle_month,
             min_bill_month=add_months(target_month, -6),
+        )
+
+        detect_recurring_rules_for_card(
+            household=household,
+            plan_item=plan_item,
+            reference_month=ref_date,
+        )
+        reconcile_card_recurring_forecasts(
+            household=household,
+            plan_item=plan_item,
+            open_cycle_month=open_cycle_month,
+            months_ahead=6,
+            sync_entry_totals=True,
         )
 
         cards_synced += 1
@@ -833,6 +850,7 @@ def _sync_card_statement_charges(
         for charge in CardStatementCharge.objects.filter(
             household=household,
             item=plan_item,
+            recurring_rule__isnull=True,
         )
     }
 

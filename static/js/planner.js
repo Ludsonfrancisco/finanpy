@@ -442,8 +442,8 @@
       meta.textContent = ch.date + (ch.category ? ' · ' + ch.category : '') + (ch.installment ? ' · Parcela ' + ch.installment : '');
       if (ch.is_projected) {
         var tag = document.createElement('span');
-        tag.className = 'p-stmt-proj';
-        tag.textContent = 'Parcela prevista';
+        tag.className = ch.is_recurring_forecast ? 'p-stmt-rec' : 'p-stmt-proj';
+        tag.textContent = ch.is_recurring_forecast ? 'Recorrente prevista' : 'Parcela prevista';
         meta.appendChild(tag);
       }
       left.appendChild(meta);

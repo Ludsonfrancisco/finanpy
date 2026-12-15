@@ -1,3 +1,5 @@
+import re
+import unicodedata
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -255,6 +257,67 @@ class MonthlyEntry(models.Model):
             raise ValidationError(errors)
 
 
+class CardRecurringRule(models.Model):
+    """Recurring credit-card subscription projected until real Pluggy charge arrives."""
+
+    household = models.ForeignKey(
+        'households.Household',
+        on_delete=models.PROTECT,
+        related_name='card_recurring_rules',
+    )
+    item = models.ForeignKey(
+        MonthlyPlanItem,
+        on_delete=models.CASCADE,
+        related_name='recurring_rules',
+    )
+    name = models.CharField(max_length=120)
+    match_pattern = models.CharField(max_length=120)
+    expected_amount = models.DecimalField(max_digits=12, decimal_places=2)
+    expected_day = models.PositiveSmallIntegerField(default=10)
+    auto_detected = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    is_dismissed = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'recorrência no cartão'
+        verbose_name_plural = 'recorrências no cartão'
+        ordering = ['item_id', 'name']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['household', 'item', 'match_pattern'],
+                name='unique_card_recurring_rule',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.item.name} — {self.name}'
+
+    @staticmethod
+    def normalize_pattern(text: str | None) -> str:
+        raw = unicodedata.normalize('NFKD', text or '').encode('ascii', 'ignore').decode('ascii').lower()
+        raw = re.sub(r'\b\d+/\d+\b', '', raw)
+        raw = re.sub(r'[^a-z0-9]+', ' ', raw)
+        return re.sub(r'\s+', ' ', raw).strip()[:120]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        self.match_pattern = self.normalize_pattern(self.match_pattern or self.name)
+        if not self.match_pattern:
+            errors['match_pattern'] = 'Informe o texto para identificar a compra na fatura.'
+        if self.household_id and self.item_id:
+            if self.item.household_id != self.household_id:
+                errors['item'] = 'Cartão pertence a outro Lar.'
+        if self.expected_amount is None or self.expected_amount <= Decimal('0.00'):
+            errors['expected_amount'] = 'Informe um valor previsto maior que zero.'
+        if self.expected_day is None or not (1 <= self.expected_day <= 31):
+            errors['expected_day'] = 'Dia previsto deve ficar entre 1 e 31.'
+        if errors:
+            raise ValidationError(errors)
+
+
 class CardStatementCharge(models.Model):
     """Individual purchase or refund synced for a credit card bill month."""
 
@@ -267,6 +330,13 @@ class CardStatementCharge(models.Model):
         MonthlyPlanItem,
         on_delete=models.CASCADE,
         related_name='card_charges',
+    )
+    recurring_rule = models.ForeignKey(
+        CardRecurringRule,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name='forecast_charges',
     )
     external_id = models.CharField(max_length=128)
     bill_month = models.DateField()
@@ -302,6 +372,16 @@ class CardStatementCharge(models.Model):
         if self.installment_number and self.total_installments:
             return f'{self.installment_number}/{self.total_installments}'
         return ''
+
+    @property
+    def status_kind(self) -> str:
+        if self.recurring_rule_id:
+            return 'recurring_forecast'
+        if self.is_projected:
+            return 'installment_forecast'
+        if self.amount < Decimal('0.00'):
+            return 'credit'
+        return 'posted'
 
     def clean(self):
         super().clean()

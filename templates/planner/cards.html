@@ -16,6 +16,7 @@
       <a href="?mes={{ month_key }}&owner=spouse" class="{% if owner_filter == 'spouse' %}is-on{% endif %}">Esposa</a>
       <a href="?mes={{ month_key }}&owner=shared" class="{% if owner_filter == 'shared' %}is-on{% endif %}">Casa</a>
     </nav>
+    <a href="{% url 'planner:card_expenses' %}?mes={{ month_key }}" class="p-btn-ghost">Ver gastos detalhados</a>
     <a href="{% url 'planner:connections' %}" class="p-btn-ghost">Gerenciar Open Finance</a>
   </div>
 </section>

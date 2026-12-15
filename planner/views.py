@@ -16,8 +16,14 @@ from households.models import FinancialOwner
 from openfinance.card_sync import sync_household_cards, sync_item_cards_to_planner
 from openfinance.client import PluggyClient, PluggyCredentials, PluggyError
 from openfinance.models import PluggyAccountLink, PluggyItem
+from planner.card_recurring import (
+    determine_open_cycle_month,
+    normalize_merchant_key,
+    reconcile_card_recurring_forecasts,
+)
 from planner.forms import MonthlyPlanItemForm
 from planner.models import (
+    CardRecurringRule,
     CardStatementCharge,
     MonthlyEntry,
     MonthlyPlanItem,
@@ -25,6 +31,7 @@ from planner.models import (
     normalize_month,
 )
 from planner.services import (
+    build_card_expenses_detail,
     build_cards_and_debts,
     build_month_snapshot,
     build_projection_matrix,
@@ -146,6 +153,152 @@ class PlannerCardsView(PlannerBaseMixin, TemplateView):
         )
         context.update(cards_ctx)
         return context
+
+
+class PlannerCardExpensesView(PlannerBaseMixin, TemplateView):
+    template_name = 'planner/card_expenses.html'
+    active_tab = 'card_expenses'
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update(self.get_shared_context())
+        raw_card = (self.request.GET.get('cartao') or '').strip()
+        try:
+            card_id = int(raw_card) if raw_card else None
+        except ValueError:
+            card_id = None
+        detail = build_card_expenses_detail(
+            household=self.household,
+            month=self.get_current_month(),
+            card_id=card_id,
+            kind=self.request.GET.get('tipo', 'all'),
+            query=self.request.GET.get('q', ''),
+        )
+        context.update(detail)
+        return context
+
+
+class CardRecurringCreateView(PlannerBaseMixin, View):
+    def post(self, request):
+        month_key = (request.POST.get('mes') or '').strip()
+        target_month = parse_month_param(month_key)
+        raw_card_id = (request.POST.get('item_id') or '').strip()
+        redirect_url = f"{reverse('planner:card_expenses')}?mes={target_month:%Y-%m}"
+        try:
+            card_pk = int(raw_card_id)
+        except ValueError:
+            messages.error(request, 'Selecione um cartão válido.')
+            return redirect(redirect_url)
+
+        card_item = get_object_or_404(
+            MonthlyPlanItem,
+            pk=card_pk,
+            household=self.household,
+            debt_type=MonthlyPlanItem.CARD,
+            is_active=True,
+        )
+        redirect_url = (
+            f"{reverse('planner:card_expenses')}?mes={target_month:%Y-%m}&cartao={card_item.pk}"
+        )
+
+        name = (request.POST.get('name') or '').strip()[:120]
+        if not name:
+            messages.error(request, 'Informe o nome da assinatura ou gasto recorrente.')
+            return redirect(redirect_url)
+
+        try:
+            amount = parse_ptbr_decimal(request.POST.get('expected_amount'))
+        except ValueError as exc:
+            messages.error(request, str(exc))
+            return redirect(redirect_url)
+        if amount <= Decimal('0.00'):
+            messages.error(request, 'Informe um valor mensal maior que zero.')
+            return redirect(redirect_url)
+
+        try:
+            expected_day = int((request.POST.get('expected_day') or '10').strip())
+        except ValueError:
+            expected_day = 10
+        if not (1 <= expected_day <= 31):
+            messages.error(request, 'Dia previsto deve ficar entre 1 e 31.')
+            return redirect(redirect_url)
+
+        raw_pattern = (request.POST.get('match_pattern') or '').strip()
+        pattern = normalize_merchant_key(raw_pattern or name)
+        if len(pattern) < 3:
+            messages.error(
+                request,
+                'Informe pelo menos 3 caracteres para reconhecer a compra na fatura.',
+            )
+            return redirect(redirect_url)
+
+        rule, _ = CardRecurringRule.objects.get_or_create(
+            household=self.household,
+            item=card_item,
+            match_pattern=pattern,
+            defaults={
+                'name': name,
+                'expected_amount': amount,
+                'expected_day': expected_day,
+                'auto_detected': False,
+                'is_active': True,
+                'is_dismissed': False,
+            },
+        )
+        rule.name = name
+        rule.expected_amount = amount
+        rule.expected_day = expected_day
+        rule.auto_detected = False
+        rule.is_active = True
+        rule.is_dismissed = False
+        rule.full_clean()
+        rule.save()
+
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=card_item,
+            open_cycle_month=determine_open_cycle_month(card_item),
+            months_ahead=6,
+            sync_entry_totals=True,
+        )
+        messages.success(
+            request,
+            f'Recorrência "{rule.name}" salva. Ela entra como prevista e sai sozinha quando a fatura debitar.',
+        )
+        return redirect(redirect_url)
+
+
+class CardRecurringToggleView(PlannerBaseMixin, View):
+    def post(self, request, rule_id):
+        rule = get_object_or_404(
+            CardRecurringRule,
+            pk=rule_id,
+            household=self.household,
+        )
+        month_key = (request.POST.get('mes') or '').strip()
+        target_month = parse_month_param(month_key)
+
+        if rule.is_active and not rule.is_dismissed:
+            rule.is_active = False
+            rule.is_dismissed = True
+            status_msg = f'"{rule.name}" foi pausada nas projeções.'
+        else:
+            rule.is_active = True
+            rule.is_dismissed = False
+            status_msg = f'"{rule.name}" foi reativada nas projeções.'
+        rule.save(update_fields=['is_active', 'is_dismissed', 'updated_at'])
+
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=rule.item,
+            open_cycle_month=determine_open_cycle_month(rule.item),
+            months_ahead=6,
+            sync_entry_totals=True,
+        )
+        messages.success(request, status_msg)
+        card_param = (request.POST.get('cartao') or '').strip()
+        suffix = f'&cartao={card_param}' if card_param else ''
+        return redirect(f"{reverse('planner:card_expenses')}?mes={target_month:%Y-%m}{suffix}")
 
 
 class PlannerConnectionsView(PlannerBaseMixin, TemplateView):
@@ -583,6 +736,7 @@ class CardStatementView(PlannerBaseMixin, View):
                     'is_credit': ch.amount < Decimal('0.00'),
                     'installment': ch.installment_short,
                     'is_projected': ch.is_projected,
+                    'is_recurring_forecast': bool(ch.recurring_rule_id),
                 }
             )
 

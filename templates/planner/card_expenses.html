@@ -1,0 +1,266 @@
+{% extends "planner/base_planner.html" %}
+{% load planner_tags %}
+
+{% block title %}Faturas e gastos | Lar Finance{% endblock %}
+
+{% block content %}
+<section class="p-context">
+  <div class="p-context-left">
+    <h1 class="p-page-title">Faturas e gastos detalhados</h1>
+    <nav class="p-months" aria-label="Selecionar mês">
+      {% for m in month_pills %}
+        <a href="?mes={{ m.key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo={{ kind }}{% if query %}&q={{ query|urlencode }}{% endif %}"
+           class="{% if m.is_current %}is-current{% endif %}">{{ m.label }}</a>
+      {% endfor %}
+    </nav>
+  </div>
+  <div class="p-context-right">
+    <a href="{% url 'planner:cards' %}?mes={{ month_key }}" class="p-btn-ghost">Resumo dos cartões</a>
+  </div>
+</section>
+
+<section class="p-verdict" style="grid-template-columns: repeat(3, 1fr);">
+  <div class="p-vcell p-vcell-dark">
+    <div class="p-vhead">
+      <span>Total projetado no mês</span>
+      <span class="p-pill-ok">{{ month_label|lower }}</span>
+    </div>
+    <div class="p-vval num"><span class="rs">R$</span>{{ projected_month_total|brl }}</div>
+    <div class="p-vfoot num">
+      <span>Na fatura real <strong>R$ {{ posted_total|brl }}</strong></span>
+      <span>Previsto <strong>R$ {{ forecast_total|brl }}</strong></span>
+    </div>
+  </div>
+  <div class="p-vcell">
+    <div class="p-vhead"><span>Compras já debitadas na fatura</span><span>{{ month_key }}</span></div>
+    <div class="p-vval num"><span class="rs">R$</span>{{ posted_total|brl }}</div>
+    <div class="p-vfoot"><span>Lançamentos reais recebidos da Pluggy</span></div>
+  </div>
+  <div class="p-vcell">
+    <div class="p-vhead"><span>Previsto (parcelas + recorrentes)</span><span>Auto-conciliação</span></div>
+    <div class="p-vval num"><span class="rs">R$</span>{{ forecast_total|brl }}</div>
+    <div class="p-vfoot num">
+      <span>Parcelas: R$ {{ forecast_installments_total|brl }}</span>
+      <span>Recorrentes: R$ {{ forecast_recurring_total|brl }}</span>
+    </div>
+  </div>
+</section>
+
+<section class="p-panel">
+  <div class="p-fatura-filters">
+    <nav class="p-seg" aria-label="Filtrar por cartão">
+      <a href="?mes={{ month_key }}&tipo={{ kind }}{% if query %}&q={{ query|urlencode }}{% endif %}" class="{% if not selected_card_id %}is-on{% endif %}">Todos os cartões</a>
+      {% for card in card_items %}
+        <a href="?mes={{ month_key }}&cartao={{ card.pk }}&tipo={{ kind }}{% if query %}&q={{ query|urlencode }}{% endif %}"
+           class="{% if selected_card_id == card.pk %}is-on{% endif %}">{{ card.name }}</a>
+      {% endfor %}
+    </nav>
+
+    <nav class="p-seg" aria-label="Filtrar por situação">
+      <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=all{% if query %}&q={{ query|urlencode }}{% endif %}" class="{% if kind == 'all' %}is-on{% endif %}">Tudo</a>
+      <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=posted{% if query %}&q={{ query|urlencode }}{% endif %}" class="{% if kind == 'posted' %}is-on{% endif %}">Na fatura</a>
+      <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=recurring{% if query %}&q={{ query|urlencode }}{% endif %}" class="{% if kind == 'recurring' %}is-on{% endif %}">Recorrentes previstas</a>
+      <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=installment{% if query %}&q={{ query|urlencode }}{% endif %}" class="{% if kind == 'installment' %}is-on{% endif %}">Parcelas previstas</a>
+    </nav>
+
+    <form method="get" style="display:flex; gap:8px; align-items:center;">
+      <input type="hidden" name="mes" value="{{ month_key }}">
+      {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
+      <input type="hidden" name="tipo" value="{{ kind }}">
+      <input type="search" name="q" value="{{ query }}" class="p-stmt-search" placeholder="Buscar estabelecimento ou categoria">
+      <button type="submit" class="p-btn-ghost">Filtrar</button>
+    </form>
+  </div>
+</section>
+
+<section class="p-mid-split">
+  <div class="p-panel">
+    <div class="p-phead">
+      <div>
+        <h2 class="p-ptitle">Despesas do mês ({{ charges_count }})</h2>
+        <p class="p-psub">Quando uma recorrência debitar no cartão, ela sai de prevista e entra na fatura real sem duplicar</p>
+      </div>
+      <div class="num" style="font-size:13.5px; font-weight:700;">
+        Soma exibida: R$ {{ filtered_total|brl }}
+      </div>
+    </div>
+
+    {% if charges %}
+      <div class="p-table-wrap">
+        <table class="p-table">
+          <thead>
+            <tr>
+              <th style="width:94px;">Data</th>
+              <th>Estabelecimento / Descrição</th>
+              <th>Cartão</th>
+              <th>Status</th>
+              <th style="text-align:right;">Valor</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for ch in charges %}
+              <tr>
+                <td class="num" style="color:var(--p-ink-muted);">{{ ch.transaction_date|date:"d/m/Y" }}</td>
+                <td>
+                  <strong>{{ ch.description }}</strong>
+                  <div style="font-size:11.5px; color:var(--p-ink-muted);">
+                    {% if ch.category %}{{ ch.category }}{% else %}Sem categoria{% endif %}
+                    {% if ch.installment_short %} · Parcela {{ ch.installment_short }}{% endif %}
+                  </div>
+                </td>
+                <td style="color:var(--p-ink-muted); font-size:12.5px;">
+                  {{ ch.item.name }}
+                </td>
+                <td>
+                  {% if ch.recurring_rule_id %}
+                    <span class="p-stmt-rec">Prevista (recorrente)</span>
+                  {% elif ch.is_projected %}
+                    <span class="p-stmt-proj">Prevista (parcela)</span>
+                  {% elif ch.amount < 0 %}
+                    <span class="p-status-paid">Estorno / Crédito</span>
+                  {% else %}
+                    <span class="p-status-paid">Na fatura</span>
+                  {% endif %}
+                </td>
+                <td style="text-align:right;" class="num">
+                  <strong class="{% if ch.amount < 0 %}p-stmt-credit{% endif %}">R$ {{ ch.amount|brl }}</strong>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="chart-empty">
+        Nenhuma despesa encontrada para este filtro em {{ month_label|lower }}.
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="p-panel">
+    <div class="p-phead">
+      <div>
+        <h2 class="p-ptitle">Categorias no mês</h2>
+        <p class="p-psub">Inclui compras reais e previstas de {{ month_label|lower }}</p>
+      </div>
+    </div>
+    {% if top_categories %}
+      <div style="display:flex; flex-direction:column; gap:10px;">
+        {% for cat in top_categories %}
+          <div>
+            <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">
+              <span><strong>{{ cat.name }}</strong> <span style="color:var(--p-ink-muted);">({{ cat.pct }}%)</span></span>
+              <span class="num"><strong>R$ {{ cat.amount|brl }}</strong></span>
+            </div>
+            <div class="p-bar-thin" style="margin-top:0;"><i style="width:{{ cat.bar_pct }}%;"></i></div>
+          </div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p style="font-size:12.5px; color:var(--p-ink-muted);">Sem compras lançadas neste mês.</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="p-panel">
+  <div class="p-phead">
+    <div>
+      <h2 class="p-ptitle">Assinaturas e gastos recorrentes no cartão</h2>
+      <p class="p-psub">Detectados pela repetição das faturas ou cadastrados manualmente (ex.: ChatGPT). Somam na projeção até o débito real aparecer na fatura.</p>
+    </div>
+  </div>
+
+  {% if recurring_rules %}
+    <div class="p-table-wrap">
+      <table class="p-table">
+        <thead>
+          <tr>
+            <th>Descrição</th>
+            <th>Cartão</th>
+            <th>Texto de reconhecimento</th>
+            <th style="width:82px;">Dia</th>
+            <th>Situação em {{ month_label|lower }}</th>
+            <th style="text-align:right;">Valor previsto</th>
+            <th style="width:110px; text-align:right;">Ação</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in recurring_rules %}
+            <tr>
+              <td>
+                <strong>{{ row.rule.name }}</strong>
+                {% if row.rule.auto_detected %}
+                  <span class="p-kind p-kind-fixed" style="margin-left:6px;">Auto</span>
+                {% else %}
+                  <span class="p-kind p-kind-auto_percent" style="margin-left:6px;">Manual</span>
+                {% endif %}
+              </td>
+              <td style="color:var(--p-ink-muted);">{{ row.rule.item.name }}</td>
+              <td><code style="font-size:11.5px; color:var(--p-ink-muted);">{{ row.rule.match_pattern }}</code></td>
+              <td class="num">Dia {{ row.rule.expected_day|stringformat:"02d" }}</td>
+              <td>
+                {% if row.month_status == 'posted' %}
+                  <span class="p-status-paid">{{ row.month_status_label }}</span>
+                {% elif row.month_status == 'paused' %}
+                  <span style="color:var(--p-ink-muted); font-size:12px;">{{ row.month_status_label }}</span>
+                {% elif row.month_status == 'paid' %}
+                  <span class="p-status-paid">{{ row.month_status_label }}</span>
+                {% else %}
+                  <span class="p-stmt-rec">{{ row.month_status_label }}</span>
+                {% endif %}
+              </td>
+              <td style="text-align:right;" class="num"><strong>R$ {{ row.rule.expected_amount|brl }}</strong></td>
+              <td style="text-align:right;">
+                <form method="post" action="{% url 'planner:card_recurring_toggle' rule_id=row.rule.pk %}" style="display:inline;">
+                  {% csrf_token %}
+                  <input type="hidden" name="mes" value="{{ month_key }}">
+                  {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
+                  <button type="submit" class="p-link-muted p-link-btn">
+                    {% if row.rule.is_active and not row.rule.is_dismissed %}Pausar{% else %}Reativar{% endif %}
+                  </button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p style="font-size:12.5px; color:var(--p-ink-muted);">
+      Nenhuma assinatura recorrente cadastrada ainda. Sincronize seus cartões ou adicione abaixo (ex.: ChatGPT).
+    </p>
+  {% endif %}
+
+  {% if card_items %}
+    <form method="post" action="{% url 'planner:card_recurring_create' %}" class="p-rec-form">
+      {% csrf_token %}
+      <input type="hidden" name="mes" value="{{ month_key }}">
+      <div class="p-field" style="margin-bottom:0;">
+        <label for="rec-card">Cartão</label>
+        <select id="rec-card" name="item_id" required>
+          {% for card in card_items %}
+            <option value="{{ card.pk }}" {% if selected_card_id == card.pk %}selected{% endif %}>{{ card.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="p-field" style="margin-bottom:0;">
+        <label for="rec-name">Nome da assinatura</label>
+        <input type="text" id="rec-name" name="name" required maxlength="120" placeholder="Ex.: ChatGPT Plus">
+      </div>
+      <div class="p-field" style="margin-bottom:0;">
+        <label for="rec-amount">Valor mensal (R$)</label>
+        <input type="text" id="rec-amount" name="expected_amount" required inputmode="decimal" placeholder="110,00">
+      </div>
+      <div class="p-field" style="margin-bottom:0;">
+        <label for="rec-day">Dia</label>
+        <input type="number" id="rec-day" name="expected_day" min="1" max="31" value="15">
+      </div>
+      <div class="p-field" style="margin-bottom:0;">
+        <label for="rec-pattern">Texto na fatura (opcional)</label>
+        <input type="text" id="rec-pattern" name="match_pattern" maxlength="120" placeholder="Ex.: openai chatgpt">
+      </div>
+      <button type="submit" class="p-btn-primary">Adicionar recorrente</button>
+    </form>
+  {% endif %}
+</section>
+{% endblock %}

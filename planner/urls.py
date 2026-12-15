@@ -8,6 +8,17 @@ urlpatterns = [
     path('', views.PlannerMonthView.as_view(), name='month'),
     path('projecao/', views.PlannerProjectionView.as_view(), name='projection'),
     path('cartoes/', views.PlannerCardsView.as_view(), name='cards'),
+    path('faturas/', views.PlannerCardExpensesView.as_view(), name='card_expenses'),
+    path(
+        'faturas/recorrentes/novo/',
+        views.CardRecurringCreateView.as_view(),
+        name='card_recurring_create',
+    ),
+    path(
+        'faturas/recorrentes/<int:rule_id>/alternar/',
+        views.CardRecurringToggleView.as_view(),
+        name='card_recurring_toggle',
+    ),
     path('conexoes/', views.PlannerConnectionsView.as_view(), name='connections'),
     path(
         'conexoes/sincronizar-cartoes/',

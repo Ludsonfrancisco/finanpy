@@ -12,7 +12,12 @@ from django.db.models import Count, QuerySet
 from django.utils import timezone
 
 from households.models import FinancialOwner, Household
+from planner.card_recurring import (
+    normalize_merchant_key,
+    pattern_matches_description,
+)
 from planner.models import (
+    CardRecurringRule,
     CardStatementCharge,
     MonthlyEntry,
     MonthlyPlanItem,
@@ -728,6 +733,203 @@ def build_cards_and_debts(
         'cards_count': sum(len(v) for v in cards_by_owner.values()),
         'other_debts': other_debts,
         'other_debts_monthly': other_debts_monthly,
+    }
+
+
+def build_card_expenses_detail(
+    *,
+    household: Household,
+    month: date,
+    card_id: int | None = None,
+    kind: str = 'all',
+    query: str = '',
+) -> dict:
+    """Build detailed card statement, forecast breakdown, and recurring subscriptions."""
+    target = normalize_month(month)
+    card_items = list(
+        MonthlyPlanItem.objects.filter(
+            household=household,
+            debt_type=MonthlyPlanItem.CARD,
+            is_active=True,
+        )
+        .select_related('financial_owner')
+        .order_by('financial_owner__id', 'sort_order', 'name')
+    )
+    selected_card = None
+    if card_id:
+        selected_card = next((c for c in card_items if c.pk == card_id), None)
+
+    base_qs = CardStatementCharge.objects.filter(
+        household=household,
+        item__in=card_items,
+        bill_month=target,
+    ).select_related('item', 'item__financial_owner', 'recurring_rule')
+
+    if selected_card is not None:
+        base_qs = base_qs.filter(item=selected_card)
+
+    all_charges = list(base_qs)
+
+    posted_total = ZERO
+    forecast_installments_total = ZERO
+    forecast_recurring_total = ZERO
+    posted_keys_by_item: dict[int, list[str]] = {}
+    cat_totals: dict[str, Decimal] = {}
+
+    for ch in all_charges:
+        if ch.recurring_rule_id:
+            forecast_recurring_total += ch.amount
+        elif ch.is_projected:
+            forecast_installments_total += ch.amount
+        else:
+            posted_total += ch.amount
+            if ch.amount > ZERO:
+                posted_keys_by_item.setdefault(ch.item_id, []).append(
+                    normalize_merchant_key(ch.description)
+                )
+        if ch.amount > ZERO:
+            cat_name = ch.category.strip() or 'Outros'
+            cat_totals[cat_name] = cat_totals.get(cat_name, ZERO) + ch.amount
+
+    forecast_total = quantize_money(
+        forecast_installments_total + forecast_recurring_total
+    )
+    projected_month_total = max(quantize_money(posted_total + forecast_total), ZERO)
+
+    clean_kind = (kind or 'all').strip().lower()
+    if clean_kind not in {'all', 'posted', 'installment', 'recurring'}:
+        clean_kind = 'all'
+    clean_query = (query or '').strip()
+    norm_query = normalize_merchant_key(clean_query)
+
+    filtered_charges = []
+    for ch in all_charges:
+        if clean_kind == 'posted' and ch.is_projected:
+            continue
+        if clean_kind == 'installment' and not (
+            ch.is_projected and ch.recurring_rule_id is None
+        ):
+            continue
+        if clean_kind == 'recurring' and ch.recurring_rule_id is None:
+            continue
+        if norm_query:
+            desc_norm = normalize_merchant_key(ch.description)
+            cat_norm = normalize_merchant_key(ch.category)
+            card_norm = normalize_merchant_key(ch.item.name)
+            if (
+                norm_query not in desc_norm
+                and norm_query not in cat_norm
+                and norm_query not in card_norm
+            ):
+                continue
+        filtered_charges.append(ch)
+
+    filtered_total = sum((ch.amount for ch in filtered_charges), ZERO)
+
+    positive_cat_sum = sum(cat_totals.values(), ZERO)
+    max_cat = max(cat_totals.values(), default=ZERO)
+    top_categories = []
+    for cat_name, cat_amt in sorted(
+        cat_totals.items(), key=lambda kv: kv[1], reverse=True
+    )[:6]:
+        pct = (
+            int((cat_amt / positive_cat_sum * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+            if positive_cat_sum > ZERO
+            else 0
+        )
+        bar_pct = (
+            max(8, int((cat_amt / max_cat) * 100))
+            if max_cat > ZERO
+            else 8
+        )
+        top_categories.append(
+            {
+                'name': cat_name,
+                'amount': quantize_money(cat_amt),
+                'pct': pct,
+                'bar_pct': bar_pct,
+            }
+        )
+
+    paid_card_ids = set(
+        MonthlyEntry.objects.filter(
+            household=household,
+            item__in=card_items,
+            month=target,
+            is_paid=True,
+        ).values_list('item_id', flat=True)
+    )
+    forecast_rule_ids = {
+        ch.recurring_rule_id for ch in all_charges if ch.recurring_rule_id is not None
+    }
+    rules_qs = CardRecurringRule.objects.filter(
+        household=household,
+        item__in=card_items,
+    ).select_related('item', 'item__financial_owner')
+    if selected_card is not None:
+        rules_qs = rules_qs.filter(item=selected_card)
+
+    recurring_rules = []
+    for rule in rules_qs.order_by('-is_active', 'is_dismissed', 'item_id', 'name'):
+        item_posted_keys = posted_keys_by_item.get(rule.item_id, [])
+        debited_now = any(
+            pattern_matches_description(rule.match_pattern, desc_key)
+            for desc_key in item_posted_keys
+        )
+        if not rule.is_active or rule.is_dismissed:
+            month_status = 'paused'
+            month_status_label = 'Pausada'
+        elif debited_now:
+            month_status = 'posted'
+            month_status_label = 'Já na fatura'
+        elif rule.item_id in paid_card_ids:
+            month_status = 'paid'
+            month_status_label = 'Fatura paga'
+        elif rule.pk in forecast_rule_ids:
+            month_status = 'forecast'
+            month_status_label = 'Previsto neste mês'
+        else:
+            month_status = 'pending'
+            month_status_label = 'Previsto'
+
+        recurring_rules.append(
+            {
+                'rule': rule,
+                'month_status': month_status,
+                'month_status_label': month_status_label,
+            }
+        )
+
+    pill_start = add_months(target, -2)
+    month_pills = [
+        {
+            'key': f'{add_months(pill_start, idx):%Y-%m}',
+            'label': format_month_short(add_months(pill_start, idx)),
+            'is_current': add_months(pill_start, idx) == target,
+        }
+        for idx in range(8)
+    ]
+
+    return {
+        'month': target,
+        'month_key': f'{target:%Y-%m}',
+        'month_label': format_month_label(target),
+        'month_pills': month_pills,
+        'card_items': card_items,
+        'selected_card': selected_card,
+        'selected_card_id': selected_card.pk if selected_card else None,
+        'kind': clean_kind,
+        'query': clean_query,
+        'charges': filtered_charges,
+        'charges_count': len(filtered_charges),
+        'filtered_total': quantize_money(filtered_total),
+        'posted_total': quantize_money(posted_total),
+        'forecast_installments_total': quantize_money(forecast_installments_total),
+        'forecast_recurring_total': quantize_money(forecast_recurring_total),
+        'forecast_total': forecast_total,
+        'projected_month_total': projected_month_total,
+        'top_categories': top_categories,
+        'recurring_rules': recurring_rules,
     }
 
 

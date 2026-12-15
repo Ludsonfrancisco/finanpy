@@ -1102,13 +1102,14 @@ class ToolExecutor:
                     'amount_fmt': format_brl_number(ch.amount),
                     'installment': ch.installment_short,
                     'is_projected': ch.is_projected,
+                    'is_recurring_forecast': bool(ch.recurring_rule_id),
                 }
             )
 
         self._add_source(
             'cards',
-            f'Cartões e faturas ({month_key})',
-            f'/plano/cartoes/?mes={month_key}',
+            f'Faturas e gastos ({month_key})',
+            f'/plano/faturas/?mes={month_key}',
         )
 
         return {
