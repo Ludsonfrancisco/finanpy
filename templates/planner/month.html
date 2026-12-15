@@ -66,10 +66,14 @@
 
   <div class="p-vcell">
     <div class="p-vhead">
-      <span>Total de cartões no mês</span>
-      <span style="color:var(--p-sage); font-weight:700;">{% if cards_count == 1 %}1 cartão{% else %}{{ cards_count }} cartões{% endif %}</span>
+      <span>Cartões em aberto</span>
+      {% if cards_open_total == 0 and cards_paid_total > 0 %}
+        <span style="color:var(--p-sage); font-weight:700;">Tudo pago</span>
+      {% else %}
+        <span style="color:var(--p-sage); font-weight:700;">{% if cards_count == 1 %}1 cartão{% else %}{{ cards_count }} cartões{% endif %}</span>
+      {% endif %}
     </div>
-    <div class="p-vval num"><span class="rs">R$</span>{{ cards_total|brl }}</div>
+    <div class="p-vval num"><span class="rs">R$</span>{{ cards_open_total|brl }}</div>
     <div class="p-mini-cols" aria-label="Projeção de faturas dos próximos 5 meses">
       {% for pt in card_future_series %}
         <div class="p-mc" title="{{ pt.label }}: R$ {{ pt.total|brl }}">
@@ -185,9 +189,15 @@
         {% endfor %}
       </div>
     {% else %}
-      <p style="font-size:13px; color:var(--p-titanium-muted); line-height:1.6;">
-        Nenhum cartão lançado em {{ month_label }}. Use <strong>Novo lançamento</strong> para cadastrar seus cartões ou conecte o Open Finance na aba Conexões.
-      </p>
+      {% if cards_paid_total > 0 %}
+        <p style="font-size:13px; color:var(--p-titanium-muted); line-height:1.6;">
+          Todas as faturas de {{ month_label|lower }} estão pagas (R$ {{ cards_paid_total|brl }} quitados).
+        </p>
+      {% else %}
+        <p style="font-size:13px; color:var(--p-titanium-muted); line-height:1.6;">
+          Nenhum cartão lançado em {{ month_label }}. Use <strong>Novo lançamento</strong> para cadastrar seus cartões ou conecte o Open Finance na aba Conexões.
+        </p>
+      {% endif %}
     {% endif %}
   </div>
 </section>

@@ -541,3 +541,59 @@ class PlannerIntegrationTest(TestCase):
         self.assertTrue(
             all(c.kwargs['owner_profile'] == 'spouse' for c in sync_mock.call_args_list)
         )
+
+    def test_paid_cards_show_zero_open_while_preserving_historical_totals(self):
+        owner_self = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SELF
+        )
+        card = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=owner_self,
+            name='Cartão Nubank',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=10,
+            default_amount=Decimal('0.00'),
+            start_month=date(2026, 1, 1),
+        )
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=card,
+            month=date(2026, 1, 1),
+            amount=Decimal('1908.00'),
+            is_paid=True,
+        )
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=card,
+            month=date(2026, 2, 1),
+            amount=Decimal('297.00'),
+            is_paid=False,
+        )
+
+        snap = build_month_snapshot(household=self.household, month=date(2026, 1, 1))
+        self.assertEqual(snap['cards_total'], Decimal('1908.00'))
+        self.assertEqual(snap['cards_open_total'], Decimal('0.00'))
+        self.assertEqual(snap['cards_paid_total'], Decimal('1908.00'))
+        self.assertEqual(snap['open_cards'], [])
+        self.assertEqual(snap['card_future_series'][0]['total'], Decimal('0.00'))
+        self.assertEqual(snap['card_future_series'][1]['total'], Decimal('297.00'))
+
+        cards_ctx = build_cards_and_debts(household=self.household, month=date(2026, 1, 1))
+        self.assertEqual(cards_ctx['cards_current_total'], Decimal('1908.00'))
+        self.assertEqual(cards_ctx['cards_current_open_total'], Decimal('0.00'))
+        self.assertEqual(cards_ctx['cards_current_paid_total'], Decimal('1908.00'))
+        self.assertEqual(cards_ctx['cards_future_total'], Decimal('297.00'))
+
+        self.client.force_login(self.user)
+        month_resp = self.client.get(reverse('planner:month'), {'mes': '2026-01'})
+        month_html = month_resp.content.decode('utf-8')
+        self.assertIn('Tudo pago', month_html)
+        self.assertIn('Todas as faturas de janeiro de 2026 estão pagas (R$ 1.908,00 quitados).', month_html)
+
+        cards_resp = self.client.get(reverse('planner:cards'), {'mes': '2026-01'})
+        cards_html = cards_resp.content.decode('utf-8')
+        self.assertIn('Cartões em aberto', cards_html)
+        self.assertIn('R$</span>0,00', cards_html)
+        self.assertIn('Quitada: R$ 1.908,00', cards_html)

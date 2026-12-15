@@ -346,10 +346,14 @@ def build_month_snapshot(
     # Cards summary for current month + next 4 months (mini-bars)
     card_rows = [r for r in expense_rows if r.item.debt_type == MonthlyPlanItem.CARD]
     cards_total = sum((r.amount for r in card_rows), ZERO)
-    max_card_amount = max((r.amount for r in card_rows), default=ZERO)
+    cards_open_total = sum((r.amount for r in card_rows if not r.is_paid), ZERO)
+    cards_paid_total = sum((r.amount for r in card_rows if r.is_paid), ZERO)
+    max_card_amount = max(
+        (r.amount for r in card_rows if not r.is_paid), default=ZERO
+    )
     open_cards = []
     for r in sorted(card_rows, key=lambda x: x.amount, reverse=True):
-        if r.amount <= ZERO:
+        if r.is_paid or r.amount <= ZERO:
             continue
         bar_pct = (
             int((r.amount / max_card_amount) * 100)
@@ -375,7 +379,7 @@ def build_month_snapshot(
             month=m,
             household_income_total=household_incomes[m],
         )
-        m_total = sum((r.amount for r in m_exp), ZERO)
+        m_total = sum((r.amount for r in m_exp if not r.is_paid), ZERO)
         card_future_series.append({'month': m, 'label': format_month_short(m), 'total': m_total})
     max_future_card = max((p['total'] for p in card_future_series), default=ZERO)
     for pt in card_future_series:
@@ -443,6 +447,8 @@ def build_month_snapshot(
         'breakdown': breakdown,
         'top_debt_pct': top_debt_pct,
         'cards_total': cards_total,
+        'cards_open_total': cards_open_total,
+        'cards_paid_total': cards_paid_total,
         'cards_count': len(card_items),
         'open_cards': open_cards,
         'card_future_series': card_future_series,
@@ -565,6 +571,8 @@ def build_cards_and_debts(
 
     cards_by_owner: dict[str, list[dict]] = {}
     cards_current_total = ZERO
+    cards_current_open_total = ZERO
+    cards_current_paid_total = ZERO
     cards_future_total = ZERO
 
     for item in items:
@@ -583,25 +591,32 @@ def build_cards_and_debts(
                     else item.default_amount
                 )
                 is_paid = bool(entry and entry.is_paid)
+            amt = quantize_money(amount)
+            open_amt = ZERO if is_paid else amt
             series.append(
                 {
                     'month': m,
                     'key': f'{m:%Y-%m}',
                     'label': format_month_short(m),
-                    'amount': quantize_money(amount),
+                    'amount': amt,
+                    'open_amount': open_amt,
                     'is_paid': is_paid,
                 }
             )
             if idx == 0:
-                cards_current_total += quantize_money(amount)
+                cards_current_total += amt
+                if is_paid:
+                    cards_current_paid_total += amt
+                else:
+                    cards_current_open_total += amt
             else:
-                cards_future_total += quantize_money(amount)
+                cards_future_total += open_amt
 
-        max_s = max((s['amount'] for s in series), default=ZERO)
+        max_s = max((s['open_amount'] for s in series), default=ZERO)
         for s in series:
             s['height_pct'] = (
-                max(10, int((s['amount'] / max_s) * 100))
-                if max_s > ZERO and s['amount'] > ZERO
+                max(10, int((s['open_amount'] / max_s) * 100))
+                if max_s > ZERO and s['open_amount'] > ZERO
                 else 4
             )
 
@@ -661,6 +676,8 @@ def build_cards_and_debts(
         'owner_filter': owner_param or 'all',
         'cards_by_owner': cards_by_owner,
         'cards_current_total': cards_current_total,
+        'cards_current_open_total': cards_current_open_total,
+        'cards_current_paid_total': cards_current_paid_total,
         'cards_future_total': cards_future_total,
         'cards_count': sum(len(v) for v in cards_by_owner.values()),
         'other_debts': other_debts,
