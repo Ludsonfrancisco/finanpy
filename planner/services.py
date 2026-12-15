@@ -4,7 +4,7 @@ All monetary arithmetic uses Decimal with explicit 0.01 rounding; floats are
 never used for money (only for visual bar percentages).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -122,6 +122,9 @@ class ResolvedRow:
     installment_total: int | None
     is_override: bool
     is_auto_calculated: bool
+    recurring_forecast_amount: Decimal = ZERO
+    recurring_forecast_count: int = 0
+    posted_card_amount: Decimal | None = None
 
     @property
     def installment_label(self) -> str:
@@ -363,10 +366,109 @@ def build_month_snapshot(
     top_debt_pct = breakdown[0]['pct'] if breakdown else 0
 
     # Cards summary for current month + next 4 months (mini-bars)
+    card_items = [i for i in filtered_items if i.debt_type == MonthlyPlanItem.CARD]
     card_rows = [r for r in expense_rows if r.item.debt_type == MonthlyPlanItem.CARD]
     cards_total = sum((r.amount for r in card_rows), ZERO)
     cards_open_total = sum((r.amount for r in card_rows if not r.is_paid), ZERO)
     cards_paid_total = sum((r.amount for r in card_rows if r.is_paid), ZERO)
+
+    open_card_ids = {r.item.id for r in card_rows if not r.is_paid}
+    card_recurring_forecasts = (
+        list(
+            CardStatementCharge.objects.filter(
+                household=household,
+                item_id__in=open_card_ids,
+                bill_month=target,
+                recurring_rule__isnull=False,
+                is_projected=True,
+            )
+            .select_related('item', 'item__financial_owner', 'recurring_rule')
+            .order_by('transaction_date', 'description', 'id')
+        )
+        if open_card_ids
+        else []
+    )
+    forecast_by_item: dict[int, Decimal] = {}
+    forecast_count_by_item: dict[int, int] = {}
+    for ch in card_recurring_forecasts:
+        forecast_by_item[ch.item_id] = forecast_by_item.get(ch.item_id, ZERO) + ch.amount
+        forecast_count_by_item[ch.item_id] = forecast_count_by_item.get(ch.item_id, 0) + 1
+
+    card_recurring_forecast_total = quantize_money(
+        sum((ch.amount for ch in card_recurring_forecasts), ZERO)
+    )
+    card_recurring_forecast_count = len(card_recurring_forecasts)
+
+    active_card_rules = (
+        list(
+            CardRecurringRule.objects.filter(
+                household=household,
+                item__in=card_items,
+                is_active=True,
+                is_dismissed=False,
+            ).select_related('item')
+        )
+        if card_items
+        else []
+    )
+    card_recurring_reconciled_count = 0
+    if active_card_rules:
+        posted_for_match = CardStatementCharge.objects.filter(
+            household=household,
+            item__in=card_items,
+            bill_month=target,
+            is_projected=False,
+            recurring_rule__isnull=True,
+            amount__gt=ZERO,
+        ).values_list('item_id', 'description')
+        posted_keys_by_item: dict[int, list[str]] = {}
+        for item_id, desc in posted_for_match:
+            posted_keys_by_item.setdefault(item_id, []).append(
+                normalize_merchant_key(desc)
+            )
+        for rule in active_card_rules:
+            if any(
+                pattern_matches_description(rule.match_pattern, key)
+                for key in posted_keys_by_item.get(rule.item_id, [])
+            ):
+                card_recurring_reconciled_count += 1
+
+    cards_included_forecast_total = ZERO
+    for r in card_rows:
+        if r.is_paid:
+            continue
+        f_amt = quantize_money(forecast_by_item.get(r.item.id, ZERO))
+        if f_amt > ZERO and r.item.pluggy_account_link_id is not None:
+            cards_included_forecast_total += min(f_amt, r.amount)
+    cards_included_forecast_total = quantize_money(cards_included_forecast_total)
+    cards_posted_open_total = quantize_money(
+        max(cards_open_total - cards_included_forecast_total, ZERO)
+    )
+
+    enriched_expenses: list[ResolvedRow] = []
+    for r in expense_rows:
+        if (
+            r.item.debt_type == MonthlyPlanItem.CARD
+            and not r.is_paid
+            and forecast_by_item.get(r.item.id, ZERO) > ZERO
+        ):
+            f_amt = quantize_money(forecast_by_item[r.item.id])
+            f_cnt = forecast_count_by_item[r.item.id]
+            posted_amt = (
+                quantize_money(max(r.amount - f_amt, ZERO))
+                if r.item.pluggy_account_link_id is not None
+                else None
+            )
+            r = replace(
+                r,
+                recurring_forecast_amount=f_amt,
+                recurring_forecast_count=f_cnt,
+                posted_card_amount=posted_amt,
+            )
+        enriched_expenses.append(r)
+    expense_rows = enriched_expenses
+    card_rows = [r for r in expense_rows if r.item.debt_type == MonthlyPlanItem.CARD]
+
     max_card_amount = max(
         (r.amount for r in card_rows if not r.is_paid), default=ZERO
     )
@@ -386,11 +488,13 @@ def build_month_snapshot(
                 'bar_pct': max(bar_pct, 8),
                 'owner_label': r.item.financial_owner.name,
                 'is_auto': r.item.pluggy_account_link_id is not None,
+                'forecast_amount': r.recurring_forecast_amount,
+                'forecast_count': r.recurring_forecast_count,
+                'posted_amount': r.posted_card_amount,
             }
         )
 
     card_future_series = []
-    card_items = [i for i in filtered_items if i.debt_type == MonthlyPlanItem.CARD]
     for m in card_future_months:
         _, m_exp, _ = resolve_month_rows(
             items=card_items,
@@ -468,8 +572,14 @@ def build_month_snapshot(
         'cards_total': cards_total,
         'cards_open_total': cards_open_total,
         'cards_paid_total': cards_paid_total,
+        'cards_posted_open_total': cards_posted_open_total,
         'cards_count': len(card_items),
         'open_cards': open_cards,
+        'card_recurring_forecasts': card_recurring_forecasts,
+        'card_recurring_forecast_total': card_recurring_forecast_total,
+        'card_recurring_forecast_count': card_recurring_forecast_count,
+        'card_recurring_reconciled_count': card_recurring_reconciled_count,
+        'card_recurring_rules_count': len(active_card_rules),
         'card_future_series': card_future_series,
         'chart_series': chart_series,
         'peak_month': peak_month,

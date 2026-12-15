@@ -1098,3 +1098,152 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         ).content.decode('utf-8')
         self.assertIn('120,00', html)
         self.assertIn('US$ 20,00', html)
+
+    def test_month_home_displays_pending_card_forecasts_and_decrements_when_debited(self):
+        CardRecurringRule.objects.create(
+            household=self.household,
+            item=self.card,
+            name='Anthropic Claude',
+            match_pattern='anthropic claude',
+            currency_code='BRL',
+            expected_amount=Decimal('110.00'),
+            expected_day=18,
+            is_active=True,
+        )
+        CardRecurringRule.objects.create(
+            household=self.household,
+            item=self.card,
+            name='Contabo',
+            match_pattern='contabo',
+            currency_code='USD',
+            foreign_amount=Decimal('5.40'),
+            expected_amount=Decimal('32.40'),
+            expected_day=29,
+            is_active=True,
+        )
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='jan-spot-home-1',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 14),
+            description='MERCADO CENTRAL',
+            category='Groceries',
+            amount=Decimal('200.00'),
+        )
+
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=self.card,
+            open_cycle_month=date(2027, 1, 1),
+            months_ahead=2,
+            sync_entry_totals=True,
+        )
+
+        snap = build_month_snapshot(household=self.household, month=date(2027, 1, 1))
+        self.assertEqual(snap['cards_open_total'], Decimal('342.40'))
+        self.assertEqual(snap['cards_posted_open_total'], Decimal('200.00'))
+        self.assertEqual(snap['card_recurring_forecast_total'], Decimal('142.40'))
+        self.assertEqual(snap['card_recurring_forecast_count'], 2)
+        self.assertEqual(snap['card_recurring_reconciled_count'], 0)
+        card_row = next(r for r in snap['expense_rows'] if r.item.id == self.card.pk)
+        self.assertEqual(card_row.recurring_forecast_amount, Decimal('142.40'))
+        self.assertEqual(card_row.recurring_forecast_count, 2)
+        self.assertEqual(card_row.posted_card_amount, Decimal('200.00'))
+
+        # Owner filter isolates forecasts to the selected titular
+        spouse_snap = build_month_snapshot(
+            household=self.household,
+            month=date(2027, 1, 1),
+            owner_param='spouse',
+        )
+        self.assertEqual(spouse_snap['card_recurring_forecast_total'], Decimal('0.00'))
+        self.assertEqual(spouse_snap['card_recurring_forecasts'], [])
+
+        self.client.force_login(self.user)
+        home_url = reverse('planner:month')
+        html = self.client.get(home_url, {'mes': '2027-01'}).content.decode('utf-8')
+        self.assertIn('Gastos previstos nos cartões (ainda não debitaram)', html)
+        self.assertIn('Anthropic Claude', html)
+        self.assertIn('Contabo', html)
+        self.assertIn('142,40', html)
+        self.assertIn('200,00', html)
+        self.assertIn('USD 5,40', html)
+        self.assertIn('Ainda não debitou', html)
+        self.assertNotRegex(html, r'(?i)\b(?:purple|violet)\b')
+
+        # 1st subscription debits -> leaves pending forecasts and enters posted bill
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='jan-claude-debited',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 18),
+            description='ANTHROPIC CLAUDE SUB',
+            category='Subscriptions',
+            amount=Decimal('112.00'),
+        )
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=self.card,
+            open_cycle_month=date(2027, 1, 1),
+            months_ahead=2,
+            sync_entry_totals=True,
+        )
+
+        snap_after_one = build_month_snapshot(
+            household=self.household, month=date(2027, 1, 1)
+        )
+        self.assertEqual(snap_after_one['card_recurring_forecast_total'], Decimal('32.40'))
+        self.assertEqual(snap_after_one['card_recurring_forecast_count'], 1)
+        self.assertEqual(snap_after_one['card_recurring_reconciled_count'], 1)
+        self.assertEqual(snap_after_one['cards_posted_open_total'], Decimal('312.00'))
+        self.assertEqual(snap_after_one['cards_open_total'], Decimal('344.40'))
+
+        html_after_one = self.client.get(home_url, {'mes': '2027-01'}).content.decode('utf-8')
+        self.assertIn('32,40', html_after_one)
+        self.assertIn('Contabo', html_after_one)
+        self.assertIn('1 já debitada', html_after_one)
+        self.assertNotIn('Anthropic Claude', html_after_one)
+
+        # 2nd subscription debits -> pending forecasts drop to R$ 0,00
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='jan-contabo-debited',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 29),
+            description='CONTABO PAYMENT',
+            category='Subscriptions',
+            amount=Decimal('31.43'),
+        )
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=self.card,
+            open_cycle_month=date(2027, 1, 1),
+            months_ahead=2,
+            sync_entry_totals=True,
+        )
+
+        snap_all_debited = build_month_snapshot(
+            household=self.household, month=date(2027, 1, 1)
+        )
+        self.assertEqual(snap_all_debited['card_recurring_forecast_total'], Decimal('0.00'))
+        self.assertEqual(snap_all_debited['card_recurring_forecast_count'], 0)
+        self.assertEqual(snap_all_debited['card_recurring_reconciled_count'], 2)
+        self.assertEqual(snap_all_debited['cards_posted_open_total'], Decimal('343.43'))
+        self.assertEqual(snap_all_debited['cards_open_total'], Decimal('343.43'))
+
+        html_all_debited = self.client.get(home_url, {'mes': '2027-01'}).content.decode('utf-8')
+        self.assertIn('Previsto pendente: R$ 0,00', html_all_debited)
+        self.assertIn('2 já debitadas', html_all_debited)
+
+        # Paying the bill clears open cards and hides the pending forecast section
+        MonthlyEntry.objects.filter(
+            household=self.household, item=self.card, month=date(2027, 1, 1)
+        ).update(is_paid=True)
+        paid_snap = build_month_snapshot(household=self.household, month=date(2027, 1, 1))
+        self.assertEqual(paid_snap['card_recurring_forecast_total'], Decimal('0.00'))
+        self.assertEqual(paid_snap['open_cards'], [])
+        html_paid = self.client.get(home_url, {'mes': '2027-01'}).content.decode('utf-8')
+        self.assertNotIn('Gastos previstos nos cartões (ainda não debitaram)', html_paid)

@@ -74,6 +74,12 @@
       {% endif %}
     </div>
     <div class="p-vval num"><span class="rs">R$</span><span data-kpi-cards-open>{{ cards_open_total|brl }}</span></div>
+    {% if card_recurring_forecast_total > 0 %}
+      <div class="p-vfoot p-vfoot-split num">
+        <span>Na fatura: <strong>R$ {{ cards_posted_open_total|brl }}</strong></span>
+        <span class="p-vfoot-forecast">Previsto: <strong>R$ {{ card_recurring_forecast_total|brl }}</strong></span>
+      </div>
+    {% endif %}
     <div class="p-mini-cols" aria-label="Projeção de faturas dos próximos 5 meses">
       {% for pt in card_future_series %}
         <div class="p-mc" title="{{ pt.label }}: R$ {{ pt.total|brl }}">
@@ -177,7 +183,7 @@
                 <span class="p-dk-mono">{{ card.abbr }}</span>
                 <div>
                   <div class="p-dk-name">{{ card.row.item.name }} ({{ card.owner_label }})</div>
-                  <div class="p-dk-meta">{{ card.row.due_label }}{% if card.is_auto %}, sincronizado{% endif %}{% if card.row.is_paid %}, pago{% endif %}</div>
+                  <div class="p-dk-meta">{{ card.row.due_label }}{% if card.is_auto %}, sincronizado{% endif %}{% if card.row.is_paid %}, pago{% endif %}{% if card.forecast_amount > 0 %} · inclui R$ {{ card.forecast_amount|brl }} previsto{% endif %}</div>
                 </div>
               </div>
               <div class="p-dk-val num"><span class="rs">R$</span>{{ card.row.amount|brl }}</div>
@@ -201,6 +207,78 @@
     {% endif %}
   </div>
 </section>
+
+<!-- Gastos previstos nos cartões -->
+{% if card_recurring_forecasts or card_recurring_reconciled_count > 0 and open_cards %}
+  <section class="p-panel p-forecast-panel {% if card_recurring_forecast_total == 0 %}is-clear{% endif %}" aria-label="Gastos previstos nos cartões">
+    <div class="p-phead" style="margin-bottom:{% if card_recurring_forecasts %}10px{% else %}0{% endif %};">
+      <div>
+        <h2 class="p-ptitle">Gastos previstos nos cartões (ainda não debitaram)</h2>
+        <p class="p-psub">
+          {% if card_recurring_forecasts %}
+            Assinaturas recorrentes que ainda não entraram na fatura deste mês. Quando debitarem, saem deste previsto e entram na fatura real sem duplicar.
+          {% else %}
+            Todas as {{ card_recurring_reconciled_count }} assinatura{{ card_recurring_reconciled_count|pluralize:"s" }} recorrente{{ card_recurring_reconciled_count|pluralize:"s" }} deste mês já debitaram na fatura real.
+          {% endif %}
+        </p>
+      </div>
+      <div class="p-forecast-head-meta num">
+        {% if card_recurring_reconciled_count > 0 %}
+          <span class="p-forecast-chip-ok">{{ card_recurring_reconciled_count }} já debitada{{ card_recurring_reconciled_count|pluralize:"s" }}</span>
+        {% endif %}
+        {% if card_recurring_forecast_total > 0 %}
+          <span class="p-forecast-chip-pending">Previsto pendente: R$ {{ card_recurring_forecast_total|brl }}</span>
+        {% else %}
+          <span class="p-forecast-chip-ok">Previsto pendente: R$ 0,00</span>
+        {% endif %}
+        <a href="{% url 'planner:card_expenses' %}?mes={{ month_key }}&tipo=recurring" class="p-btn-ghost">Gerenciar em Faturas</a>
+      </div>
+    </div>
+
+    {% if card_recurring_forecasts %}
+      <div class="p-table-wrap">
+        <table class="p-table">
+          <thead>
+            <tr>
+              <th style="width:94px;">Dia previsto</th>
+              <th>Gasto previsto</th>
+              <th>Cartão</th>
+              <th>Titular</th>
+              <th style="text-align:right;">Valor previsto</th>
+              <th style="width:92px; text-align:right;">Fatura</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for ch in card_recurring_forecasts %}
+              <tr>
+                <td class="num" style="color:var(--p-ink-muted);">Dia {{ ch.transaction_date|date:"d" }}</td>
+                <td>
+                  <strong>{{ ch.description }}</strong>
+                  <span class="p-stmt-rec" style="margin-left:6px;">Ainda não debitou</span>
+                  {% if ch.original_currency != 'BRL' and ch.original_amount %}
+                    <div class="p-row-sub num">{{ ch.original_currency }} {{ ch.original_amount|brl }} × R$ 6,00</div>
+                  {% endif %}
+                </td>
+                <td style="color:var(--p-ink-muted);">{{ ch.item.name }}</td>
+                <td style="color:var(--p-ink-muted);">{{ ch.item.financial_owner.name }}</td>
+                <td class="num" style="text-align:right; font-weight:700; color:var(--p-bronze-ink);">
+                  <span class="rs">R$</span>{{ ch.amount|brl }}
+                </td>
+                <td style="text-align:right; white-space:nowrap;">
+                  <button type="button"
+                          class="p-link-muted p-link-btn"
+                          data-open-statement-url="{% url 'planner:card_statement' item_id=ch.item_id month_key=month_key %}">
+                    Ver fatura
+                  </button>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endif %}
+  </section>
+{% endif %}
 
 <!-- Tabela de compromissos -->
 <section class="p-panel">
@@ -236,6 +314,7 @@
                 <button type="button"
                         class="p-chk-btn {% if r.is_paid %}is-paid{% endif %}"
                         data-toggle-paid-url="{% url 'planner:entry_toggle_paid' item_id=r.item.pk month_key=month_key %}?owner={{ owner_filter }}"
+                        {% if r.recurring_forecast_amount > 0 %}data-reload-on-toggle="1"{% endif %}
                         aria-pressed="{% if r.is_paid %}true{% else %}false{% endif %}"
                         aria-label="Marcar {{ r.item.name }} como pago">
                   {% if r.is_paid %}
@@ -248,6 +327,11 @@
                 <strong>{{ r.item.name }}</strong>
                 {% if r.item.notes %}
                   <span style="color:var(--p-ink-muted); font-size:12px;">({{ r.item.notes }})</span>
+                {% endif %}
+                {% if r.recurring_forecast_amount > 0 %}
+                  <div class="p-row-sub num">
+                    {% if r.posted_card_amount is not None %}Na fatura R$ {{ r.posted_card_amount|brl }} · {% endif %}<span class="p-row-sub-forecast">Previsto R$ {{ r.recurring_forecast_amount|brl }} ({{ r.recurring_forecast_count }})</span>
+                  </div>
                 {% endif %}
               </td>
               <td><span class="p-kind p-kind-{{ r.item.debt_type }}">{{ r.type_badge }}</span></td>

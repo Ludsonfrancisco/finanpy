@@ -1487,3 +1487,60 @@ select {
 .p-stmt-credit {
   color: var(--p-sage);
 }
+
+.p-vfoot-split {
+  margin-top: 6px;
+  font-size: 11.5px;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.p-vfoot-forecast {
+  color: var(--p-bronze-ink);
+}
+
+.p-forecast-panel {
+  border-left: 3px solid var(--p-bronze);
+}
+
+.p-forecast-panel.is-clear {
+  border-left-color: var(--p-sage);
+}
+
+.p-forecast-head-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.p-forecast-chip-pending {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--p-bronze-ink);
+  background: var(--p-bronze-soft);
+  padding: 5px 10px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+
+.p-forecast-chip-ok {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--p-sage);
+  background: var(--p-sage-soft);
+  padding: 5px 10px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+
+.p-row-sub {
+  font-size: 11.5px;
+  color: var(--p-ink-muted);
+  margin-top: 2px;
+}
+
+.p-row-sub-forecast {
+  color: var(--p-bronze-ink);
+  font-weight: 600;
+}
