@@ -28,6 +28,7 @@ from planner.models import MonthlyEntry, MonthlyPlanItem, add_months, normalize_
 VALID_PROFILES = {PluggyItem.PROFILE_SELF, PluggyItem.PROFILE_SPOUSE}
 CENT = Decimal('0.01')
 PAYMENT_TOLERANCE = Decimal('0.05')
+PAYMENT_KEYWORDS = ('pagamento', 'pagto', 'fatura', 'payment')
 
 KNOWN_BANKS = (
     ('nu pagamentos', 'Nubank'),
@@ -97,6 +98,8 @@ def sync_item_cards_to_planner(
     remote_item = client.item(item_id=item_id)
     accounts = list(client.accounts(item_id=item_id))
     bills_by_account = {}
+    transactions_by_account = {}
+    tx_fetcher = getattr(client, 'transactions', None)
     for entry in accounts:
         if entry.get('type') != 'CREDIT' or entry.get('subtype') != 'CREDIT_CARD':
             continue
@@ -108,6 +111,14 @@ def sync_item_cards_to_planner(
         except PluggyRequestError:
             bills = []
         bills_by_account[account_id] = list(bills or [])
+        if callable(tx_fetcher):
+            try:
+                txs = tx_fetcher(account_id=account_id)
+            except PluggyRequestError:
+                txs = []
+            transactions_by_account[account_id] = list(txs or [])
+        else:
+            transactions_by_account[account_id] = []
 
     if connection.vendor == 'sqlite':
         with _sqlite_household_lock(household.pk):
@@ -121,6 +132,7 @@ def sync_item_cards_to_planner(
                 remote_item=remote_item,
                 accounts=accounts,
                 bills_by_account=bills_by_account,
+                transactions_by_account=transactions_by_account,
             )
 
     return _write_item_cards_to_planner(
@@ -133,6 +145,7 @@ def sync_item_cards_to_planner(
         remote_item=remote_item,
         accounts=accounts,
         bills_by_account=bills_by_account,
+        transactions_by_account=transactions_by_account,
     )
 
 
@@ -148,6 +161,7 @@ def _write_item_cards_to_planner(
     remote_item,
     accounts,
     bills_by_account,
+    transactions_by_account,
 ) -> dict:
     links = link_item_accounts(
         household=household,
@@ -193,9 +207,21 @@ def _write_item_cards_to_planner(
         )
 
         bills = bills_by_account.get(entry.get('id'), [])
+        txs = transactions_by_account.get(entry.get('id'), [])
+        payment_amounts = _collect_bill_payment_amounts(bills)
+        txs_by_bill_id = {}
+        for tx in txs:
+            if not isinstance(tx, dict):
+                continue
+            bid = (tx.get('creditCardMetadata') or {}).get('billId')
+            if bid:
+                txs_by_bill_id.setdefault(bid, []).append(tx)
 
         bill_months = set()
         positive_bill_months = set()
+        latest_bill_due_date = None
+        latest_bill_month = None
+        latest_bill_id = None
 
         for bill in bills:
             if not isinstance(bill, dict):
@@ -206,12 +232,26 @@ def _write_item_cards_to_planner(
                 continue
 
             bill_month = normalize_month(bill_due_date)
+            if latest_bill_due_date is None or bill_due_date > latest_bill_due_date:
+                latest_bill_due_date = bill_due_date
+                latest_bill_month = bill_month
+                latest_bill_id = bill.get('id')
+
             if bill_month < plan_item.start_month:
                 plan_item.start_month = bill_month
                 plan_item.full_clean()
                 plan_item.save(update_fields=['start_month', 'updated_at'])
 
             bill_paid, paid_dt = _parse_bill_payment(bill, bill_total)
+            bill_id = bill.get('id')
+            if bill_total == Decimal('0.00') and bill_id in txs_by_bill_id:
+                recovered = _sum_non_payment_txs(
+                    txs_by_bill_id[bill_id], payment_amounts
+                )
+                if recovered > Decimal('0.00'):
+                    bill_total = recovered
+                    bill_paid = True
+
             _upsert_monthly_entry(
                 household=household,
                 plan_item=plan_item,
@@ -229,29 +269,42 @@ def _write_item_cards_to_planner(
         if balance is None:
             balance = Decimal('0.00')
 
-        if balance > Decimal('0.00'):
-            if (
-                due_date is not None
-                and ref_date > due_date
-                and target_month in bill_months
-            ):
-                next_month = add_months(target_month, 1)
-                if next_month not in positive_bill_months:
-                    _upsert_monthly_entry(
-                        household=household,
-                        plan_item=plan_item,
-                        month=next_month,
-                        amount=balance,
-                    )
-                    updated_entries.add((plan_item.pk, next_month))
-            elif target_month not in positive_bill_months:
+        if (
+            due_date is not None
+            and ref_date > due_date
+            and target_month in bill_months
+        ):
+            open_cycle_month = add_months(target_month, 1)
+        else:
+            open_cycle_month = target_month
+
+        future_schedule = _build_future_card_schedule(
+            txs=txs,
+            open_cycle_month=open_cycle_month,
+            latest_bill_month=latest_bill_month,
+            latest_bill_id=latest_bill_id,
+            payment_amounts=payment_amounts,
+            positive_bill_months=positive_bill_months,
+        )
+
+        if future_schedule:
+            for future_month, future_amount in sorted(future_schedule.items()):
                 _upsert_monthly_entry(
                     household=household,
                     plan_item=plan_item,
-                    month=target_month,
+                    month=future_month,
+                    amount=future_amount,
+                )
+                updated_entries.add((plan_item.pk, future_month))
+        elif balance > Decimal('0.00'):
+            if open_cycle_month not in positive_bill_months:
+                _upsert_monthly_entry(
+                    household=household,
+                    plan_item=plan_item,
+                    month=open_cycle_month,
                     amount=balance,
                 )
-                updated_entries.add((plan_item.pk, target_month))
+                updated_entries.add((plan_item.pk, open_cycle_month))
         elif target_month not in bill_months:
             _upsert_monthly_entry(
                 household=household,
@@ -472,6 +525,148 @@ def _parse_iso_datetime(value):
     if timezone.is_naive(parsed):
         return timezone.make_aware(parsed, timezone.get_current_timezone())
     return parsed
+
+
+def _exact_decimal(value) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return Decimal(str(value)).quantize(CENT)
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _parse_year_month(value) -> date | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if len(text) < 7 or text[4] != '-':
+        return None
+    try:
+        year = int(text[:4])
+        month = int(text[5:7])
+        return date(year, month, 1)
+    except ValueError:
+        return None
+
+
+def _collect_bill_payment_amounts(bills) -> set[Decimal]:
+    amounts = set()
+    for bill in bills or []:
+        if not isinstance(bill, dict):
+            continue
+        for payment in bill.get('payments') or []:
+            if not isinstance(payment, dict):
+                continue
+            amt = _exact_decimal(payment.get('amount'))
+            if amt is not None and amt > Decimal('0.00'):
+                amounts.add(abs(amt))
+    return amounts
+
+
+def _is_bill_payment_tx(tx: dict, payment_amounts: set[Decimal]) -> bool:
+    amt = _exact_decimal(tx.get('amount'))
+    if amt is None or amt >= Decimal('0.00'):
+        return False
+    category = (tx.get('category') or '').lower()
+    if 'payment' in category or 'pagamento' in category:
+        return True
+    description = (tx.get('description') or '').lower()
+    if any(keyword in description for keyword in PAYMENT_KEYWORDS):
+        return True
+    return any(abs(abs(amt) - pa) <= PAYMENT_TOLERANCE for pa in payment_amounts)
+
+
+def _sum_non_payment_txs(txs: list[dict], payment_amounts: set[Decimal]) -> Decimal:
+    total = Decimal('0.00')
+    for tx in txs:
+        if not isinstance(tx, dict):
+            continue
+        amt = _exact_decimal(tx.get('amount'))
+        if amt is None or _is_bill_payment_tx(tx, payment_amounts):
+            continue
+        total += amt
+    if total <= Decimal('0.00'):
+        return Decimal('0.00')
+    return total.quantize(CENT)
+
+
+def _build_future_card_schedule(
+    *,
+    txs: list[dict],
+    open_cycle_month: date,
+    latest_bill_month: date | None,
+    latest_bill_id: str | None,
+    payment_amounts: set[Decimal],
+    positive_bill_months: set[date],
+) -> dict[date, Decimal]:
+    by_month: dict[date, Decimal] = {}
+    for tx in txs:
+        if not isinstance(tx, dict):
+            continue
+        meta = tx.get('creditCardMetadata') or {}
+        fc_month = _parse_year_month(meta.get('billForecastDate'))
+        if (
+            fc_month is None
+            or fc_month < open_cycle_month
+            or fc_month in positive_bill_months
+        ):
+            continue
+        amt = _exact_decimal(tx.get('amount'))
+        if amt is None or _is_bill_payment_tx(tx, payment_amounts):
+            continue
+        by_month[fc_month] = by_month.get(fc_month, Decimal('0.00')) + amt
+
+    for month_key in list(by_month.keys()):
+        if by_month[month_key] < Decimal('0.00'):
+            by_month[month_key] = Decimal('0.00')
+
+    has_preemitted_future = any(
+        month_key > open_cycle_month and total > Decimal('0.00')
+        for month_key, total in by_month.items()
+    )
+
+    if not has_preemitted_future and latest_bill_month is not None:
+        for tx in txs:
+            if not isinstance(tx, dict):
+                continue
+            meta = tx.get('creditCardMetadata') or {}
+            if latest_bill_id:
+                if meta.get('billId') != latest_bill_id:
+                    continue
+            elif _parse_year_month(meta.get('billForecastDate')) != latest_bill_month:
+                continue
+
+            amt = _exact_decimal(tx.get('amount'))
+            if amt is None or amt <= Decimal('0.00'):
+                continue
+
+            inst_num = meta.get('installmentNumber')
+            inst_total = meta.get('totalInstallments')
+            if (
+                not isinstance(inst_num, int)
+                or isinstance(inst_num, bool)
+                or not isinstance(inst_total, int)
+                or isinstance(inst_total, bool)
+                or not (1 <= inst_num < inst_total <= 60)
+            ):
+                continue
+
+            for offset in range(1, inst_total - inst_num + 1):
+                proj_month = add_months(latest_bill_month, offset)
+                if (
+                    proj_month >= open_cycle_month
+                    and proj_month not in positive_bill_months
+                ):
+                    by_month[proj_month] = (
+                        by_month.get(proj_month, Decimal('0.00')) + amt
+                    )
+
+    return {
+        month_key: total.quantize(CENT)
+        for month_key, total in by_month.items()
+        if total > Decimal('0.00')
+    }
 
 
 def _exact_non_negative(value):

@@ -58,11 +58,13 @@ class FakeCardClient:
         *,
         accounts=None,
         bills_by_account=None,
+        transactions_by_account=None,
         bills_error=None,
         item=None,
     ):
         self._accounts = accounts or []
         self._bills_by_account = bills_by_account or {}
+        self._transactions_by_account = transactions_by_account or {}
         self._bills_error = bills_error
         self._item = item or {}
         self.bills_calls = []
@@ -83,6 +85,9 @@ class FakeCardClient:
         if self._bills_error is not None:
             raise self._bills_error
         return self._bills_by_account.get(account_id, [])
+
+    def transactions(self, *, account_id, since=None):
+        return self._transactions_by_account.get(account_id, [])
 
 
 def card_account(
@@ -960,6 +965,10 @@ class PluggySyncTransactionBoundaryTests(TransactionTestCase):
                     }
                 ]
 
+            def transactions(self, *, account_id, since=None):
+                observed_in_atomic.append(('transactions', connection.in_atomic_block))
+                return []
+
         client = RecordingClient()
         link_item_accounts(
             household=self.household,
@@ -985,5 +994,420 @@ class PluggySyncTransactionBoundaryTests(TransactionTestCase):
         self.assertEqual(accounts_calls, ['tx-boundary-sync'])
         self.assertEqual(
             observed_in_atomic,
-            [('item', False), ('accounts', False), ('bills', False)],
+            [
+                ('item', False),
+                ('accounts', False),
+                ('bills', False),
+                ('transactions', False),
+            ],
         )
+
+
+class PluggyCardMonthlyScheduleAndRecoveryTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='card-schedule@example.com',
+            password='pass-card-schedule',
+        )
+        self.household = ensure_household_for_user(self.user)
+        self.ref_dec14 = datetime.date(2026, 12, 14)
+
+    def test_preemitted_forecast_months_and_payment_exclusion(self):
+        nu_client = FakeCardClient(
+            accounts=[
+                checking_account('nu-chk', name='Nu Pagamentos'),
+                card_account(
+                    'nu-card',
+                    name='gold',
+                    balance=2803.64,
+                    balance_due_date='2026-12-11T00:00:00.000Z',
+                ),
+            ],
+            bills_by_account={
+                'nu-card': [
+                    {
+                        'id': 'nu-bill-dec',
+                        'dueDate': '2026-12-11T00:00:00.000Z',
+                        'totalAmount': 4647.73,
+                        'payments': [
+                            {
+                                'valueType': 'FULL_PAYMENT',
+                                'paymentDate': '2026-12-04T00:00:00.000Z',
+                                'amount': 4647.73,
+                            }
+                        ],
+                    }
+                ]
+            },
+            transactions_by_account={
+                'nu-card': [
+                    # Payment credit under 2027-01 must NOT reduce Jan purchases
+                    {
+                        'id': 'nu-pay-dec',
+                        'date': '2026-12-04T00:00:00.000Z',
+                        'amount': -4647.73,
+                        'category': 'Credit card payment',
+                        'description': 'Pagamento recebido',
+                        'creditCardMetadata': {'billForecastDate': '2027-01'},
+                    },
+                    {
+                        'id': 'nu-jan-1',
+                        'date': '2026-12-10T00:00:00.000Z',
+                        'amount': 1584.69,
+                        'description': 'Supermercado',
+                        'creditCardMetadata': {'billForecastDate': '2027-01'},
+                    },
+                    {
+                        'id': 'nu-jan-2',
+                        'date': '2026-12-12T00:00:00.000Z',
+                        'amount': 372.59,
+                        'description': 'Loja 1/6',
+                        'creditCardMetadata': {'billForecastDate': '2027-01'},
+                    },
+                    {
+                        'id': 'nu-fev-1',
+                        'date': '2027-01-12T00:00:00.000Z',
+                        'amount': 372.59,
+                        'description': 'Loja 2/6',
+                        'creditCardMetadata': {'billForecastDate': '2027-02'},
+                    },
+                    {
+                        'id': 'nu-mar-1',
+                        'date': '2027-02-12T00:00:00.000Z',
+                        'amount': 186.55,
+                        'description': 'Loja 3/6',
+                        'creditCardMetadata': {'billForecastDate': '2027-03'},
+                    },
+                    {
+                        'id': 'nu-jun-1',
+                        'date': '2027-05-12T00:00:00.000Z',
+                        'amount': 76.16,
+                        'description': 'Loja 6/6',
+                        'creditCardMetadata': {'billForecastDate': '2027-06'},
+                    },
+                ]
+            },
+        )
+        mp_client = FakeCardClient(
+            accounts=[
+                card_account(
+                    'mp-card',
+                    name='Mercado Pago',
+                    balance=1190.35,
+                    balance_due_date='2026-12-10T00:00:00.000Z',
+                )
+            ],
+            bills_by_account={
+                'mp-card': [
+                    {
+                        'id': 'mp-bill-dec',
+                        'dueDate': '2026-12-10T00:00:00.000Z',
+                        'totalAmount': 0,
+                        'payments': [],
+                    }
+                ]
+            },
+            transactions_by_account={
+                'mp-card': [
+                    {
+                        'id': 'mp-dec-1',
+                        'amount': 453.27,
+                        'creditCardMetadata': {'billId': 'mp-bill-dec'},
+                    },
+                    {
+                        'id': 'mp-jan-1',
+                        'amount': 375.44,
+                        'creditCardMetadata': {'billForecastDate': '2027-01'},
+                    },
+                    {
+                        'id': 'mp-fev-1',
+                        'amount': 246.19,
+                        'creditCardMetadata': {'billForecastDate': '2027-02'},
+                    },
+                    {
+                        'id': 'mp-jul-1',
+                        'amount': 24.91,
+                        'creditCardMetadata': {'billForecastDate': '2027-07'},
+                    },
+                ]
+            },
+        )
+
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=nu_client,
+            item_id='sched-nu',
+            reference_month=self.ref_dec14,
+        )
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=mp_client,
+            item_id='sched-mp',
+            reference_month=self.ref_dec14,
+        )
+
+        nu_item = MonthlyPlanItem.objects.get(
+            household=self.household, name='Cartão Nubank (gold)'
+        )
+        self.assertEqual(
+            MonthlyEntry.objects.get(item=nu_item, month=datetime.date(2027, 1, 1)).amount,
+            Decimal('1957.28'),
+        )
+        self.assertEqual(
+            MonthlyEntry.objects.get(item=nu_item, month=datetime.date(2027, 2, 1)).amount,
+            Decimal('372.59'),
+        )
+        self.assertEqual(
+            MonthlyEntry.objects.get(item=nu_item, month=datetime.date(2027, 3, 1)).amount,
+            Decimal('186.55'),
+        )
+        self.assertEqual(
+            MonthlyEntry.objects.get(item=nu_item, month=datetime.date(2027, 6, 1)).amount,
+            Decimal('76.16'),
+        )
+
+        mp_item = MonthlyPlanItem.objects.get(
+            household=self.household, name='Cartão Mercado Pago'
+        )
+        mp_dec = MonthlyEntry.objects.get(item=mp_item, month=datetime.date(2026, 12, 1))
+        self.assertEqual(mp_dec.amount, Decimal('453.27'))
+        self.assertTrue(mp_dec.is_paid)
+        self.assertEqual(
+            MonthlyEntry.objects.get(item=mp_item, month=datetime.date(2027, 1, 1)).amount,
+            Decimal('375.44'),
+        )
+        self.assertEqual(
+            MonthlyEntry.objects.get(item=mp_item, month=datetime.date(2027, 2, 1)).amount,
+            Decimal('246.19'),
+        )
+        self.assertEqual(
+            MonthlyEntry.objects.get(item=mp_item, month=datetime.date(2027, 7, 1)).amount,
+            Decimal('24.91'),
+        )
+
+    def test_inter_installment_projection_and_early_paid_bill_recovery(self):
+        inter_client = FakeCardClient(
+            accounts=[
+                checking_account('in-chk', name='BANCO INTER S.A.'),
+                card_account(
+                    'in-card',
+                    name='GOLD',
+                    balance=2464.74,
+                    balance_due_date='2026-12-12T00:00:00.000Z',
+                ),
+            ],
+            bills_by_account={
+                'in-card': [
+                    {
+                        'id': 'in-bill-dec',
+                        'dueDate': '2026-12-12T00:00:00.000Z',
+                        'totalAmount': -20.26,
+                        'payments': [],
+                    },
+                    {
+                        'id': 'in-bill-nov',
+                        'dueDate': '2026-11-12T00:00:00.000Z',
+                        'totalAmount': 3086.25,
+                        'payments': [
+                            {
+                                'valueType': 'OTHER_PAYMENT',
+                                'paymentDate': '2026-12-04T00:00:00.000Z',
+                                'amount': 963.85,
+                            },
+                            {
+                                'valueType': 'FULL_PAYMENT',
+                                'paymentDate': '2026-11-12T00:00:00.000Z',
+                                'amount': 3086.25,
+                            },
+                        ],
+                    },
+                ]
+            },
+            transactions_by_account={
+                'in-card': [
+                    # Dec bill debits (1277.96) + refunds (-216.93, -143.47) -> 917.56
+                    {
+                        'id': 'in-dec-inst-1',
+                        'amount': 103.70,
+                        'description': 'Compra A 1/10',
+                        'creditCardMetadata': {
+                            'billId': 'in-bill-dec',
+                            'billForecastDate': '2026-12',
+                            'installmentNumber': 1,
+                            'totalInstallments': 10,
+                        },
+                    },
+                    {
+                        'id': 'in-dec-inst-2',
+                        'amount': 105.80,
+                        'description': 'Compra B 1/6',
+                        'creditCardMetadata': {
+                            'billId': 'in-bill-dec',
+                            'billForecastDate': '2026-12',
+                            'installmentNumber': 1,
+                            'totalInstallments': 6,
+                        },
+                    },
+                    {
+                        'id': 'in-dec-spot',
+                        'amount': 1068.46,
+                        'description': 'Avista',
+                        'creditCardMetadata': {
+                            'billId': 'in-bill-dec',
+                            'billForecastDate': '2026-12',
+                        },
+                    },
+                    {
+                        'id': 'in-dec-refund-1',
+                        'amount': -216.93,
+                        'category': 'Pharmacy',
+                        'description': 'Estorno farmacia',
+                        'creditCardMetadata': {'billId': 'in-bill-dec'},
+                    },
+                    {
+                        'id': 'in-dec-refund-2',
+                        'amount': -143.47,
+                        'category': 'Pharmacy',
+                        'description': 'Estorno farmacia 2',
+                        'creditCardMetadata': {'billId': 'in-bill-dec'},
+                    },
+                    # Bill payments in in-bill-dec must be excluded from recovered total
+                    {
+                        'id': 'in-dec-pay-1',
+                        'amount': -963.85,
+                        'category': 'Shopping',
+                        'description': 'Pagamento parcial',
+                        'creditCardMetadata': {'billId': 'in-bill-dec'},
+                    },
+                    {
+                        'id': 'in-dec-pay-2',
+                        'amount': -3086.25,
+                        'category': 'Shopping',
+                        'description': 'Fatura anterior',
+                        'creditCardMetadata': {'billId': 'in-bill-dec'},
+                    },
+                    # New Jan 2027 transactions (net +23.99 after -20.26 adjustment)
+                    {
+                        'id': 'in-jan-1',
+                        'amount': 44.25,
+                        'description': 'Streaming',
+                        'creditCardMetadata': {'billForecastDate': '2027-01'},
+                    },
+                    {
+                        'id': 'in-jan-adj',
+                        'amount': -20.26,
+                        'category': 'Income',
+                        'description': 'Ajuste a credito',
+                        'creditCardMetadata': {'billForecastDate': '2027-01'},
+                    },
+                ]
+            },
+        )
+        itau_client = FakeCardClient(
+            accounts=[
+                card_account(
+                    'it-card',
+                    name='Itaú Click Múltiplo MC Plat',
+                    balance=0,
+                    balance_due_date='2026-12-10T00:00:00.000Z',
+                )
+            ],
+            bills_by_account={
+                'it-card': [
+                    {
+                        'id': 'it-bill-dec',
+                        'dueDate': '2026-12-10T00:00:00.000Z',
+                        'totalAmount': 0,
+                        'payments': [],
+                    },
+                    {
+                        'id': 'it-bill-nov',
+                        'dueDate': '2026-11-10T00:00:00.000Z',
+                        'totalAmount': 36.65,
+                        'payments': [
+                            {
+                                'valueType': 'OTHER_PAYMENT',
+                                'paymentDate': '2026-11-08T00:00:00.000Z',
+                                'amount': 36.65,
+                            }
+                        ],
+                    },
+                ]
+            },
+            transactions_by_account={
+                'it-card': [
+                    # Only payment credit -> Dez stays 0.00
+                    {
+                        'id': 'it-dec-pay',
+                        'amount': -36.65,
+                        'category': 'Transfers',
+                        'description': 'PAGAMENTO',
+                        'creditCardMetadata': {'billId': 'it-bill-dec'},
+                    }
+                ]
+            },
+        )
+
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=inter_client,
+            item_id='sched-inter',
+            reference_month=self.ref_dec14,
+        )
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=itau_client,
+            item_id='sched-itau',
+            reference_month=self.ref_dec14,
+        )
+
+        inter_item = MonthlyPlanItem.objects.get(
+            household=self.household, name='Cartão Inter (GOLD)'
+        )
+        inter_dec = MonthlyEntry.objects.get(
+            item=inter_item, month=datetime.date(2026, 12, 1)
+        )
+        self.assertEqual(inter_dec.amount, Decimal('917.56'))
+        self.assertTrue(inter_dec.is_paid)
+
+        # Jan = 23.99 (2027-01 net) + 103.70 + 105.80 = 233.49
+        self.assertEqual(
+            MonthlyEntry.objects.get(item=inter_item, month=datetime.date(2027, 1, 1)).amount,
+            Decimal('233.49'),
+        )
+        # Fev..Mai = 103.70 + 105.80 = 209.50
+        self.assertEqual(
+            MonthlyEntry.objects.get(item=inter_item, month=datetime.date(2027, 2, 1)).amount,
+            Decimal('209.50'),
+        )
+        self.assertEqual(
+            MonthlyEntry.objects.get(item=inter_item, month=datetime.date(2027, 5, 1)).amount,
+            Decimal('209.50'),
+        )
+        # Jun..Set = 103.70
+        self.assertEqual(
+            MonthlyEntry.objects.get(item=inter_item, month=datetime.date(2027, 6, 1)).amount,
+            Decimal('103.70'),
+        )
+        self.assertEqual(
+            MonthlyEntry.objects.get(item=inter_item, month=datetime.date(2027, 9, 1)).amount,
+            Decimal('103.70'),
+        )
+        self.assertFalse(
+            MonthlyEntry.objects.filter(
+                item=inter_item, month=datetime.date(2027, 10, 1)
+            ).exists()
+        )
+
+        itau_item = MonthlyPlanItem.objects.get(
+            household=self.household, name='Cartão Itaú Click Múltiplo MC Plat'
+        )
+        itau_dec = MonthlyEntry.objects.get(
+            item=itau_item, month=datetime.date(2026, 12, 1)
+        )
+        self.assertEqual(itau_dec.amount, Decimal('0.00'))
+        self.assertTrue(itau_dec.is_paid)
