@@ -381,8 +381,17 @@
       <h2 class="p-ptitle">Entradas de {{ month_label|lower }}</h2>
       <p class="p-psub">Salários e rendas extras que alimentam a sobra e as regras percentuais automáticas</p>
     </div>
-    <div class="num" style="font-size:13.5px; font-weight:700; color:var(--p-sage);">
-      Total: R$ {{ income_total|brl }}
+    <div style="display:flex; flex-wrap:wrap; align-items:center; gap:12px;">
+      <div class="num" style="font-size:13.5px; font-weight:700; color:var(--p-sage);">
+        Total: R$ {{ income_total|brl }}
+      </div>
+      <button type="button"
+              class="p-btn-primary"
+              data-open-modal="new-item-modal"
+              data-preset-direction="income">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Nova entrada</span>
+      </button>
     </div>
   </div>
   {% if income_rows %}
@@ -440,7 +449,14 @@
     </div>
   {% else %}
     <div class="chart-empty">
-      Nenhuma entrada cadastrada em {{ month_label }}. Cadastre o salário e projetos extras em <strong>Novo lançamento</strong>.
+      <p style="margin-bottom:12px;">Nenhuma entrada cadastrada em {{ month_label }}. Cadastre o salário e rendas extras para calcular a sobra do mês.</p>
+      <button type="button"
+              class="p-btn-primary"
+              data-open-modal="new-item-modal"
+              data-preset-direction="income">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Lançar entrada</span>
+      </button>
     </div>
   {% endif %}
 </section>

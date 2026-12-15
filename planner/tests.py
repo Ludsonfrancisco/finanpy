@@ -288,6 +288,9 @@ class PlannerViewsTest(TestCase):
                 self.assertIn('Cartões e dívidas', html)
                 self.assertIn('Conexões', html)
                 self.assertNotRegex(html, r'(?i)\b(?:purple|violet)\b')
+                if route == 'planner:month':
+                    self.assertIn('data-preset-direction="income"', html)
+                    self.assertIn('Nova entrada', html)
                 if route == 'planner:connections':
                     self.assertIn('data-sync-form', html)
 

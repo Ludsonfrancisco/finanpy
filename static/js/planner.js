@@ -7,9 +7,24 @@
   }
 
   // Modal controls
-  function openModal(id) {
+  function openModal(id, opener) {
     var el = document.getElementById(id);
     if (!el) return;
+    if (id === 'new-item-modal') {
+      var preset = opener ? opener.getAttribute('data-preset-direction') : null;
+      var form = el.querySelector('form[data-plan-item-form]');
+      var dir = form ? form.querySelector('select[name="direction"]') : null;
+      var titleEl = document.getElementById('new-item-title');
+      if (dir) {
+        dir.value = preset === 'income' ? 'income' : 'expense';
+        syncPlanForm(form);
+      }
+      if (titleEl) {
+        titleEl.textContent = preset === 'income'
+          ? 'Nova entrada no plano'
+          : 'Novo lançamento no plano';
+      }
+    }
     el.classList.add('is-open');
     var first = el.querySelector('input[type="text"], input[name="name"]');
     if (first) first.focus();
@@ -25,7 +40,7 @@
     var opener = ev.target.closest('[data-open-modal]');
     if (opener) {
       ev.preventDefault();
-      openModal(opener.getAttribute('data-open-modal'));
+      openModal(opener.getAttribute('data-open-modal'), opener);
       return;
     }
     if (ev.target.closest('[data-close-modal]') || ev.target.classList.contains('p-modal-backdrop')) {
