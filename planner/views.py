@@ -106,6 +106,7 @@ class PlannerBaseMixin(LoginRequiredMixin, HouseholdContextMixin):
             for item in pluggy_items
             if item.last_synced_at is not None
         ]
+        latest_sync = max(synced_dates) if synced_dates else None
         return {
             'active_tab': self.active_tab,
             'owners': owners,
@@ -115,11 +116,41 @@ class PlannerBaseMixin(LoginRequiredMixin, HouseholdContextMixin):
             ),
             'pluggy_items_count': len(pluggy_items),
             'pluggy_card_links_count': pluggy_card_links,
-            'pluggy_last_synced_at': max(synced_dates) if synced_dates else None,
+            'pluggy_last_synced_at': latest_sync,
+            'pluggy_last_synced_iso': latest_sync.isoformat() if latest_sync else '',
+            'pluggy_last_synced_label': (
+                timezone.localtime(latest_sync).strftime('%d/%m às %Hh%M')
+                if latest_sync
+                else ''
+            ),
             'current_month_key': f'{current_month:%Y-%m}',
             'planner_css_v': _static_asset_version('css/planner.css'),
             'planner_js_v': _static_asset_version('js/planner.js'),
         }
+
+
+class PlannerSyncStatusView(PlannerBaseMixin, View):
+    """Lightweight JSON endpoint for live header webhook sync notifications."""
+
+    def get(self, request):
+        pluggy_items = list(PluggyItem.objects.filter(household=self.household))
+        synced_dates = [
+            item.last_synced_at
+            for item in pluggy_items
+            if item.last_synced_at is not None
+        ]
+        latest_sync = max(synced_dates) if synced_dates else None
+        return JsonResponse(
+            {
+                'last_synced_at': latest_sync.isoformat() if latest_sync else None,
+                'last_synced_label': (
+                    timezone.localtime(latest_sync).strftime('%d/%m às %Hh%M')
+                    if latest_sync
+                    else ''
+                ),
+                'items_count': len(pluggy_items),
+            }
+        )
 
 
 class PlannerMonthView(PlannerBaseMixin, TemplateView):
@@ -154,6 +185,7 @@ class PlannerProjectionView(PlannerBaseMixin, TemplateView):
             start_month=start_month,
             months_count=months_count,
             owner_param=self.get_owner_param(),
+            current_month=current_month,
         )
         context.update(matrix)
         return context
@@ -549,6 +581,43 @@ class CardRecurringDeleteView(PlannerBaseMixin, View):
             )
         else:
             messages.success(request, f'"{rule_name}" excluída das projeções.')
+        return redirect(f"{reverse('planner:card_expenses')}{query}#novo-previsto")
+
+
+class CardRecurringSkipMonthView(PlannerBaseMixin, View):
+    def post(self, request, rule_id):
+        rule = get_object_or_404(
+            CardRecurringRule.objects.select_related('item'),
+            pk=rule_id,
+            household=self.household,
+        )
+        target_month = parse_month_param(request.POST.get('mes'))
+        month_key = f'{target_month:%Y-%m}'
+        month_label = format_month_label(target_month)
+        card_param = (request.POST.get('cartao') or '').strip()
+        query = _card_recurring_query(month_key, card_param)
+
+        now_skipped = rule.toggle_skip_month(target_month)
+        open_cycle = min(determine_open_cycle_month(rule.item), target_month)
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=rule.item,
+            open_cycle_month=open_cycle,
+            months_ahead=12,
+            sync_entry_totals=True,
+        )
+
+        if now_skipped:
+            messages.success(
+                request,
+                f'"{rule.name}" retirado só de {month_label}. '
+                'Os próximos meses seguem mantidos.',
+            )
+        else:
+            messages.success(
+                request,
+                f'"{rule.name}" restaurado em {month_label}.',
+            )
         return redirect(f"{reverse('planner:card_expenses')}{query}#novo-previsto")
 
 

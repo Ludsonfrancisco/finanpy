@@ -1918,3 +1918,278 @@ class CardRecurringAndExpensesDetailTest(TestCase):
             self.assertIn(f'id="{pop_id}"', html)
             self.assertIn(f'data-popover-target="{pop_id}"', html)
         self.assertNotRegex(html, r'(?i)\b(?:purple|violet)\b')
+
+    def test_projection_cockpit_metrics_current_month_and_popovers(self):
+        MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=self.owner_self,
+            name='Salário Mensal',
+            direction=MonthlyPlanItem.INCOME,
+            debt_type=MonthlyPlanItem.INCOME_FIXED,
+            due_day=5,
+            default_amount=Decimal('5000.00'),
+            start_month=date(2026, 9, 1),
+        )
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=self.card,
+            month=date(2027, 1, 1),
+            amount=Decimal('6500.00'),
+            is_paid=False,
+        )
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=self.card,
+            month=date(2027, 2, 1),
+            amount=Decimal('2000.00'),
+            is_paid=False,
+        )
+
+        # 6-month window highlights Jan/27 (index 0), NOT hardcoded index 2
+        m6 = build_projection_matrix(
+            household=self.household,
+            start_month=date(2027, 1, 1),
+            months_count=6,
+            current_month=date(2027, 1, 1),
+        )
+        self.assertEqual(m6['current_col_index'], 0)
+        self.assertTrue(m6['month_headers'][0]['is_current'])
+        self.assertFalse(m6['month_headers'][2]['is_current'])
+        self.assertEqual(m6['window_incomes_total'], Decimal('30000.00'))
+        self.assertEqual(m6['window_expenses_total'], Decimal('8500.00'))
+        self.assertEqual(m6['window_net_total'], Decimal('21500.00'))
+        self.assertEqual(m6['peak_month']['key'], '2027-01')
+        self.assertEqual(m6['turnaround_month']['key'], '2027-02')
+        self.assertEqual(m6['positive_months_count'], 5)
+        self.assertEqual(m6['negative_months_count'], 1)
+
+        # 12-month window highlights current_month accurately
+        m12 = build_projection_matrix(
+            household=self.household,
+            start_month=date(2027, 1, 1),
+            months_count=12,
+            current_month=date(2027, 1, 1),
+        )
+        self.assertEqual(m12['current_col_index'], 0)
+        self.assertTrue(m12['chart_series'][0]['is_current'])
+        self.assertFalse(m12['chart_series'][2]['is_current'])
+
+        # 8-month view renders all executive sections & popovers
+        self.client.force_login(self.user)
+        resp = self.client.get(reverse('planner:projection'), {'mes': '2027-01'})
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode('utf-8')
+        for label in (
+            'Saldo acumulado (8 meses)',
+            'Curva de entradas e saídas',
+            'Saldo mês a mês',
+            'Grade mensal de compromissos',
+            'Grade mensal de entradas',
+        ):
+            self.assertIn(label, html)
+        for pop_id in (
+            'pop-p-net',
+            'pop-p-relief',
+            'pop-p-pulse',
+            'pop-p-chart',
+            'pop-p-ladder',
+            'pop-p-matrix',
+            'pop-p-incomes',
+        ):
+            self.assertIn(f'id="{pop_id}"', html)
+            self.assertIn(f'data-popover-target="{pop_id}"', html)
+        self.assertNotRegex(html, r'(?i)\b(?:purple|violet)\b')
+
+        # Empty household handles zero items safely
+        other_user = User.objects.create_user(
+            email='vazio@example.com',
+            password='strong-password-123',
+        )
+        empty_hh = ensure_household_for_user(other_user)
+        empty_m = build_projection_matrix(
+            household=empty_hh,
+            start_month=date(2027, 1, 1),
+            months_count=8,
+            current_month=date(2027, 1, 1),
+        )
+        self.assertEqual(empty_m['window_incomes_total'], Decimal('0.00'))
+        self.assertEqual(empty_m['window_expense_pct'], 0)
+        self.assertEqual(empty_m['peak_drop_pct'], 0)
+        self.assertIsNone(empty_m['turnaround_month'])
+
+    def test_sync_status_endpoint_and_month_header_alert_and_projection_cue(self):
+        from datetime import datetime
+        from datetime import timezone as dt_tz
+
+        other_user = User.objects.create_user(
+            email='outro-sync@example.com',
+            password='strong-password-123',
+        )
+        other_hh = ensure_household_for_user(other_user)
+        sync_ts = datetime(2026, 12, 19, 17, 30, 0, tzinfo=dt_tz.utc)
+        PluggyItem.objects.create(
+            household=self.household,
+            item_id='hh-self-item-1',
+            connector_id=200,
+            connector_name='MeuPluggy',
+            status='UPDATED',
+            last_synced_at=sync_ts,
+        )
+        PluggyItem.objects.create(
+            household=other_hh,
+            item_id='hh-other-item-1',
+            connector_id=200,
+            connector_name='MeuPluggy',
+            status='UPDATED',
+            last_synced_at=datetime(2026, 12, 20, 12, 0, 0, tzinfo=dt_tz.utc),
+        )
+
+        self.client.force_login(self.user)
+        expected_count = PluggyItem.objects.filter(household=self.household).count()
+        resp = self.client.get(reverse('planner:sync_status'))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data['items_count'], expected_count)
+        self.assertEqual(data['last_synced_at'], sync_ts.isoformat())
+        self.assertIn('às', data['last_synced_label'])
+
+        # Pending recurring forecast shows minimalist "Projeção +R$" cue and escaped "às"
+        rule = CardRecurringRule.objects.create(
+            household=self.household,
+            item=self.card,
+            name='Anthropic Claude',
+            match_pattern='anthropic claude',
+            expected_amount=Decimal('110.00'),
+            expected_day=18,
+        )
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=self.card,
+            open_cycle_month=date(2027, 1, 1),
+            months_ahead=3,
+            sync_entry_totals=False,
+        )
+        self.assertTrue(rule.pk)
+        home_html = self.client.get(
+            reverse('planner:month'), {'mes': '2027-01'}
+        ).content.decode('utf-8')
+        self.assertIn('id="lar-sync-alert"', home_html)
+        self.assertIn('Projeção +R$ 110,00', home_html)
+        self.assertRegex(home_html, r'em 19/12 às \d{2}h\d{2}')
+        self.assertNotRegex(home_html, r'às\d{4}h')
+
+    def test_recurring_rules_month_scoped_and_skip_single_month(self):
+        other_user = User.objects.create_user(
+            email='outro-skip@example.com',
+            password='strong-password-123',
+        )
+        ensure_household_for_user(other_user)
+
+        monthly_sub = CardRecurringRule.objects.create(
+            household=self.household,
+            item=self.card,
+            name='Claude Sub',
+            match_pattern='claude sub',
+            expected_amount=Decimal('110.00'),
+            expected_day=18,
+        )
+        future_purchase = CardRecurringRule.objects.create(
+            household=self.household,
+            item=self.card,
+            name='Entrada do Carro',
+            match_pattern='entrada do carro',
+            expected_amount=Decimal('223.00'),
+            expected_day=6,
+            start_month=date(2027, 2, 1),
+            total_installments=10,
+        )
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=self.card,
+            open_cycle_month=date(2027, 1, 1),
+            months_ahead=4,
+            sync_entry_totals=False,
+        )
+
+        # Jan/27 excludes future_purchase from main list and monthly total
+        jan_detail = build_card_expenses_detail(
+            household=self.household, month=date(2027, 1, 1)
+        )
+        self.assertEqual([r['rule'].pk for r in jan_detail['recurring_rules']], [monthly_sub.pk])
+        self.assertEqual(
+            [r['rule'].pk for r in jan_detail['scheduled_future_rules']],
+            [future_purchase.pk],
+        )
+        self.assertEqual(jan_detail['recurring_active_monthly_total'], Decimal('110.00'))
+
+        # Feb/27 includes both rules in main list and monthly total
+        feb_detail = build_card_expenses_detail(
+            household=self.household, month=date(2027, 2, 1)
+        )
+        self.assertEqual(
+            {r['rule'].pk for r in feb_detail['recurring_rules']},
+            {monthly_sub.pk, future_purchase.pk},
+        )
+        self.assertEqual(feb_detail['scheduled_future_rules'], [])
+        self.assertEqual(feb_detail['recurring_active_monthly_total'], Decimal('333.00'))
+
+        skip_url = reverse(
+            'planner:card_recurring_skip_month', kwargs={'rule_id': monthly_sub.pk}
+        )
+        # Cross-household POST is blocked with 404
+        self.client.force_login(other_user)
+        self.assertEqual(
+            self.client.post(skip_url, {'mes': '2027-01'}).status_code, 404
+        )
+
+        # Owner skips only Jan/27 -> Jan removed, Feb & Mar preserved
+        self.client.force_login(self.user)
+        resp = self.client.post(skip_url, {'mes': '2027-01', 'cartao': self.card.pk})
+        self.assertEqual(resp.status_code, 302)
+        monthly_sub.refresh_from_db()
+        self.assertEqual(monthly_sub.skipped_months, ['2027-01'])
+        self.assertFalse(
+            CardStatementCharge.objects.filter(
+                recurring_rule=monthly_sub, bill_month=date(2027, 1, 1)
+            ).exists()
+        )
+        self.assertTrue(
+            CardStatementCharge.objects.filter(
+                recurring_rule=monthly_sub, bill_month=date(2027, 2, 1)
+            ).exists()
+        )
+        self.assertTrue(
+            CardStatementCharge.objects.filter(
+                recurring_rule=monthly_sub, bill_month=date(2027, 3, 1)
+            ).exists()
+        )
+
+        # Re-reconciling must NOT resurrect skipped Jan/27
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=self.card,
+            open_cycle_month=date(2027, 1, 1),
+            months_ahead=4,
+            sync_entry_totals=False,
+        )
+        self.assertFalse(
+            CardStatementCharge.objects.filter(
+                recurring_rule=monthly_sub, bill_month=date(2027, 1, 1)
+            ).exists()
+        )
+        jan_html = self.client.get(
+            reverse('planner:card_expenses'), {'mes': '2027-01'}
+        ).content.decode('utf-8')
+        self.assertIn('Retirado deste mês', jan_html)
+        self.assertIn('Agendados para próximos meses (1)', jan_html)
+
+        # Posting again restores Jan/27 cleanly
+        self.client.post(skip_url, {'mes': '2027-01', 'cartao': self.card.pk})
+        monthly_sub.refresh_from_db()
+        self.assertEqual(monthly_sub.skipped_months, [])
+        self.assertTrue(
+            CardStatementCharge.objects.filter(
+                recurring_rule=monthly_sub, bill_month=date(2027, 1, 1)
+            ).exists()
+        )

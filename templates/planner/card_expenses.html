@@ -426,13 +426,13 @@
           <div><span>Regras ativas</span><strong>{{ recurring_rules_active_count }}</strong></div>
           <div class="fx-formula-total"><span>Soma mensal</span><strong>R$ {{ recurring_active_monthly_total|brl }}</strong></div>
         </div>
-        <p class="fx-popover-note"><strong>Pausar</strong> silencia a regra sem deixar a detecção automática recriar. <strong>Excluir</strong> apaga a regra e as projeções dela.</p>
+        <p class="fx-popover-note"><strong>Retirar só deste mês</strong> remove a projeção apenas deste mês mantendo os seguintes. <strong>Pausar</strong> silencia a regra inteira sem deixar a detecção automática recriar. <strong>Excluir</strong> apaga a regra e as projeções dela.</p>
       </div>
 
       {% if recurring_rules %}
         <div class="fx-sub-list">
           {% for row in recurring_rules %}
-            <div class="fx-sub-row{% if row.month_status == 'paused' %} is-paused{% endif %}">
+            <div class="fx-sub-row{% if row.month_status == 'paused' or row.month_status == 'skipped' %} is-paused{% endif %}">
               <span class="fx-sub-badge" title="{{ row.rule.item.name }}">{{ row.card_abbr }}</span>
               <div class="fx-sub-info">
                 <div class="fx-sub-title-line">
@@ -453,6 +453,23 @@
                 {% endif %}
               </div>
               <div class="fx-sub-actions">
+                {% if row.can_skip_month %}
+                  <form method="post" action="{% url 'planner:card_recurring_skip_month' rule_id=row.rule.pk %}" style="display:contents;">
+                    {% csrf_token %}
+                    <input type="hidden" name="mes" value="{{ month_key }}">
+                    {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
+                    <button type="submit" class="fx-icon-btn"
+                            title="{% if row.is_skipped_month %}Restaurar neste mês{% else %}Retirar só deste mês{% endif %}">
+                      {% if row.is_skipped_month %}
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                        <span class="sr-only">Restaurar neste mês</span>
+                      {% else %}
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="2.5"/><path d="M8 2.5v4M16 2.5v4M9 13h6"/></svg>
+                        <span class="sr-only">Retirar só deste mês</span>
+                      {% endif %}
+                    </button>
+                  </form>
+                {% endif %}
                 <a href="{% url 'planner:card_recurring_edit' rule_id=row.rule.pk %}?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}"
                    class="fx-icon-btn"
                    title="Editar">
@@ -490,11 +507,63 @@
         </div>
       {% else %}
         <div class="fx-panel-empty">
-          <p>Nenhuma assinatura ou compra prevista cadastrada ainda.</p>
+          <p>Nenhuma assinatura ou compra prevista entra em {{ month_label|lower }}.</p>
           {% if card_items %}
             <button type="button" class="fx-btn-soft" style="margin-top:10px;" data-open-modal="new-recurring-modal">+ Adicionar previsto</button>
           {% endif %}
         </div>
+      {% endif %}
+
+      {% if scheduled_future_rules %}
+        <details class="fx-future-rules">
+          <summary>
+            <span>Agendados para próximos meses ({{ scheduled_future_rules|length }})</span>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </summary>
+          <div class="fx-sub-list">
+            {% for row in scheduled_future_rules %}
+              <div class="fx-sub-row">
+                <span class="fx-sub-badge" title="{{ row.rule.item.name }}">{{ row.card_abbr }}</span>
+                <div class="fx-sub-info">
+                  <div class="fx-sub-title-line">
+                    <strong class="fx-sub-name" title="{{ row.rule.name }}">{{ row.rule.name }}</strong>
+                    {% if row.rule.total_installments %}
+                      <span class="fx-sub-inst num">{{ row.rule.total_installments }}x</span>
+                    {% endif %}
+                  </div>
+                  <div class="fx-sub-meta">
+                    <span>Dia {{ row.rule.expected_day|stringformat:"02d" }}</span>
+                    <span class="fx-sub-status fx-sub-status-scheduled">{{ row.month_status_label }}</span>
+                  </div>
+                </div>
+                <div class="fx-sub-val num">
+                  <strong>R$ {{ row.rule.expected_amount|brl }}</strong>
+                  {% if row.rule.currency_code == 'USD' and row.rule.foreign_amount %}
+                    <span class="fx-sub-fx">US$ {{ row.rule.foreign_amount|brl }}</span>
+                  {% endif %}
+                </div>
+                <div class="fx-sub-actions">
+                  <a href="{% url 'planner:card_recurring_edit' rule_id=row.rule.pk %}?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}"
+                     class="fx-icon-btn"
+                     title="Editar">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                    <span class="sr-only">Editar</span>
+                  </a>
+                  <form method="post" action="{% url 'planner:card_recurring_delete' rule_id=row.rule.pk %}" style="display:contents;"
+                        onsubmit="return confirm('Excluir {{ row.rule.name|escapejs }} das projeções?');">
+                    {% csrf_token %}
+                    <input type="hidden" name="mes" value="{{ month_key }}">
+                    {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
+                    <button type="submit" class="fx-icon-btn fx-icon-btn-danger" title="Excluir">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+                      <span class="sr-only">Excluir</span>
+                    </button>
+                  </form>
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        </details>
       {% endif %}
     </section>
   </aside>

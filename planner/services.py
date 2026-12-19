@@ -669,10 +669,16 @@ def build_projection_matrix(
     start_month: date,
     months_count: int = 8,
     owner_param: str | None = None,
+    current_month: date | None = None,
 ) -> dict:
     """Build multi-month spreadsheet matrix (Projeção screen)."""
     start = normalize_month(start_month)
     months = [add_months(start, idx) for idx in range(months_count)]
+    current_ref = (
+        normalize_month(current_month)
+        if current_month
+        else (add_months(start, 2) if months_count == 8 else start)
+    )
     owner = resolve_owner(household, owner_param)
     all_items = list(_base_items_qs(household, None))
     filtered_items = (
@@ -739,6 +745,8 @@ def build_projection_matrix(
             'key': f'{m:%Y-%m}',
             'label': format_month_short(m),
             'year': m.year,
+            'short_year': f'{m.year % 100:02d}',
+            'is_current': m == current_ref,
         }
         for m in months
     ]
@@ -751,13 +759,135 @@ def build_projection_matrix(
             'income': totals_incomes[idx],
             'expenses': totals_expenses[idx],
             'surplus': totals_surplus[idx],
-            'is_current': idx == 2,
+            'is_current': m == current_ref,
         }
         for idx, m in enumerate(months)
     ]
 
+    window_incomes_total = quantize_money(sum(totals_incomes, ZERO))
+    window_expenses_total = quantize_money(sum(totals_expenses, ZERO))
+    window_net_total = quantize_money(window_incomes_total - window_expenses_total)
+    window_forecasts_total = quantize_money(
+        sum((forecasts_by_month[m] for m in months), ZERO)
+    )
+    month_denom = Decimal(len(months)) if months else Decimal('1')
+    avg_monthly_income = (
+        quantize_money(window_incomes_total / month_denom) if months else ZERO
+    )
+    avg_monthly_expense = (
+        quantize_money(window_expenses_total / month_denom) if months else ZERO
+    )
+
+    if window_incomes_total > ZERO:
+        window_expense_pct = min(
+            100,
+            int(
+                (window_expenses_total / window_incomes_total * 100).quantize(
+                    Decimal('1'), rounding=ROUND_HALF_UP
+                )
+            ),
+        )
+        window_surplus_pct = (
+            max(0, 100 - window_expense_pct) if window_net_total > ZERO else 0
+        )
+    else:
+        window_expense_pct = 100 if window_expenses_total > ZERO else 0
+        window_surplus_pct = 0
+
+    peak_month = max(chart_series, key=lambda s: s['expenses'], default=None)
+    last_month = chart_series[-1] if chart_series else None
+    if peak_month and last_month and peak_month['expenses'] > last_month['expenses']:
+        peak_drop_amount = quantize_money(
+            peak_month['expenses'] - last_month['expenses']
+        )
+    else:
+        peak_drop_amount = ZERO
+
+    if peak_month and peak_month['expenses'] > ZERO and peak_drop_amount > ZERO:
+        peak_drop_pct = int(
+            (peak_drop_amount / peak_month['expenses'] * 100).quantize(
+                Decimal('1'), rounding=ROUND_HALF_UP
+            )
+        )
+    else:
+        peak_drop_pct = 0
+
+    if peak_month and last_month and peak_month['expenses'] > ZERO:
+        last_vs_peak_pct = min(
+            100,
+            int(
+                (last_month['expenses'] / peak_month['expenses'] * 100).quantize(
+                    Decimal('1'), rounding=ROUND_HALF_UP
+                )
+            ),
+        )
+    else:
+        last_vs_peak_pct = 0
+
+    positive_months_count = sum(1 for s in chart_series if s['surplus'] >= ZERO)
+    negative_months_count = len(chart_series) - positive_months_count
+
+    turnaround_month = next(
+        (
+            s
+            for s in chart_series
+            if s['month'] >= current_ref
+            and s['surplus'] >= ZERO
+            and s['expenses'] > ZERO
+        ),
+        None,
+    )
+    if turnaround_month is None:
+        turnaround_month = next(
+            (s for s in chart_series if s['surplus'] >= ZERO and s['expenses'] > ZERO),
+            None,
+        )
+
+    max_abs_surplus = max((abs(s['surplus']) for s in chart_series), default=ZERO)
+    surplus_ladder = []
+    for idx, s in enumerate(chart_series):
+        if s['surplus'] != ZERO and max_abs_surplus > ZERO:
+            bar_pct = max(
+                12,
+                min(
+                    100,
+                    int(
+                        (abs(s['surplus']) / max_abs_surplus * 100).quantize(
+                            Decimal('1'), rounding=ROUND_HALF_UP
+                        )
+                    ),
+                ),
+            )
+        else:
+            bar_pct = 4
+        surplus_ladder.append(
+            {
+                'key': s['key'],
+                'label': s['label'],
+                'short_year': f'{s["month"].year % 100:02d}',
+                'income': s['income'],
+                'expenses': s['expenses'],
+                'surplus': s['surplus'],
+                'is_positive': s['surplus'] >= ZERO,
+                'is_current': s['is_current'],
+                'bar_pct': bar_pct,
+                'col_index': idx,
+            }
+        )
+
+    window_span_label = (
+        f'{month_headers[0]["label"]}/{month_headers[0]["short_year"]}'
+        f' → {month_headers[-1]["label"]}/{month_headers[-1]["short_year"]}'
+        if month_headers
+        else ''
+    )
+
+    current_col_index = months.index(current_ref) if current_ref in months else -1
+
     return {
         'start_month': start,
+        'current_ref_month': current_ref,
+        'current_col_index': current_col_index,
         'months_count': months_count,
         'owner_filter': owner_param or 'all',
         'month_headers': month_headers,
@@ -771,6 +901,24 @@ def build_projection_matrix(
         'totals_incomes': totals_incomes,
         'totals_surplus': totals_surplus,
         'chart_series': chart_series,
+        'window_incomes_total': window_incomes_total,
+        'window_expenses_total': window_expenses_total,
+        'window_net_total': window_net_total,
+        'window_forecasts_total': window_forecasts_total,
+        'avg_monthly_income': avg_monthly_income,
+        'avg_monthly_expense': avg_monthly_expense,
+        'window_expense_pct': window_expense_pct,
+        'window_surplus_pct': window_surplus_pct,
+        'peak_month': peak_month,
+        'last_month': last_month,
+        'peak_drop_amount': peak_drop_amount,
+        'peak_drop_pct': peak_drop_pct,
+        'last_vs_peak_pct': last_vs_peak_pct,
+        'positive_months_count': positive_months_count,
+        'negative_months_count': negative_months_count,
+        'turnaround_month': turnaround_month,
+        'surplus_ladder': surplus_ladder,
+        'window_span_label': window_span_label,
     }
 
 
@@ -1448,24 +1596,37 @@ def build_card_expenses_detail(
         rules_qs = rules_qs.filter(item=selected_card)
 
     recurring_rules = []
+    scheduled_future_rules = []
     for rule in rules_qs.order_by('-is_active', 'is_dismissed', 'item_id', 'name'):
+        if rule.start_month and target < rule.start_month:
+            scheduled_future_rules.append(
+                {
+                    'rule': rule,
+                    'month_status': 'scheduled',
+                    'month_status_label': (
+                        f'Começa em {format_month_short(rule.start_month)}/'
+                        f'{str(rule.start_month.year)[2:]}'
+                    ),
+                    'card_abbr': _bank_abbr(rule.item.name),
+                    'card_short': _short_card_name(rule.item.name),
+                }
+            )
+            continue
+        if rule.end_month and target > rule.end_month:
+            continue
+
         item_posted_keys = posted_keys_by_item.get(rule.item_id, [])
         debited_now = any(
             pattern_matches_description(rule.match_pattern, desc_key)
             for desc_key in item_posted_keys
         )
+        skipped_now = rule.is_skipped_for(target)
         if not rule.is_active or rule.is_dismissed:
             month_status = 'paused'
             month_status_label = 'Pausada'
-        elif rule.start_month and target < rule.start_month:
-            month_status = 'scheduled'
-            month_status_label = (
-                f'Começa em {format_month_short(rule.start_month)}/'
-                f'{str(rule.start_month.year)[2:]}'
-            )
-        elif rule.end_month and target > rule.end_month:
-            month_status = 'finished'
-            month_status_label = 'Encerrada'
+        elif skipped_now:
+            month_status = 'skipped'
+            month_status_label = 'Retirado deste mês'
         elif debited_now:
             month_status = 'posted'
             month_status_label = 'Já na fatura'
@@ -1484,6 +1645,12 @@ def build_card_expenses_detail(
                 'rule': rule,
                 'month_status': month_status,
                 'month_status_label': month_status_label,
+                'is_skipped_month': skipped_now,
+                'can_skip_month': (
+                    rule.is_active
+                    and not rule.is_dismissed
+                    and month_status in {'forecast', 'pending', 'skipped'}
+                ),
                 'card_abbr': _bank_abbr(rule.item.name),
                 'card_short': _short_card_name(rule.item.name),
             }
@@ -1494,7 +1661,9 @@ def build_card_expenses_detail(
             (
                 r['rule'].expected_amount
                 for r in recurring_rules
-                if r['rule'].is_active and not r['rule'].is_dismissed
+                if r['rule'].is_active
+                and not r['rule'].is_dismissed
+                and not r['is_skipped_month']
             ),
             ZERO,
         )
@@ -1540,8 +1709,13 @@ def build_card_expenses_detail(
         'extra_categories_bar_pct': extra_categories_bar_pct,
         'donut_segments': donut_segments,
         'recurring_rules': recurring_rules,
+        'scheduled_future_rules': scheduled_future_rules,
         'recurring_rules_active_count': sum(
-            1 for r in recurring_rules if r['rule'].is_active and not r['rule'].is_dismissed
+            1
+            for r in recurring_rules
+            if r['rule'].is_active
+            and not r['rule'].is_dismissed
+            and not r['is_skipped_month']
         ),
         'recurring_active_monthly_total': recurring_active_monthly_total,
     }

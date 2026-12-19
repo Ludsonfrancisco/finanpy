@@ -67,7 +67,7 @@ def projection_chart_svg(series: list[dict], width: int = 840, height: int = 212
         )
 
     scale_max = max_val * 1.14
-    pad_l, pad_r, pad_t, pad_b = 44, 18, 28, 30
+    pad_l, pad_r, pad_t, pad_b = 44, 18, 36, 30
     usable_w = width - pad_l - pad_r
     usable_h = height - pad_t - pad_b
     baseline_y = pad_t + usable_h
@@ -165,9 +165,9 @@ def projection_chart_svg(series: list[dict], width: int = 840, height: int = 212
         )
 
     if turn_idx is not None and turn_idx < len(inc_pts):
-        tx, ty = inc_pts[turn_idx]
+        tx, _ = inc_pts[turn_idx]
         bx = max(pad_l, min(tx - 66, width - pad_r - 134))
-        by = max(2.0, min(ty, exp_pts[turn_idx][1]) - 30)
+        by = 4.0
         m_lbl = series[turn_idx]['label']
         parts.append(
             f'<g transform="translate({bx:.1f}, {by:.1f})">'

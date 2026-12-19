@@ -20,6 +20,11 @@ urlpatterns = [
         name='card_recurring_toggle',
     ),
     path(
+        'faturas/recorrentes/<int:rule_id>/dispensar-mes/',
+        views.CardRecurringSkipMonthView.as_view(),
+        name='card_recurring_skip_month',
+    ),
+    path(
         'faturas/recorrentes/<int:rule_id>/editar/',
         views.CardRecurringUpdateView.as_view(),
         name='card_recurring_edit',
@@ -34,6 +39,11 @@ urlpatterns = [
         'conexoes/sincronizar-cartoes/',
         views.PlannerSyncCardsView.as_view(),
         name='sync_cards',
+    ),
+    path(
+        'conexoes/sync-status/',
+        views.PlannerSyncStatusView.as_view(),
+        name='sync_status',
     ),
     path(
         'conexoes/vincular-itens/',

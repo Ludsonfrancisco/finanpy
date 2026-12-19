@@ -340,6 +340,7 @@ class CardRecurringRule(models.Model):
     auto_detected = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
     is_dismissed = models.BooleanField(default=False)
+    skipped_months = models.JSONField(default=list, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -366,6 +367,23 @@ class CardRecurringRule(models.Model):
         if self.start_month and self.total_installments:
             return add_months(self.start_month, self.total_installments - 1)
         return None
+
+    def is_skipped_for(self, month: date) -> bool:
+        key = f'{normalize_month(month):%Y-%m}'
+        return key in (self.skipped_months or [])
+
+    def toggle_skip_month(self, month: date) -> bool:
+        key = f'{normalize_month(month):%Y-%m}'
+        current = set(self.skipped_months or [])
+        if key in current:
+            current.remove(key)
+            now_skipped = False
+        else:
+            current.add(key)
+            now_skipped = True
+        self.skipped_months = sorted(current)
+        self.save(update_fields=['skipped_months', 'updated_at'])
+        return now_skipped
 
     @staticmethod
     def normalize_pattern(text: str | None) -> str:
@@ -397,6 +415,18 @@ class CardRecurringRule(models.Model):
             errors['expected_day'] = 'Dia previsto deve ficar entre 1 e 31.'
         if self.start_month:
             self.start_month = normalize_month(self.start_month)
+        raw_skipped = self.skipped_months or []
+        if not isinstance(raw_skipped, list):
+            errors['skipped_months'] = 'Meses dispensados devem ser uma lista.'
+        else:
+            cleaned_skipped = sorted(
+                {
+                    str(item).strip()
+                    for item in raw_skipped
+                    if re.fullmatch(r'\d{4}-\d{2}', str(item).strip())
+                }
+            )
+            self.skipped_months = cleaned_skipped
         if self.total_installments is not None:
             if not (1 <= self.total_installments <= 60):
                 errors['total_installments'] = (

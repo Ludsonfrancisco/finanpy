@@ -6,15 +6,18 @@
 {% block content %}
 <section class="p-context">
   <div class="p-context-left">
-    <h1 class="p-page-title">Projeção dos próximos meses</h1>
+    <h1 class="p-page-title">Projeção financeira</h1>
+    {% if window_span_label %}
+      <span class="px-span-pill num">{{ window_span_label }}</span>
+    {% endif %}
   </div>
   <div class="p-context-right">
-    <nav class="p-seg" aria-label="Janela de meses">
+    <nav class="fx-seg" aria-label="Janela de meses">
       <a href="?mes={{ current_month_key }}&meses=6&owner={{ owner_filter }}" class="{% if months_count == 6 %}is-on{% endif %}">6 meses</a>
       <a href="?mes={{ current_month_key }}&meses=8&owner={{ owner_filter }}" class="{% if months_count == 8 %}is-on{% endif %}">8 meses</a>
       <a href="?mes={{ current_month_key }}&meses=12&owner={{ owner_filter }}" class="{% if months_count == 12 %}is-on{% endif %}">12 meses</a>
     </nav>
-    <nav class="p-seg" aria-label="Filtrar por titular">
+    <nav class="fx-seg" aria-label="Filtrar por titular">
       <a href="?mes={{ current_month_key }}&meses={{ months_count }}&owner=all" class="{% if owner_filter == 'all' %}is-on{% endif %}">Todos</a>
       <a href="?mes={{ current_month_key }}&meses={{ months_count }}&owner=self" class="{% if owner_filter == 'self' %}is-on{% endif %}">Eu</a>
       <a href="?mes={{ current_month_key }}&meses={{ months_count }}&owner=spouse" class="{% if owner_filter == 'spouse' %}is-on{% endif %}">Esposa</a>
@@ -23,105 +26,381 @@
   </div>
 </section>
 
-<section class="p-panel">
-  <div class="p-phead">
-    <div>
-      <h2 class="p-ptitle">Curva de entradas e saídas</h2>
-      <p class="p-psub">Clique em qualquer célula da tabela abaixo para ajustar o valor previsto daquele mês</p>
+<!-- Obsidian Graphite Hero Command Strip -->
+<section class="mx-command px-command" aria-label="Resumo executivo da projeção">
+  <!-- Zone 1: Saldo acumulado na janela -->
+  <div class="mx-cmd-zone fx-pop-anchor">
+    <div class="fx-cmd-eyebrow">
+      <span class="fx-eyebrow-inline">
+        <span>Saldo acumulado ({{ months_count }} meses)</span>
+        <button type="button" class="fx-info-btn fx-info-btn-dark" data-popover-target="pop-p-net" aria-expanded="false" aria-controls="pop-p-net" aria-label="Como o saldo acumulado é calculado">?</button>
+      </span>
+      {% if window_net_total >= 0 %}
+        <span class="p-pill-ok">No azul</span>
+      {% else %}
+        <span class="p-pill-warn">No vermelho</span>
+      {% endif %}
     </div>
-    <div class="p-leg-row">
-      <span><i style="background:var(--p-sage);"></i>Entradas</span>
-      <span><i style="background:var(--p-terracotta);"></i>Saídas</span>
-      <span><i style="background:var(--p-bronze);"></i>Tendência</span>
+    <div id="pop-p-net" class="fx-popover fx-popover-left" role="dialog" aria-label="Como calculamos o saldo acumulado" hidden>
+      <div class="fx-popover-head">
+        <strong>Como calculamos o saldo acumulado</strong>
+        <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+      </div>
+      <div class="fx-popover-formula num">
+        <div><span>Entradas na janela</span><strong>R$ {{ window_incomes_total|brl }}</strong></div>
+        <div><span>− Saídas na janela</span><strong>R$ {{ window_expenses_total|brl }}</strong></div>
+        <div class="fx-formula-total"><span>Saldo acumulado</span><strong>{% if window_net_total > 0 %}+ {% elif window_net_total < 0 %}- {% endif %}R$ {{ window_net_total|brl|cut:"-" }}</strong></div>
+      </div>
+      <p class="fx-popover-note">Soma todos os meses da janela selecionada ({{ window_span_label }}), já incluindo R$ {{ window_forecasts_total|brl }} em assinaturas e compras previstas nos cartões.</p>
+    </div>
+    <div class="mx-cmd-value num{% if window_net_total >= 0 %} is-sage{% else %} is-warn{% endif %}">
+      <span class="rs">{% if window_net_total > 0 %}+ {% elif window_net_total < 0 %}- {% endif %}R$</span>{{ window_net_total|brl|cut:"-" }}
+    </div>
+    <div>
+      <div class="mx-cash-bar" role="img" aria-label="Proporção entre saídas e sobra acumulada na janela">
+        {% if window_expense_pct > 0 %}
+          <span class="mx-cash-exp" style="width:{{ window_expense_pct }}%;"></span>
+        {% endif %}
+        {% if window_surplus_pct > 0 %}
+          <span class="mx-cash-sur" style="width:{{ window_surplus_pct }}%;"></span>
+        {% endif %}
+      </div>
+      <div class="mx-cmd-foot num">
+        <span>Entradas <strong>R$ {{ window_incomes_total|brl }}</strong></span>
+        <span>Saídas <strong>R$ {{ window_expenses_total|brl }}</strong></span>
+      </div>
     </div>
   </div>
-  {% projection_chart_svg chart_series %}
+
+  <!-- Zone 2: Curva de saídas (pico -> fim) -->
+  <div class="mx-cmd-zone mx-cmd-div fx-pop-anchor">
+    <div class="fx-cmd-eyebrow">
+      <span class="fx-eyebrow-inline">
+        <span>Curva de saídas (pico &rarr; fim)</span>
+        <button type="button" class="fx-info-btn fx-info-btn-dark" data-popover-target="pop-p-relief" aria-expanded="false" aria-controls="pop-p-relief" aria-label="Como a curva de alívio é calculada">?</button>
+      </span>
+      {% if peak_drop_pct > 0 and last_month %}
+        <span class="px-cmd-drop num">&minus;{{ peak_drop_pct }}% até {{ last_month.label }}</span>
+      {% else %}
+        <span class="mx-cmd-subtle num">Média R$ {{ avg_monthly_expense|brl }}</span>
+      {% endif %}
+    </div>
+    <div id="pop-p-relief" class="fx-popover fx-popover-center" role="dialog" aria-label="Como calculamos o alívio mensal" hidden>
+      <div class="fx-popover-head">
+        <strong>Alívio do pico até o fim</strong>
+        <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+      </div>
+      <div class="fx-popover-formula num">
+        {% if peak_month and last_month %}
+          <div><span>Pico ({{ peak_month.label }})</span><strong>R$ {{ peak_month.expenses|brl }}</strong></div>
+          <div><span>− Fim ({{ last_month.label }})</span><strong>R$ {{ last_month.expenses|brl }}</strong></div>
+          <div class="fx-formula-total"><span>Alívio mensal</span><strong>R$ {{ peak_drop_amount|brl }}</strong></div>
+        {% else %}
+          <div><span>Média mensal de saídas</span><strong>R$ {{ avg_monthly_expense|brl }}</strong></div>
+        {% endif %}
+      </div>
+      <p class="fx-popover-note">Mostra quanto as saídas mensais aliviam quando parcelas e faturas mais pesadas se encerram. Média da janela: <strong>R$ {{ avg_monthly_expense|brl }}/mês</strong>.</p>
+    </div>
+    <div class="mx-cmd-value num{% if peak_drop_amount > 0 %} is-sage{% endif %}">
+      {% if peak_drop_amount > 0 %}
+        <span class="rs">&minus; R$</span>{{ peak_drop_amount|brl }}<span class="px-cmd-unit">/mês</span>
+      {% else %}
+        <span class="rs">R$</span>{{ avg_monthly_expense|brl }}<span class="px-cmd-unit">/mês</span>
+      {% endif %}
+    </div>
+    <div>
+      <div class="px-relief-bar" role="img" aria-label="Carga de saídas no final da janela comparada ao mês de pico">
+        <i style="width:{{ last_vs_peak_pct }}%;"></i>
+      </div>
+      <div class="mx-cmd-foot num">
+        {% if peak_month %}
+          <span>Pico: <strong>{{ peak_month.label }} (R$ {{ peak_month.expenses|brl }})</strong></span>
+        {% else %}
+          <span>Pico: <strong>R$ 0,00</strong></span>
+        {% endif %}
+        {% if last_month %}
+          <span>Fim: <strong>{{ last_month.label }} (R$ {{ last_month.expenses|brl }})</strong></span>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Zone 3: Ritmo dos meses -->
+  <div class="mx-cmd-zone mx-cmd-div fx-pop-anchor">
+    <div class="fx-cmd-eyebrow">
+      <span class="fx-eyebrow-inline">
+        <span>Ritmo dos meses</span>
+        <button type="button" class="fx-info-btn fx-info-btn-dark" data-popover-target="pop-p-pulse" aria-expanded="false" aria-controls="pop-p-pulse" aria-label="Como o ritmo dos meses é calculado">?</button>
+      </span>
+      <span class="mx-cmd-pct num">{{ positive_months_count }}/{{ months_count }} no azul</span>
+    </div>
+    <div id="pop-p-pulse" class="fx-popover fx-popover-right" role="dialog" aria-label="Ritmo dos meses na janela" hidden>
+      <div class="fx-popover-head">
+        <strong>Ritmo dos meses</strong>
+        <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+      </div>
+      <div class="fx-popover-formula num">
+        <div><span>Meses no azul</span><strong>{{ positive_months_count }}</strong></div>
+        <div><span>Meses no vermelho</span><strong>{{ negative_months_count }}</strong></div>
+        <div class="fx-formula-total">
+          <span>Primeira virada</span>
+          <strong>{% if turnaround_month %}{{ turnaround_month.label }}{% else %}Sem virada{% endif %}</strong>
+        </div>
+      </div>
+      <p class="fx-popover-note">Verde indica mês com sobra e coral indica déficit. Clique em qualquer barra para destacar o mês correspondente na grade abaixo.</p>
+    </div>
+    <div class="mx-cards-top num">
+      {% if turnaround_month %}
+        <div class="px-turnaround-line">
+          <span>Virada em <strong>{{ turnaround_month.label }}</strong></span>
+          <span class="px-turnaround-chip">+ R$ {{ turnaround_month.surplus|brl }}</span>
+        </div>
+      {% else %}
+        <div class="px-turnaround-line is-muted">
+          <span>Sem virada na janela</span>
+        </div>
+      {% endif %}
+    </div>
+    <div class="px-pulse-cols" style="--px-cols:{{ months_count }};" aria-label="Saldo mensal resumido por barra">
+      {% for pt in surplus_ladder %}
+        <button type="button"
+                class="px-pulse-col {% if pt.is_current %}is-current{% endif %}"
+                data-highlight-col="{{ pt.col_index }}"
+                title="{{ pt.label }}/{{ pt.short_year }}: {{ pt.surplus|brl_signed }}"
+                aria-label="Destacar {{ pt.label }} de {{ pt.short_year }}: {{ pt.surplus|brl_signed }}">
+          <span class="px-pulse-track">
+            <i class="{% if pt.is_positive %}is-pos{% else %}is-neg{% endif %}" style="height:{{ pt.bar_pct }}%;"></i>
+          </span>
+          <span class="px-pulse-lbl">{{ pt.label }}</span>
+        </button>
+      {% endfor %}
+    </div>
+  </div>
 </section>
 
-<section class="p-panel">
-  <div class="p-phead">
-    <div>
-      <h2 class="p-ptitle">Grade mensal de compromissos</h2>
-      <p class="p-psub">Células em verde indicam pagamento confirmado</p>
+<!-- Executive Insights Bento Row -->
+<section class="px-insights-bento">
+  <!-- LEFT: Dual Smooth Area Chart -->
+  <section class="fx-panel mx-chart-panel fx-pop-anchor" aria-label="Curva de entradas e saídas">
+    <header class="fx-panel-head">
+      <div>
+        <h2 class="fx-panel-title">
+          <span>Curva de entradas e saídas</span>
+          <button type="button" class="fx-info-btn" data-popover-target="pop-p-chart" aria-expanded="false" aria-controls="pop-p-chart" aria-label="Como a curva é calculada">?</button>
+        </h2>
+        <p class="fx-panel-sub">Passe o mouse para detalhar ou clique em um mês para abrir</p>
+      </div>
+      <div class="p-leg-row">
+        <span><i class="mx-dot-sage"></i>Entradas</span>
+        <span><i class="mx-dot-terracotta"></i>Saídas</span>
+      </div>
+    </header>
+    <div id="pop-p-chart" class="fx-popover fx-popover-left fx-popover-light" role="dialog" aria-label="Como a curva é calculada" hidden>
+      <div class="fx-popover-head">
+        <strong>Curva de entradas e saídas</strong>
+        <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+      </div>
+      <p class="fx-popover-note">Compara todas as entradas previstas com as saídas mensais (cartões, contas fixas, parcelas, empréstimos e assinaturas previstas ainda não debitadas).</p>
+      <p class="fx-popover-note">A faixa pontilhada indica o mês selecionado. Clique em qualquer ponto para abrir a visão completa daquele mês.</p>
     </div>
-  </div>
+
+    <div class="mx-chart-wrap" id="mx-chart-wrap">
+      {% projection_chart_svg chart_series 1080 184 %}
+      <div id="mx-chart-tooltip" class="mx-chart-tooltip num" hidden></div>
+    </div>
+
+    <footer class="mx-chart-foot num">
+      <div class="mx-cf-item">
+        <span class="mx-cf-lbl">Média de entradas</span>
+        <strong class="mx-cf-val is-sage">R$ {{ avg_monthly_income|brl }}</strong>
+      </div>
+      <div class="mx-cf-item">
+        <span class="mx-cf-lbl">Média de saídas</span>
+        <strong class="mx-cf-val is-warn">R$ {{ avg_monthly_expense|brl }}</strong>
+      </div>
+      <div class="mx-cf-item">
+        <span class="mx-cf-lbl">Previsto nos cartões</span>
+        <strong class="mx-cf-val mx-txt-bronze">R$ {{ window_forecasts_total|brl }}</strong>
+      </div>
+    </footer>
+  </section>
+
+  <!-- RIGHT: Saldo mês a mês Ladder -->
+  <section class="fx-panel px-ladder-panel fx-pop-anchor" aria-label="Saldo mês a mês">
+    <header class="fx-panel-head">
+      <div>
+        <h2 class="fx-panel-title">
+          <span>Saldo mês a mês</span>
+          <button type="button" class="fx-info-btn" data-popover-target="pop-p-ladder" aria-expanded="false" aria-controls="pop-p-ladder" aria-label="Como o saldo mês a mês funciona">?</button>
+        </h2>
+        <p class="fx-panel-sub">Clique em um mês para destacar na grade</p>
+      </div>
+    </header>
+    <div id="pop-p-ladder" class="fx-popover fx-popover-right fx-popover-light" role="dialog" aria-label="Saldo mês a mês" hidden>
+      <div class="fx-popover-head">
+        <strong>Saldo mês a mês</strong>
+        <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+      </div>
+      <p class="fx-popover-note">Cada linha exibe <strong>Entradas − Saídas</strong> do mês com barra proporcional ao maior resultado absoluto da janela.</p>
+      <p class="fx-popover-note">Clique na linha para destacar a coluna nas grades abaixo, ou na seta à direita para abrir aquele mês.</p>
+    </div>
+
+    <div class="px-ladder-list" id="px-ladder-list">
+      {% for pt in surplus_ladder %}
+        <div class="px-ladder-row {% if pt.is_current %}is-current-row{% endif %}"
+             data-highlight-col="{{ pt.col_index }}"
+             role="button"
+             tabindex="0"
+             aria-label="Destacar {{ pt.label }}/{{ pt.short_year }} na grade">
+          <div class="px-ladder-month num">
+            <strong>{{ pt.label }}/{{ pt.short_year }}</strong>
+            {% if pt.is_current %}
+              <span class="px-current-dot" title="Mês selecionado" aria-label="Mês selecionado"></span>
+            {% endif %}
+          </div>
+          <div class="px-ladder-bar" aria-hidden="true">
+            <i class="{% if pt.is_positive %}is-pos{% else %}is-neg{% endif %}" style="width:{{ pt.bar_pct }}%;"></i>
+          </div>
+          <div class="px-ladder-val num {% if pt.is_positive %}is-pos{% else %}is-neg{% endif %}">
+            {{ pt.surplus|brl_signed }}
+          </div>
+          <a href="{% url 'planner:month' %}?mes={{ pt.key }}&owner={{ owner_filter }}"
+             class="px-ladder-open"
+             title="Abrir {{ pt.label }}/{{ pt.short_year }}"
+             aria-label="Abrir {{ pt.label }} de {{ pt.short_year }}"
+             data-stop-highlight>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M8 7h9v9"/></svg>
+          </a>
+        </div>
+      {% endfor %}
+    </div>
+  </section>
+</section>
+
+<!-- Interactive Multi-Month Commitments Matrix -->
+<section class="fx-panel fx-ledger px-matrix-panel" aria-label="Grade mensal de compromissos">
+  <header class="fx-ledger-head fx-pop-anchor">
+    <div class="fx-ledger-left-tools">
+      <nav class="fx-seg" aria-label="Filtrar compromissos por tipo" id="px-type-tabs">
+        <button type="button" class="mx-seg-btn is-on" data-type-filter="all">Todos</button>
+        <button type="button" class="mx-seg-btn" data-type-filter="card">Cartões</button>
+        <button type="button" class="mx-seg-btn" data-type-filter="fixed">Fixas</button>
+        <button type="button" class="mx-seg-btn" data-type-filter="installment">Parcelas</button>
+        <button type="button" class="mx-seg-btn" data-type-filter="loan">Empréstimos</button>
+      </nav>
+      <button type="button" class="fx-info-btn" data-popover-target="pop-p-matrix" aria-expanded="false" aria-controls="pop-p-matrix" aria-label="Como usar a grade mensal de compromissos">?</button>
+      <span id="px-filter-chip" class="fx-active-chip px-filter-chip" hidden>
+        <span id="px-filter-count"></span>
+        <button type="button" id="px-filter-clear" aria-label="Limpar filtros">&times;</button>
+      </span>
+    </div>
+    <div id="pop-p-matrix" class="fx-popover fx-popover-left fx-popover-light" role="dialog" aria-label="Grade mensal de compromissos" hidden>
+      <div class="fx-popover-head">
+        <strong>Grade mensal de compromissos</strong>
+        <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+      </div>
+      <p class="fx-popover-note">Células em <strong>verde</strong> indicam pagamento confirmado. Clique em qualquer valor para editar apenas aquele mês, ou no nome do compromisso para alterar a regra recorrente.</p>
+      <p class="fx-popover-note">A linha <strong>Previsto nos cartões (assinaturas)</strong> entra automaticamente no total de saídas e na sobra até que a cobrança caia na fatura real.</p>
+    </div>
+
+    <div class="fx-ledger-tools">
+      <span class="fx-search-wrap">
+        <svg class="fx-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input type="search" id="px-live-search" class="fx-search-input" placeholder="Buscar compromisso..." aria-label="Buscar compromisso na projeção">
+      </span>
+      <button type="button" class="fx-btn-soft" data-open-modal="new-item-modal" data-preset-direction="expense">+ Lançamento</button>
+    </div>
+  </header>
 
   {% if expense_matrix %}
-    <div class="p-table-wrap">
-      <table class="p-table">
+    <div class="px-table-wrap">
+      <table class="px-table" id="px-expense-table">
         <thead>
           <tr>
-            <th>Compromisso</th>
-            <th>Tipo</th>
+            <th class="px-sticky-col">Compromisso</th>
             {% for h in month_headers %}
-              <th style="text-align:right;">
-                <a href="{% url 'planner:month' %}?mes={{ h.key }}&owner={{ owner_filter }}">{{ h.label }}/{{ h.year|stringformat:"s"|slice:"2:" }}</a>
+              <th class="num px-mcol {% if h.is_current %}is-current-col{% endif %}" data-col-idx="{{ forloop.counter0 }}">
+                <a href="{% url 'planner:month' %}?mes={{ h.key }}&owner={{ owner_filter }}" class="px-th-link">
+                  {{ h.label }}/{{ h.short_year }}
+                </a>
               </th>
             {% endfor %}
           </tr>
         </thead>
-        <tbody>
+        <tbody id="px-expense-tbody">
           {% for row in expense_matrix %}
-            <tr>
-              <td>
-                <a href="{% url 'planner:item_edit' item_id=row.item.pk %}" style="font-weight:600;">{{ row.item.name }}</a>
-                <span style="font-size:11.5px; color:var(--p-ink-muted); margin-left:4px;">{{ row.item.financial_owner.name }}</span>
+            <tr data-px-row
+                data-debt-type="{{ row.item.debt_type }}"
+                data-search="{{ row.item.name }} {{ row.item.financial_owner.name }} {{ row.item.get_debt_type_display }}">
+              <td class="px-sticky-col">
+                <a href="{% url 'planner:item_edit' item_id=row.item.pk %}" class="px-item-link">{{ row.item.name }}</a>
+                <div class="px-item-meta">
+                  <span class="p-kind p-kind-{{ row.item.debt_type }} px-kind-mini">{{ row.item.get_debt_type_display }}</span>
+                  <span class="px-item-owner">{{ row.item.financial_owner.name }}</span>
+                </div>
               </td>
-              <td><span class="p-kind p-kind-{{ row.item.debt_type }}">{{ row.item.get_debt_type_display }}</span></td>
               {% for cell in row.cells %}
-                <td style="text-align:right;" class="num">
+                <td class="num px-mcol {% if forloop.counter0 == current_col_index %}is-current-col{% endif %}" data-col-idx="{{ forloop.counter0 }}">
                   {% if cell %}
                     <button type="button"
-                            class="p-amount-btn num {% if cell.is_paid %}p-cell-paid{% endif %}"
+                            class="px-amt-btn num {% if cell.is_paid %}px-cell-paid{% endif %} {% if cell.amount == 0 %}is-zero{% endif %}"
                             data-edit-amount-url="{% url 'planner:entry_update_amount' item_id=cell.item.pk month_key=cell.month|date:'Y-m' %}"
                             data-current-amount="{{ cell.amount|brl }}"
                             data-item-name="{{ cell.item.name }}">
                       {{ cell.amount|brl }}
                     </button>
                     {% if cell.installment_short %}
-                      <span class="p-inst-mini">{{ cell.installment_short }}</span>
+                      <span class="px-inst-mini num">{{ cell.installment_short }}</span>
                     {% endif %}
                   {% else %}
-                    <span style="color:var(--p-ink-subtle);">-</span>
+                    <span class="px-dash">-</span>
                   {% endif %}
                 </td>
               {% endfor %}
             </tr>
           {% endfor %}
           {% if has_card_recurring_forecasts %}
-            <tr class="p-proj-forecast-row">
-              <td>
-                <a href="{% url 'planner:card_expenses' %}?mes={{ month_headers.0.key }}&tipo=recurring" style="font-weight:600; color:var(--p-bronze-ink);">
+            <tr class="px-forecast-row" data-px-forecast-row>
+              <td class="px-sticky-col">
+                <a href="{% url 'planner:card_expenses' %}?mes={{ current_month_key }}&tipo=recurring" class="px-forecast-link">
                   Previsto nos cartões (assinaturas)
                 </a>
+                <div class="px-item-meta">
+                  <span class="p-stmt-rec px-kind-mini">Previsto</span>
+                  <span class="px-item-owner">Somado ao total</span>
+                </div>
               </td>
-              <td><span class="p-stmt-rec">Previsto</span></td>
               {% for amt in card_recurring_forecast_row %}
-                <td style="text-align:right; font-weight:600; color:var(--p-bronze-ink);" class="num">
-                  {% if amt > 0 %}{{ amt|brl }}{% else %}<span style="color:var(--p-ink-subtle);">-</span>{% endif %}
+                <td class="num px-mcol px-forecast-amt {% if forloop.counter0 == current_col_index %}is-current-col{% endif %}" data-col-idx="{{ forloop.counter0 }}">
+                  {% if amt > 0 %}{{ amt|brl }}{% else %}<span class="px-dash">-</span>{% endif %}
                 </td>
               {% endfor %}
             </tr>
           {% endif %}
+          <tr id="px-no-matches" hidden>
+            <td colspan="{{ months_count|add:1 }}" class="px-empty-filter">
+              Nenhum compromisso encontrado para esse filtro.
+            </td>
+          </tr>
         </tbody>
         <tfoot>
           <tr>
-            <td colspan="2">Total de saídas</td>
+            <td class="px-sticky-col px-tfoot-lbl">Total de saídas</td>
             {% for total in totals_expenses %}
-              <td style="text-align:right;" class="num">R$ {{ total|brl }}</td>
+              <td class="num px-mcol {% if forloop.counter0 == current_col_index %}is-current-col{% endif %}" data-col-idx="{{ forloop.counter0 }}">R$ {{ total|brl }}</td>
             {% endfor %}
           </tr>
           <tr>
-            <td colspan="2" style="color:var(--p-sage);">Total de entradas</td>
+            <td class="px-sticky-col px-tfoot-lbl is-sage">Total de entradas</td>
             {% for total in totals_incomes %}
-              <td style="text-align:right; color:var(--p-sage);" class="num">R$ {{ total|brl }}</td>
+              <td class="num px-mcol is-sage {% if forloop.counter0 == current_col_index %}is-current-col{% endif %}" data-col-idx="{{ forloop.counter0 }}">R$ {{ total|brl }}</td>
             {% endfor %}
           </tr>
-          <tr>
-            <td colspan="2">Sobra ou déficit</td>
+          <tr class="px-tfoot-surplus">
+            <td class="px-sticky-col px-tfoot-lbl">Sobra ou déficit</td>
             {% for total in totals_surplus %}
-              <td style="text-align:right; color:{% if total >= 0 %}var(--p-sage){% else %}var(--p-terracotta){% endif %};" class="num">
-                {{ total|brl_signed }}
+              <td class="num px-mcol {% if forloop.counter0 == current_col_index %}is-current-col{% endif %}" data-col-idx="{{ forloop.counter0 }}">
+                <span class="px-sur-pill {% if total >= 0 %}is-pos{% else %}is-neg{% endif %}">{{ total|brl_signed }}</span>
               </td>
             {% endfor %}
           </tr>
@@ -129,31 +408,49 @@
       </table>
     </div>
   {% else %}
-    <div class="chart-empty">
-      Cadastre seus compromissos em <strong>Novo lançamento</strong> para preencher a grade de projeção.
+    <div class="fx-panel-empty">
+      Cadastre seus compromissos em <strong>+ Lançamento</strong> para preencher a grade de projeção.
     </div>
   {% endif %}
 </section>
 
+<!-- Compact Grade mensal de entradas -->
 {% if income_matrix %}
-<section class="p-panel">
-  <div class="p-phead">
+<section class="fx-panel fx-ledger px-incomes-panel" aria-label="Grade mensal de entradas">
+  <header class="fx-panel-head fx-pop-anchor">
     <div>
-      <h2 class="p-ptitle">Grade mensal de entradas</h2>
-      <p class="p-psub">Clique no nome ou dia para editar quando entra; clique no valor para ajustar só aquele mês</p>
+      <h2 class="fx-panel-title">
+        <span>Grade mensal de entradas</span>
+        <button type="button" class="fx-info-btn" data-popover-target="pop-p-incomes" aria-expanded="false" aria-controls="pop-p-incomes" aria-label="Como editar entradas na projeção">?</button>
+      </h2>
+      <p class="fx-panel-sub">Clique no nome ou dia para editar quando entra; clique no valor para ajustar só aquele mês</p>
     </div>
+    <button type="button"
+            class="p-btn-primary mx-btn-sm"
+            data-open-modal="new-item-modal"
+            data-preset-direction="income">
+      + Nova entrada
+    </button>
+  </header>
+  <div id="pop-p-incomes" class="fx-popover fx-popover-left fx-popover-light" role="dialog" aria-label="Grade mensal de entradas" hidden>
+    <div class="fx-popover-head">
+      <strong>Grade mensal de entradas</strong>
+      <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+    </div>
+    <p class="fx-popover-note">Salários e rendas extras previstos na janela. Alimentam automaticamente a sobra mensal e qualquer regra percentual (como dízimo).</p>
+    <p class="fx-popover-note">Clique no dia ou nome para editar a regra fixa, ou clique no valor de um mês para fazer um ajuste pontual.</p>
   </div>
 
-  <div class="p-table-wrap">
-    <table class="p-table">
+  <div class="px-table-wrap">
+    <table class="px-table" id="px-income-table">
       <thead>
         <tr>
-          <th>Entrada</th>
-          <th style="width:86px;">Dia</th>
-          <th>Tipo</th>
+          <th class="px-sticky-col">Entrada</th>
           {% for h in month_headers %}
-            <th style="text-align:right;">
-              <a href="{% url 'planner:month' %}?mes={{ h.key }}&owner={{ owner_filter }}">{{ h.label }}/{{ h.year|stringformat:"s"|slice:"2:" }}</a>
+            <th class="num px-mcol {% if h.is_current %}is-current-col{% endif %}" data-col-idx="{{ forloop.counter0 }}">
+              <a href="{% url 'planner:month' %}?mes={{ h.key }}&owner={{ owner_filter }}" class="px-th-link">
+                {{ h.label }}/{{ h.short_year }}
+              </a>
             </th>
           {% endfor %}
         </tr>
@@ -161,29 +458,27 @@
       <tbody>
         {% for row in income_matrix %}
           <tr>
-            <td>
-              <a href="{% url 'planner:item_edit' item_id=row.item.pk %}" style="font-weight:600;">{{ row.item.name }}</a>
-              <span style="font-size:11.5px; color:var(--p-ink-muted); margin-left:4px;">{{ row.item.financial_owner.name }}</span>
+            <td class="px-sticky-col">
+              <a href="{% url 'planner:item_edit' item_id=row.item.pk %}" class="px-item-link">{{ row.item.name }}</a>
+              <div class="px-item-meta">
+                <a href="{% url 'planner:item_edit' item_id=row.item.pk %}" class="px-day-pill num">
+                  {% if row.item.due_day %}Dia {{ row.item.due_day|stringformat:"02d" }}{% else %}Sem dia{% endif %}
+                </a>
+                <span class="px-item-owner">{{ row.item.financial_owner.name }}</span>
+              </div>
             </td>
-            <td class="num" style="color:var(--p-ink-muted);">
-              <a href="{% url 'planner:item_edit' item_id=row.item.pk %}" class="p-link-muted" style="color:var(--p-ink-muted);">
-                {% if row.item.due_day %}Dia {{ row.item.due_day|stringformat:"02d" }}{% else %}Sem dia{% endif %}
-              </a>
-            </td>
-            <td><span class="p-kind p-kind-auto_percent">{{ row.item.get_debt_type_display }}</span></td>
             {% for cell in row.cells %}
-              <td style="text-align:right;" class="num">
+              <td class="num px-mcol {% if forloop.counter0 == current_col_index %}is-current-col{% endif %}" data-col-idx="{{ forloop.counter0 }}">
                 {% if cell %}
                   <button type="button"
-                          class="p-amount-btn num"
-                          style="color:var(--p-sage);"
+                          class="px-amt-btn px-inc-btn num"
                           data-edit-amount-url="{% url 'planner:entry_update_amount' item_id=cell.item.pk month_key=cell.month|date:'Y-m' %}"
                           data-current-amount="{{ cell.amount|brl }}"
                           data-item-name="{{ cell.item.name }}">
                     {{ cell.amount|brl }}
                   </button>
                 {% else %}
-                  <span style="color:var(--p-ink-subtle);">-</span>
+                  <span class="px-dash">-</span>
                 {% endif %}
               </td>
             {% endfor %}
@@ -192,9 +487,9 @@
       </tbody>
       <tfoot>
         <tr>
-          <td colspan="3" style="color:var(--p-sage);">Total de entradas</td>
+          <td class="px-sticky-col px-tfoot-lbl is-sage">Total de entradas</td>
           {% for total in totals_incomes %}
-            <td style="text-align:right; color:var(--p-sage);" class="num">R$ {{ total|brl }}</td>
+            <td class="num px-mcol is-sage {% if forloop.counter0 == current_col_index %}is-current-col{% endif %}" data-col-idx="{{ forloop.counter0 }}">R$ {{ total|brl }}</td>
           {% endfor %}
         </tr>
       </tfoot>
@@ -202,4 +497,204 @@
   </div>
 </section>
 {% endif %}
+
+<script>
+  (function () {
+    // 1. Calculation Info Popovers
+    function closeAllPopovers() {
+      document.querySelectorAll('.fx-popover').forEach(function (pop) { pop.hidden = true; });
+      document.querySelectorAll('[data-popover-target]').forEach(function (btn) {
+        btn.setAttribute('aria-expanded', 'false');
+      });
+    }
+
+    document.addEventListener('click', function (ev) {
+      var trigger = ev.target.closest('[data-popover-target]');
+      if (trigger) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var pop = document.getElementById(trigger.getAttribute('data-popover-target'));
+        if (!pop) return;
+        var willOpen = pop.hidden;
+        closeAllPopovers();
+        if (willOpen) {
+          pop.hidden = false;
+          trigger.setAttribute('aria-expanded', 'true');
+        }
+        return;
+      }
+      if (ev.target.closest('[data-popover-close]')) {
+        closeAllPopovers();
+        return;
+      }
+      if (!ev.target.closest('.fx-popover')) {
+        closeAllPopovers();
+      }
+    });
+
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') closeAllPopovers();
+    });
+
+    // 2. Interactive Dual Area Chart Tooltip + Click Navigation
+    var chartWrap = document.getElementById('mx-chart-wrap');
+    var tooltip = document.getElementById('mx-chart-tooltip');
+    if (chartWrap && tooltip) {
+      chartWrap.querySelectorAll('.mx-chart-col').forEach(function (col) {
+        function showTip() {
+          var lbl = col.getAttribute('data-label') || '';
+          var inc = col.getAttribute('data-income') || '';
+          var exp = col.getAttribute('data-expenses') || '';
+          var sur = col.getAttribute('data-surplus') || '';
+          var pos = col.getAttribute('data-positive') === '1';
+          var cxPct = parseFloat(col.getAttribute('data-cx-pct') || '50');
+          tooltip.innerHTML =
+            '<div class="mx-tip-title">' + lbl + '</div>' +
+            '<div class="mx-tip-row"><span>Entradas</span><strong>' + inc + '</strong></div>' +
+            '<div class="mx-tip-row"><span>Saídas</span><strong>' + exp + '</strong></div>' +
+            '<div class="mx-tip-row mx-tip-sur ' + (pos ? 'is-pos' : 'is-neg') + '"><span>Sobra</span><strong>' + sur + '</strong></div>';
+          var clamped = Math.max(14, Math.min(86, cxPct));
+          tooltip.style.left = clamped + '%';
+          tooltip.hidden = false;
+        }
+        function goMonth() {
+          var key = col.getAttribute('data-month-key');
+          if (key) {
+            window.location.href = '{% url "planner:month" %}?mes=' + encodeURIComponent(key) + '&owner={{ owner_filter|escapejs }}';
+          }
+        }
+        col.addEventListener('mouseenter', showTip);
+        col.addEventListener('focus', showTip);
+        col.addEventListener('mouseleave', function () { tooltip.hidden = true; });
+        col.addEventListener('blur', function () { tooltip.hidden = true; });
+        col.addEventListener('click', goMonth);
+        col.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            goMonth();
+          }
+        });
+      });
+    }
+
+    // 3. Matrix Live Filter by Debt Type & Search
+    var expTbody = document.getElementById('px-expense-tbody');
+    var expRows = expTbody ? Array.prototype.slice.call(expTbody.querySelectorAll('[data-px-row]')) : [];
+    var forecastRow = expTbody ? expTbody.querySelector('[data-px-forecast-row]') : null;
+    var noMatchesRow = document.getElementById('px-no-matches');
+    var typeBtns = Array.prototype.slice.call(document.querySelectorAll('[data-type-filter]'));
+    var searchInp = document.getElementById('px-live-search');
+    var filterChip = document.getElementById('px-filter-chip');
+    var filterCount = document.getElementById('px-filter-count');
+    var filterClear = document.getElementById('px-filter-clear');
+    var activeType = 'all';
+
+    function applyMatrixFilter() {
+      if (!expTbody) return;
+      var q = searchInp ? searchInp.value.trim().toLowerCase() : '';
+      var visible = 0;
+
+      expRows.forEach(function (row) {
+        var rType = row.getAttribute('data-debt-type') || '';
+        var rSearch = (row.getAttribute('data-search') || '').toLowerCase();
+        var matchType = activeType === 'all' || rType === activeType;
+        var matchSearch = !q || rSearch.indexOf(q) !== -1;
+        var show = matchType && matchSearch;
+        row.hidden = !show;
+        if (show) visible += 1;
+      });
+
+      if (forecastRow) {
+        var fText = 'previsto nos cartões assinaturas cartao';
+        var showForecast = (activeType === 'all' || activeType === 'card') && (!q || fText.indexOf(q) !== -1);
+        forecastRow.hidden = !showForecast;
+        if (showForecast) visible += 1;
+      }
+
+      if (noMatchesRow) {
+        noMatchesRow.hidden = visible > 0;
+      }
+
+      var totalCount = expRows.length + (forecastRow ? 1 : 0);
+      var isFiltered = activeType !== 'all' || q.length > 0;
+      if (filterChip && filterCount) {
+        filterChip.hidden = !isFiltered;
+        filterCount.textContent = 'Mostrando ' + visible + ' de ' + totalCount;
+      }
+    }
+
+    typeBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        activeType = btn.getAttribute('data-type-filter') || 'all';
+        typeBtns.forEach(function (b) { b.classList.toggle('is-on', b === btn); });
+        applyMatrixFilter();
+      });
+    });
+
+    if (searchInp) {
+      searchInp.addEventListener('input', applyMatrixFilter);
+    }
+
+    if (filterClear) {
+      filterClear.addEventListener('click', function () {
+        activeType = 'all';
+        if (searchInp) searchInp.value = '';
+        typeBtns.forEach(function (b) { b.classList.toggle('is-on', b.getAttribute('data-type-filter') === 'all'); });
+        applyMatrixFilter();
+      });
+    }
+
+    // 4. Month Column Highlighting (Pulse Strip & Saldo Ladder -> Both Matrices)
+    var highlightedCol = null;
+    function setHighlightedCol(idx, shouldScroll) {
+      if (highlightedCol === idx) {
+        highlightedCol = null;
+      } else {
+        highlightedCol = idx;
+      }
+
+      document.querySelectorAll('[data-col-idx]').forEach(function (el) {
+        var match = highlightedCol !== null && el.getAttribute('data-col-idx') === String(highlightedCol);
+        el.classList.toggle('is-highlighted-col', match);
+      });
+
+      document.querySelectorAll('[data-highlight-col]').forEach(function (el) {
+        var match = highlightedCol !== null && el.getAttribute('data-highlight-col') === String(highlightedCol);
+        el.classList.toggle('is-active-month', match);
+      });
+
+      if (shouldScroll && highlightedCol !== null) {
+        var tableEl = document.getElementById('px-expense-table');
+        if (tableEl) {
+          var targetTh = tableEl.querySelector('th[data-col-idx="' + highlightedCol + '"]');
+          var wrap = tableEl.closest('.px-table-wrap');
+          if (wrap && targetTh && wrap.scrollWidth > wrap.clientWidth) {
+            var left = Math.max(0, targetTh.offsetLeft - wrap.clientWidth / 2);
+            wrap.scrollTo({ left: left, behavior: 'smooth' });
+          }
+          tableEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
+    }
+
+    document.addEventListener('click', function (ev) {
+      if (ev.target.closest('[data-stop-highlight]')) return;
+      var colBtn = ev.target.closest('[data-highlight-col]');
+      if (!colBtn) return;
+      var idx = colBtn.getAttribute('data-highlight-col');
+      if (idx !== null) {
+        setHighlightedCol(idx, true);
+      }
+    });
+
+    document.querySelectorAll('.px-ladder-row[data-highlight-col]').forEach(function (row) {
+      row.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          setHighlightedCol(row.getAttribute('data-highlight-col'), true);
+        }
+      });
+    });
+  })();
+</script>
 {% endblock %}

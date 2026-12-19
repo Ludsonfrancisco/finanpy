@@ -354,7 +354,7 @@ def reconcile_card_recurring_forecasts(
                     in_window = False
 
             ext_id = f'recurring-{rule.pk}#{month:%Y-%m}'[:128]
-            if not in_window:
+            if not in_window or rule.is_skipped_for(month):
                 CardStatementCharge.objects.filter(
                     household=household,
                     item=plan_item,

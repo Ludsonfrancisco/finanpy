@@ -535,4 +535,75 @@
     ev.preventDefault();
     loadCardStatement(opener.getAttribute('data-open-statement-url'));
   });
+
+  // ---- Header Live Sync Notification Alert (Webhook / Background Sync) ----
+  var syncAlert = document.getElementById('lar-sync-alert');
+  var syncAlertText = document.getElementById('lar-sync-alert-text');
+  var syncReloadBtn = document.getElementById('lar-sync-alert-reload');
+  var syncCloseBtn = document.getElementById('lar-sync-alert-close');
+  var SYNC_SEEN_KEY = 'lar_finance_last_seen_sync_iso';
+
+  if (syncAlert) {
+    var statusUrl = syncAlert.getAttribute('data-sync-status-url') || '';
+    var initialIso = syncAlert.getAttribute('data-initial-sync-iso') || '';
+    var initialLabel = syncAlert.getAttribute('data-initial-sync-label') || '';
+    var pendingIso = initialIso;
+
+    function readSeenIso() {
+      try { return window.localStorage.getItem(SYNC_SEEN_KEY) || ''; } catch (e) { return ''; }
+    }
+
+    function writeSeenIso(val) {
+      if (!val) return;
+      try { window.localStorage.setItem(SYNC_SEEN_KEY, val); } catch (e) { /* noop */ }
+    }
+
+    function showSyncAlert(iso, label) {
+      pendingIso = iso || pendingIso;
+      if (syncAlertText) {
+        syncAlertText.textContent = label
+          ? 'Cartões atualizados · ' + label
+          : 'Cartões atualizados';
+      }
+      syncAlert.hidden = false;
+    }
+
+    var seenIso = readSeenIso();
+    if (initialIso && !seenIso) {
+      writeSeenIso(initialIso);
+      seenIso = initialIso;
+    } else if (initialIso && seenIso && initialIso > seenIso) {
+      showSyncAlert(initialIso, initialLabel);
+    }
+
+    if (syncReloadBtn) {
+      syncReloadBtn.addEventListener('click', function () {
+        if (pendingIso) writeSeenIso(pendingIso);
+        window.location.reload();
+      });
+    }
+
+    if (syncCloseBtn) {
+      syncCloseBtn.addEventListener('click', function () {
+        if (pendingIso) writeSeenIso(pendingIso);
+        syncAlert.hidden = true;
+      });
+    }
+
+    if (statusUrl) {
+      window.setInterval(function () {
+        if (document.visibilityState !== 'visible') return;
+        fetch(statusUrl, { headers: { 'Accept': 'application/json' } })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (!data || !data.last_synced_at) return;
+            var known = pendingIso || readSeenIso();
+            if (!known || data.last_synced_at > known) {
+              showSyncAlert(data.last_synced_at, data.last_synced_label || 'agora');
+            }
+          })
+          .catch(function () { /* silent */ });
+      }, 60000);
+    }
+  }
 })();

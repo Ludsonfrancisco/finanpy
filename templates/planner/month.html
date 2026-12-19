@@ -17,7 +17,7 @@
     <span class="p-sync-inline">
       <span class="p-dot-live" aria-hidden="true"></span>
       {% if pluggy_items_count %}
-        Open Finance: {{ pluggy_items_count }} banco{{ pluggy_items_count|pluralize }} sincronizado{{ pluggy_items_count|pluralize }}{% if pluggy_last_synced_at %} em {{ pluggy_last_synced_at|date:"d/m às H\hi" }}{% endif %}
+        Open Finance: {{ pluggy_items_count }} banco{{ pluggy_items_count|pluralize }} sincronizado{{ pluggy_items_count|pluralize }}{% if pluggy_last_synced_at %} em {{ pluggy_last_synced_at|date:"d/m \à\s H\hi" }}{% endif %}
       {% else %}
         Plano manual pronto para conectar Open Finance
       {% endif %}
@@ -136,7 +136,7 @@
     <div class="mx-cards-top num">
       <div class="mx-cmd-value"><span class="rs">R$</span><span data-kpi-cards-open>{{ cards_open_total|brl }}</span></div>
       {% if card_recurring_forecast_total > 0 %}
-        <span class="mx-forecast-inline">+ R$ {{ card_recurring_forecast_total|brl }} prev.</span>
+        <span class="mx-forecast-inline" title="Apenas projeção de assinaturas ainda não debitadas">Projeção +R$ {{ card_recurring_forecast_total|brl }}</span>
       {% endif %}
     </div>
     <div class="mx-mini-cols" aria-label="Projeção de faturas dos próximos 5 meses">
@@ -180,7 +180,7 @@
       </div>
 
       <div class="mx-chart-wrap" id="mx-chart-wrap">
-        {% projection_chart_svg chart_series %}
+        {% projection_chart_svg chart_series 1020 196 %}
         <div id="mx-chart-tooltip" class="mx-chart-tooltip num" hidden></div>
       </div>
 
