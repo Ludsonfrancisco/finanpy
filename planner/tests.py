@@ -1860,4 +1860,20 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         self.assertIn('Editar', html)
         self.assertIn('Pausar', html)
         self.assertIn('Excluir', html)
+        # Interactive popovers, sorting, donut filters, and charge inspector drawer
+        for pop_id in (
+            'pop-total',
+            'pop-comp',
+            'pop-cards',
+            'pop-ledger',
+            'pop-cats',
+            'pop-subs',
+        ):
+            self.assertIn(f'id="{pop_id}"', html)
+            self.assertIn(f'data-popover-target="{pop_id}"', html)
+        self.assertIn('id="fx-charge-drawer"', html)
+        self.assertIn('id="fx-sort-select"', html)
+        self.assertIn('data-cat-key=', html)
+        self.assertIn('data-amount="500.00"', html)
+        self.assertIn('Transformar em assinatura prevista', html)
         self.assertNotRegex(html, r'(?i)\b(?:purple|violet)\b')

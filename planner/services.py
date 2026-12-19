@@ -1336,7 +1336,16 @@ def build_card_expenses_detail(
     top_categories = all_categories[:5]
     for idx, cat in enumerate(top_categories):
         cat['seg_class'] = f'fx-seg-{idx}'
+        cat['filter_key'] = cat['name']
     extra_categories = all_categories[5:]
+    for cat in extra_categories:
+        cat['filter_key'] = cat['name']
+    extra_cat_names = {c['name'] for c in extra_categories}
+    for ch in filtered_charges:
+        disp_cat = ch.category.strip() or 'Outros'
+        ch.display_category = disp_cat
+        ch.is_extra_category = disp_cat in extra_cat_names
+
     extra_categories_total = quantize_money(
         sum((c['amount'] for c in extra_categories), ZERO)
     )
@@ -1359,7 +1368,7 @@ def build_card_expenses_detail(
     donut_segments = []
     if positive_cat_sum > ZERO:
         slices = [
-            (cat['name'], cat['amount'], cat['pct'], cat['seg_class'])
+            (cat['name'], cat['amount'], cat['pct'], cat['seg_class'], cat['filter_key'])
             for cat in top_categories
         ]
         if extra_categories_total > ZERO:
@@ -1369,10 +1378,11 @@ def build_card_expenses_detail(
                     extra_categories_total,
                     extra_categories_pct,
                     'fx-seg-other',
+                    '__others__',
                 )
             )
         offset = 0.0
-        for s_name, s_amt, s_pct, s_cls in slices:
+        for s_name, s_amt, s_pct, s_cls, s_key in slices:
             frac = float(s_amt / positive_cat_sum)
             seg_len = max(0.0, frac * circumference)
             donut_segments.append(
@@ -1381,6 +1391,7 @@ def build_card_expenses_detail(
                     'amount': s_amt,
                     'pct': s_pct,
                     'seg_class': s_cls,
+                    'filter_key': s_key,
                     'dasharray': f'{seg_len:.2f} {circumference:.2f}',
                     'dashoffset': f'{-offset:.2f}',
                 }

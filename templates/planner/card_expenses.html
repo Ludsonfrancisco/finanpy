@@ -23,10 +23,26 @@
 </section>
 
 <section class="fx-command" aria-label="Resumo e filtros de cartão">
-  <div class="fx-cmd-total">
+  <div class="fx-cmd-total fx-pop-anchor">
     <div class="fx-cmd-eyebrow">
-      <span>Total projetado</span>
+      <span class="fx-eyebrow-inline">
+        <span>Total projetado</span>
+        <button type="button" class="fx-info-btn fx-info-btn-dark" data-popover-target="pop-total" aria-expanded="false" aria-controls="pop-total" aria-label="Como o total projetado é calculado">?</button>
+      </span>
       <span class="fx-cmd-pill">{{ month_label|lower }}</span>
+    </div>
+    <div id="pop-total" class="fx-popover fx-popover-left" role="dialog" aria-label="Como calculamos o total projetado" hidden>
+      <div class="fx-popover-head">
+        <strong>Como calculamos o total projetado</strong>
+        <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+      </div>
+      <div class="fx-popover-formula num">
+        <div><span>Na fatura real</span><strong>R$ {{ posted_total|brl }}</strong></div>
+        <div><span>+ Parcelas previstas</span><strong>R$ {{ forecast_installments_total|brl }}</strong></div>
+        <div><span>+ Assinaturas / fut.</span><strong>R$ {{ forecast_recurring_total|brl }}</strong></div>
+        <div class="fx-formula-total"><span>Total projetado</span><strong>R$ {{ projected_month_total|brl }}</strong></div>
+      </div>
+      <p class="fx-popover-note">Quando uma assinatura prevista cai na fatura real, o valor previsto sai automaticamente para não duplicar.</p>
     </div>
     <div class="fx-cmd-value num"><span class="rs">R$</span>{{ projected_month_total|brl }}</div>
     <div class="fx-cmd-meta num">
@@ -39,47 +55,91 @@
     </div>
   </div>
 
-  <div class="fx-cmd-comp">
+  <div class="fx-cmd-comp fx-pop-anchor">
     <div class="fx-cmd-eyebrow">
-      <span>Composição da fatura</span>
+      <span class="fx-eyebrow-inline">
+        <span>Composição da fatura</span>
+        <button type="button" class="fx-info-btn fx-info-btn-dark" data-popover-target="pop-comp" aria-expanded="false" aria-controls="pop-comp" aria-label="Como a composição é calculada">?</button>
+      </span>
       <span class="num fx-cmd-subtle">Previsto total: R$ {{ forecast_total|brl }}</span>
     </div>
-    <div class="fx-comp-bar" role="img" aria-label="Proporção entre fatura real, parcelas previstas e assinaturas previstas">
+    <div id="pop-comp" class="fx-popover fx-popover-center" role="dialog" aria-label="O que significa cada faixa" hidden>
+      <div class="fx-popover-head">
+        <strong>O que significa cada faixa</strong>
+        <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+      </div>
+      <ul class="fx-popover-list">
+        <li><i class="fx-dot fx-comp-posted"></i><span><strong>Na fatura real:</strong> compras já debitadas no banco via Open Finance.</span></li>
+        <li><i class="fx-dot fx-comp-inst"></i><span><strong>Parcelas prev.:</strong> parcelas futuras projetadas de compras já feitas.</span></li>
+        <li><i class="fx-dot fx-comp-rec"></i><span><strong>Assinaturas / fut.:</strong> recorrências e compras futuras planejadas.</span></li>
+      </ul>
+      <p class="fx-popover-note">Clique em qualquer faixa ou métrica para filtrar o extrato abaixo.</p>
+    </div>
+    <div class="fx-comp-bar" role="group" aria-label="Filtrar por composição da fatura">
       {% if posted_pct > 0 %}
-        <span class="fx-comp-seg fx-comp-posted" style="width:{{ posted_pct }}%;"></span>
+        <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo={% if kind == 'posted' %}all{% else %}posted{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}"
+           class="fx-comp-seg fx-comp-posted{% if kind == 'posted' %} is-active{% endif %}"
+           data-comp-key="posted"
+           style="width:{{ posted_pct }}%;"
+           title="Na fatura real: R$ {{ posted_total|brl }} ({{ posted_pct }}%)"></a>
       {% endif %}
       {% if forecast_installments_pct > 0 %}
-        <span class="fx-comp-seg fx-comp-inst" style="width:{{ forecast_installments_pct }}%;"></span>
+        <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo={% if kind == 'installment' %}all{% else %}installment{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}"
+           class="fx-comp-seg fx-comp-inst{% if kind == 'installment' %} is-active{% endif %}"
+           data-comp-key="inst"
+           style="width:{{ forecast_installments_pct }}%;"
+           title="Parcelas previstas: R$ {{ forecast_installments_total|brl }} ({{ forecast_installments_pct }}%)"></a>
       {% endif %}
       {% if forecast_recurring_pct > 0 %}
-        <span class="fx-comp-seg fx-comp-rec" style="width:{{ forecast_recurring_pct }}%;"></span>
+        <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo={% if kind == 'recurring' %}all{% else %}recurring{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}"
+           class="fx-comp-seg fx-comp-rec{% if kind == 'recurring' %} is-active{% endif %}"
+           data-comp-key="rec"
+           style="width:{{ forecast_recurring_pct }}%;"
+           title="Assinaturas / futuros: R$ {{ forecast_recurring_total|brl }} ({{ forecast_recurring_pct }}%)"></a>
       {% endif %}
     </div>
     <div class="fx-comp-metrics num">
-      <div class="fx-comp-metric">
+      <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo={% if kind == 'posted' %}all{% else %}posted{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}"
+         class="fx-comp-metric{% if kind == 'posted' %} is-active{% endif %}"
+         data-comp-key="posted">
         <span class="fx-comp-lbl"><i class="fx-dot fx-comp-posted"></i>Na fatura real</span>
         <strong>R$ {{ posted_total|brl }}</strong>
-      </div>
-      <div class="fx-comp-metric">
+      </a>
+      <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo={% if kind == 'installment' %}all{% else %}installment{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}"
+         class="fx-comp-metric{% if kind == 'installment' %} is-active{% endif %}"
+         data-comp-key="inst">
         <span class="fx-comp-lbl"><i class="fx-dot fx-comp-inst"></i>Parcelas prev.</span>
         <strong>R$ {{ forecast_installments_total|brl }}</strong>
-      </div>
-      <div class="fx-comp-metric">
+      </a>
+      <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo={% if kind == 'recurring' %}all{% else %}recurring{% endif %}{% if query %}&q={{ query|urlencode }}{% endif %}"
+         class="fx-comp-metric{% if kind == 'recurring' %} is-active{% endif %}"
+         data-comp-key="rec">
         <span class="fx-comp-lbl"><i class="fx-dot fx-comp-rec"></i>Assinaturas / fut.</span>
         <strong>R$ {{ forecast_recurring_total|brl }}</strong>
-      </div>
+      </a>
     </div>
   </div>
 
-  <div class="fx-cmd-cards">
+  <div class="fx-cmd-cards fx-pop-anchor">
     <div class="fx-cmd-eyebrow">
-      <span>Cartões no mês</span>
+      <span class="fx-eyebrow-inline">
+        <span>Cartões no mês</span>
+        <button type="button" class="fx-info-btn fx-info-btn-dark" data-popover-target="pop-cards" aria-expanded="false" aria-controls="pop-cards" aria-label="Como os totais por cartão são calculados">?</button>
+      </span>
       <a href="?mes={{ month_key }}&tipo={{ kind }}{% if query %}&q={{ query|urlencode }}{% endif %}"
          class="fx-all-cards-link{% if not selected_card_id %} is-active{% endif %}">Todos</a>
     </div>
+    <div id="pop-cards" class="fx-popover fx-popover-right" role="dialog" aria-label="Total por cartão no mês" hidden>
+      <div class="fx-popover-head">
+        <strong>Total por cartão no mês</strong>
+        <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+      </div>
+      <p class="fx-popover-note">Cada cartão soma compras reais já sincronizadas mais parcelas e assinaturas previstas em {{ month_label|lower }}.</p>
+      <p class="fx-popover-note">Clique em um cartão para filtrar toda a página. Clique novamente no mesmo cartão para voltar a todos.</p>
+    </div>
     <div class="fx-card-tiles">
       {% for cb in card_breakdown %}
-        <a href="?mes={{ month_key }}&cartao={{ cb.id }}&tipo={{ kind }}{% if query %}&q={{ query|urlencode }}{% endif %}"
+        <a href="?mes={{ month_key }}{% if not cb.is_selected %}&cartao={{ cb.id }}{% endif %}&tipo={{ kind }}{% if query %}&q={{ query|urlencode }}{% endif %}"
            class="fx-card-tile{% if cb.is_selected %} is-selected{% endif %}"
            title="{{ cb.name }} ({{ cb.count }} lançamento{{ cb.count|pluralize:'s' }})">
           <span class="fx-tile-monogram">{{ cb.abbr }}</span>
@@ -97,52 +157,90 @@
 
 <section class="fx-bento">
   <div class="fx-panel fx-ledger">
-    <header class="fx-ledger-head">
-      <nav class="fx-seg" aria-label="Filtrar por situação">
-        <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=all{% if query %}&q={{ query|urlencode }}{% endif %}"
-           class="{% if kind == 'all' %}is-on{% endif %}">Tudo</a>
-        <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=posted{% if query %}&q={{ query|urlencode }}{% endif %}"
-           class="{% if kind == 'posted' %}is-on{% endif %}">Na fatura</a>
-        <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=installment{% if query %}&q={{ query|urlencode }}{% endif %}"
-           class="{% if kind == 'installment' %}is-on{% endif %}">Parcelas</a>
-        <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=recurring{% if query %}&q={{ query|urlencode }}{% endif %}"
-           class="{% if kind == 'recurring' %}is-on{% endif %}">Previstos</a>
-      </nav>
+    <header class="fx-ledger-head fx-pop-anchor">
+      <div class="fx-ledger-left-tools">
+        <nav class="fx-seg" aria-label="Filtrar por situação">
+          <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=all{% if query %}&q={{ query|urlencode }}{% endif %}"
+             class="{% if kind == 'all' %}is-on{% endif %}">Tudo</a>
+          <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=posted{% if query %}&q={{ query|urlencode }}{% endif %}"
+             class="{% if kind == 'posted' %}is-on{% endif %}">Na fatura</a>
+          <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=installment{% if query %}&q={{ query|urlencode }}{% endif %}"
+             class="{% if kind == 'installment' %}is-on{% endif %}">Parcelas</a>
+          <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=recurring{% if query %}&q={{ query|urlencode }}{% endif %}"
+             class="{% if kind == 'recurring' %}is-on{% endif %}">Previstos</a>
+        </nav>
+        <button type="button" class="fx-info-btn" data-popover-target="pop-ledger" aria-expanded="false" aria-controls="pop-ledger" aria-label="Como usar o extrato interativo">?</button>
+        <span id="fx-cat-filter-chip" class="fx-active-chip" hidden>
+          <span>Cat.: <strong id="fx-cat-filter-name"></strong></span>
+          <button type="button" id="fx-cat-filter-clear" aria-label="Limpar filtro de categoria">&times;</button>
+        </span>
+      </div>
+
+      <div id="pop-ledger" class="fx-popover fx-popover-left fx-popover-light" role="dialog" aria-label="Extrato interativo" hidden>
+        <div class="fx-popover-head">
+          <strong>Extrato interativo</strong>
+          <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+        </div>
+        <p class="fx-popover-note">A soma exibida atualiza instantaneamente conforme você busca, ordena ou filtra por categoria no gráfico.</p>
+        <p class="fx-popover-note">Clique em qualquer compra para abrir os detalhes ou transformar em assinatura prevista com 1 clique.</p>
+      </div>
 
       <div class="fx-ledger-tools">
-        <form method="get" class="fx-search-form">
-          <input type="hidden" name="mes" value="{{ month_key }}">
-          {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
-          <input type="hidden" name="tipo" value="{{ kind }}">
+        <form method="get" class="fx-search-form" onsubmit="return false;">
           <span class="fx-search-wrap">
             <svg class="fx-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-            <input type="search" name="q" value="{{ query }}" class="fx-search-input" placeholder="Buscar despesa ou categoria" aria-label="Buscar despesa ou categoria">
+            <input type="search" id="fx-live-search" name="q" value="{{ query }}" class="fx-search-input" placeholder="Buscar despesa..." aria-label="Buscar despesa">
           </span>
         </form>
-        <span class="fx-sum-chip num">Soma: <strong>R$ {{ filtered_total|brl }}</strong></span>
+        <select id="fx-sort-select" class="fx-sort-select" aria-label="Ordenar despesas">
+          <option value="date_desc">Mais recentes</option>
+          <option value="amount_desc">Maior valor</option>
+          <option value="amount_asc">Menor valor</option>
+        </select>
+        <span class="fx-sum-chip num">Soma: <strong id="fx-filtered-sum">R$ {{ filtered_total|brl }}</strong></span>
       </div>
     </header>
 
     {% if charges %}
       <div class="fx-table-wrap">
-        <table class="fx-table">
+        <table class="fx-table" id="fx-charges-table">
           <thead>
             <tr>
               <th style="width:58px;">Data</th>
               <th>Estabelecimento</th>
               <th style="width:146px;">Cartão</th>
-              <th style="width:106px;">Status</th>
-              <th style="width:112px; text-align:right;">Valor</th>
+              <th style="width:102px;">Status</th>
+              <th style="width:110px; text-align:right;">Valor</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody id="fx-charges-tbody">
             {% for ch in charges %}
-              <tr{% if forloop.counter > 14 %} data-extra-charge hidden{% endif %}>
+              <tr class="fx-row-clickable"
+                  data-charge-row
+                  data-date="{{ ch.transaction_date|date:'d/m/Y' }}"
+                  data-date-iso="{{ ch.transaction_date|date:'Y-m-d' }}"
+                  data-day="{{ ch.transaction_date.day }}"
+                  data-desc="{{ ch.description }}"
+                  data-cat="{{ ch.display_category }}"
+                  data-is-other="{% if ch.is_extra_category %}1{% else %}0{% endif %}"
+                  data-card-id="{{ ch.item_id }}"
+                  data-card-name="{{ ch.item.name }}"
+                  data-card-abbr="{{ ch.card_abbr }}"
+                  data-amount="{{ ch.amount|stringformat:'.2f' }}"
+                  data-amount-fmt="{{ ch.amount|brl }}"
+                  data-orig-cur="{{ ch.original_currency }}"
+                  data-orig-amt="{% if ch.original_amount %}{{ ch.original_amount|brl }}{% endif %}"
+                  data-inst="{{ ch.installment_short|default:'' }}"
+                  data-status="{% if ch.recurring_rule_id %}Prevista (recorrente){% elif ch.is_projected %}Prevista (parcela){% elif ch.amount < 0 %}Estorno / Crédito{% else %}Na fatura{% endif %}"
+                  data-status-kind="{% if ch.recurring_rule_id %}rec{% elif ch.is_projected %}proj{% elif ch.amount < 0 %}credit{% else %}paid{% endif %}"
+                  data-rule-edit-url="{% if ch.recurring_rule_id %}{% url 'planner:card_recurring_edit' rule_id=ch.recurring_rule_id %}?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}{% endif %}"
+                  tabindex="0"
+                  {% if forloop.counter > 14 %}data-extra-charge hidden{% endif %}>
                 <td class="num fx-td-date" title="{{ ch.transaction_date|date:'d/m/Y' }}">{{ ch.transaction_date|date:"d/m" }}</td>
                 <td class="fx-td-desc">
                   <strong class="fx-desc-title">{{ ch.description }}</strong>
                   <span class="fx-desc-sub">
-                    {% if ch.category %}{{ ch.category }}{% else %}Sem categoria{% endif %}
+                    {{ ch.display_category }}
                     {% if ch.original_currency != 'BRL' and ch.original_amount %} · {{ ch.original_currency }} {{ ch.original_amount|brl }}{% endif %}
                     {% if ch.installment_short %} · Parcela {{ ch.installment_short }}{% endif %}
                   </span>
@@ -172,9 +270,12 @@
           </tbody>
         </table>
       </div>
+      <div id="fx-no-matches" class="chart-empty fx-empty" hidden>
+        Nenhuma despesa corresponde à busca ou categoria selecionada.
+      </div>
       {% if charges_count > 14 %}
         <footer class="fx-ledger-foot" id="charges-more-bar">
-          <span class="num">Mostrando <strong id="charges-shown-count">14</strong> de {{ charges_count }}</span>
+          <span class="num">Mostrando <strong id="charges-shown-count">14</strong> de <span id="charges-total-count">{{ charges_count }}</span></span>
           <div class="fx-ledger-foot-actions">
             <button type="button" class="fx-btn-soft" id="charges-show-more">Mostrar mais</button>
             <button type="button" class="p-link-muted p-link-btn" id="charges-show-all">Ver todas ({{ charges_count }})</button>
@@ -189,16 +290,27 @@
   </div>
 
   <aside class="fx-rail">
-    <section class="fx-panel fx-cat-panel" aria-label="Categorias no mês">
+    <section class="fx-panel fx-cat-panel fx-pop-anchor" aria-label="Categorias no mês">
       <header class="fx-panel-head">
         <div>
-          <h2 class="fx-panel-title">Categorias</h2>
-          <p class="fx-panel-sub">Top 5 em {{ month_label|lower }}</p>
+          <h2 class="fx-panel-title">
+            <span>Categorias</span>
+            <button type="button" class="fx-info-btn" data-popover-target="pop-cats" aria-expanded="false" aria-controls="pop-cats" aria-label="Como as categorias são calculadas">?</button>
+          </h2>
+          <p class="fx-panel-sub">Clique em uma categoria para filtrar</p>
         </div>
         {% if extra_categories %}
           <button type="button" class="p-link-muted p-link-btn" id="cats-toggle-all">Ver todas (+{{ extra_categories|length }})</button>
         {% endif %}
       </header>
+      <div id="pop-cats" class="fx-popover fx-popover-right fx-popover-light" role="dialog" aria-label="Cálculo por categoria" hidden>
+        <div class="fx-popover-head">
+          <strong>Cálculo por categoria</strong>
+          <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+        </div>
+        <p class="fx-popover-note">Os percentuais consideram todas as compras positivas (reais e previstas) do mês no cartão selecionado.</p>
+        <p class="fx-popover-note">Passe o mouse nas fatias ou clique em qualquer categoria para filtrar o extrato instantaneamente.</p>
+      </div>
 
       {% if top_categories %}
         <div class="fx-cat-grid">
@@ -208,18 +320,31 @@
               {% for seg in donut_segments %}
                 <circle class="fx-donut-seg {{ seg.seg_class }}" cx="56" cy="56" r="42"
                         stroke-dasharray="{{ seg.dasharray }}"
-                        stroke-dashoffset="{{ seg.dashoffset }}"/>
+                        stroke-dashoffset="{{ seg.dashoffset }}"
+                        data-cat-key="{{ seg.filter_key }}"
+                        data-cat-label="{{ seg.name }}"
+                        data-cat-pct="{{ seg.pct }}%"
+                        data-cat-val="R$ {{ seg.amount|brl }}"
+                        role="button"
+                        tabindex="0"
+                        aria-label="Filtrar por {{ seg.name }}"/>
               {% endfor %}
             </svg>
-            <div class="fx-donut-center">
-              <strong class="num">{{ total_categories_count }}</strong>
-              <span>categ.</span>
+            <div class="fx-donut-center" id="fx-donut-center" data-default-top="{{ total_categories_count }}" data-default-sub="categ.">
+              <strong class="num" id="fx-donut-center-top">{{ total_categories_count }}</strong>
+              <span id="fx-donut-center-sub">categ.</span>
             </div>
           </div>
 
           <div class="fx-cat-legend">
             {% for cat in top_categories %}
-              <div class="fx-legend-row">
+              <div class="fx-legend-row"
+                   data-cat-key="{{ cat.filter_key }}"
+                   data-cat-label="{{ cat.name }}"
+                   data-cat-pct="{{ cat.pct }}%"
+                   data-cat-val="R$ {{ cat.amount|brl }}"
+                   role="button"
+                   tabindex="0">
                 <span class="fx-legend-name" title="{{ cat.name }}">
                   <i class="fx-dot {{ cat.seg_class }}"></i>
                   <span>{{ cat.name }}</span>
@@ -231,7 +356,13 @@
               </div>
             {% endfor %}
             {% if extra_categories %}
-              <div class="fx-legend-row fx-legend-other" id="cats-others-row">
+              <div class="fx-legend-row fx-legend-other" id="cats-others-row"
+                   data-cat-key="__others__"
+                   data-cat-label="Outras ({{ extra_categories|length }})"
+                   data-cat-pct="{{ extra_categories_pct }}%"
+                   data-cat-val="R$ {{ extra_categories_total|brl }}"
+                   role="button"
+                   tabindex="0">
                 <span class="fx-legend-name">
                   <i class="fx-dot fx-seg-other"></i>
                   <span>Outras ({{ extra_categories|length }})</span>
@@ -248,7 +379,13 @@
         {% if extra_categories %}
           <div id="cats-extra-list" class="fx-cat-extra" hidden>
             {% for cat in extra_categories %}
-              <div class="fx-legend-row">
+              <div class="fx-legend-row"
+                   data-cat-key="{{ cat.filter_key }}"
+                   data-cat-label="{{ cat.name }}"
+                   data-cat-pct="{{ cat.pct }}%"
+                   data-cat-val="R$ {{ cat.amount|brl }}"
+                   role="button"
+                   tabindex="0">
                 <span class="fx-legend-name" title="{{ cat.name }}">
                   <i class="fx-dot fx-seg-other"></i>
                   <span>{{ cat.name }}</span>
@@ -266,16 +403,31 @@
       {% endif %}
     </section>
 
-    <section class="fx-panel fx-sub-panel" id="novo-previsto" aria-label="Assinaturas e previstos">
+    <section class="fx-panel fx-sub-panel fx-pop-anchor" id="novo-previsto" aria-label="Assinaturas e previstos">
       <header class="fx-panel-head">
         <div>
-          <h2 class="fx-panel-title">Previstos e assinaturas <span class="fx-count-pill num">{{ recurring_rules|length }}</span></h2>
+          <h2 class="fx-panel-title">
+            <span>Previstos e assinaturas</span>
+            <span class="fx-count-pill num">{{ recurring_rules|length }}</span>
+            <button type="button" class="fx-info-btn" data-popover-target="pop-subs" aria-expanded="false" aria-controls="pop-subs" aria-label="Como o Previsto/mês é calculado">?</button>
+          </h2>
           <p class="fx-panel-sub num">Previsto/mês: <strong>R$ {{ recurring_active_monthly_total|brl }}</strong></p>
         </div>
         {% if card_items %}
           <button type="button" class="fx-btn-soft" data-open-modal="new-recurring-modal">+ Novo</button>
         {% endif %}
       </header>
+      <div id="pop-subs" class="fx-popover fx-popover-right fx-popover-light" role="dialog" aria-label="Como funciona o Previsto/mês" hidden>
+        <div class="fx-popover-head">
+          <strong>Como funciona o Previsto/mês</strong>
+          <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+        </div>
+        <div class="fx-popover-formula num">
+          <div><span>Regras ativas</span><strong>{{ recurring_rules_active_count }}</strong></div>
+          <div class="fx-formula-total"><span>Soma mensal</span><strong>R$ {{ recurring_active_monthly_total|brl }}</strong></div>
+        </div>
+        <p class="fx-popover-note"><strong>Pausar</strong> silencia a regra sem deixar a detecção automática recriar. <strong>Excluir</strong> apaga a regra e as projeções dela.</p>
+      </div>
 
       {% if recurring_rules %}
         <div class="fx-sub-list">
@@ -347,6 +499,52 @@
     </section>
   </aside>
 </section>
+
+<!-- Slide-over Charge Inspector Drawer -->
+<div id="fx-charge-drawer" class="fx-drawer-backdrop" role="dialog" aria-modal="true" aria-labelledby="fx-drw-title" hidden>
+  <aside class="fx-drawer">
+    <div class="fx-drawer-hero">
+      <div class="fx-drawer-hero-top">
+        <span class="fx-tile-monogram" id="fx-drw-abbr">CT</span>
+        <button type="button" class="fx-drawer-close" id="fx-drw-close" aria-label="Fechar detalhes">&times;</button>
+      </div>
+      <div class="fx-drawer-amount num" id="fx-drw-amount">R$ 0,00</div>
+      <div class="fx-drawer-fx num" id="fx-drw-fx" hidden></div>
+      <div class="fx-drawer-desc" id="fx-drw-title">Lançamento</div>
+    </div>
+
+    <div class="fx-drawer-body">
+      <div class="fx-drawer-grid">
+        <div class="fx-meta-box">
+          <span>Data</span>
+          <strong class="num" id="fx-drw-date">-</strong>
+        </div>
+        <div class="fx-meta-box">
+          <span>Status</span>
+          <strong id="fx-drw-status">-</strong>
+        </div>
+        <div class="fx-meta-box">
+          <span>Categoria</span>
+          <strong id="fx-drw-cat">-</strong>
+        </div>
+        <div class="fx-meta-box">
+          <span>Cartão</span>
+          <strong id="fx-drw-card">-</strong>
+        </div>
+        <div class="fx-meta-box" id="fx-drw-inst-box" hidden>
+          <span>Parcela</span>
+          <strong class="num" id="fx-drw-inst">-</strong>
+        </div>
+      </div>
+
+      <div class="fx-drawer-actions">
+        <a id="fx-drw-edit-rule" href="#" class="p-btn-primary fx-drawer-cta" hidden>Editar regra prevista</a>
+        <button type="button" id="fx-drw-make-rec" class="p-btn-primary fx-drawer-cta">Transformar em assinatura prevista</button>
+        <button type="button" id="fx-drw-filter-cat" class="fx-btn-soft fx-drawer-cta">Filtrar por esta categoria</button>
+      </div>
+    </div>
+  </aside>
+</div>
 
 {% if card_items %}
   <div id="new-recurring-modal" class="p-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="new-recurring-title">
@@ -440,46 +638,266 @@
 
 <script>
   (function () {
-    // Progressive reveal for statement ledger
+    // 1. Calculation Info Popovers
+    function closeAllPopovers() {
+      document.querySelectorAll('.fx-popover').forEach(function (pop) {
+        pop.hidden = true;
+      });
+      document.querySelectorAll('[data-popover-target]').forEach(function (btn) {
+        btn.setAttribute('aria-expanded', 'false');
+      });
+    }
+
+    document.addEventListener('click', function (ev) {
+      var trigger = ev.target.closest('[data-popover-target]');
+      if (trigger) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var id = trigger.getAttribute('data-popover-target');
+        var pop = document.getElementById(id);
+        if (!pop) return;
+        var willOpen = pop.hidden;
+        closeAllPopovers();
+        if (willOpen) {
+          pop.hidden = false;
+          trigger.setAttribute('aria-expanded', 'true');
+        }
+        return;
+      }
+      if (ev.target.closest('[data-popover-close]')) {
+        closeAllPopovers();
+        return;
+      }
+      if (!ev.target.closest('.fx-popover')) {
+        closeAllPopovers();
+      }
+    });
+
+    // 2. Synced hover highlight for Composition Bar + Metrics
+    document.querySelectorAll('[data-comp-key]').forEach(function (el) {
+      var key = el.getAttribute('data-comp-key');
+      el.addEventListener('mouseenter', function () {
+        document.querySelectorAll('[data-comp-key="' + key + '"]').forEach(function (m) {
+          m.classList.add('is-hover');
+        });
+      });
+      el.addEventListener('mouseleave', function () {
+        document.querySelectorAll('[data-comp-key="' + key + '"]').forEach(function (m) {
+          m.classList.remove('is-hover');
+        });
+      });
+    });
+
+    // 3. Interactive Statement Ledger (Live search, category filter, sort, pagination)
     var PAGE_INITIAL = 14;
     var PAGE_STEP = 25;
-    var extraCharges = Array.prototype.slice.call(document.querySelectorAll('[data-extra-charge]'));
+    var tbody = document.getElementById('fx-charges-tbody');
+    var allRows = tbody ? Array.prototype.slice.call(tbody.querySelectorAll('[data-charge-row]')) : [];
+    var searchInp = document.getElementById('fx-live-search');
+    var sortSel = document.getElementById('fx-sort-select');
+    var sumEl = document.getElementById('fx-filtered-sum');
+    var noMatchesEl = document.getElementById('fx-no-matches');
+    var moreBar = document.getElementById('charges-more-bar');
     var shownCountEl = document.getElementById('charges-shown-count');
+    var totalCountEl = document.getElementById('charges-total-count');
     var showMoreBtn = document.getElementById('charges-show-more');
     var showAllBtn = document.getElementById('charges-show-all');
-    var moreBar = document.getElementById('charges-more-bar');
+    var catChip = document.getElementById('fx-cat-filter-chip');
+    var catChipName = document.getElementById('fx-cat-filter-name');
+    var catChipClear = document.getElementById('fx-cat-filter-clear');
 
-    function updateChargesBar() {
-      var remaining = extraCharges.filter(function (row) { return row.hidden; }).length;
-      var shown = PAGE_INITIAL + (extraCharges.length - remaining);
-      if (shownCountEl) shownCountEl.textContent = String(shown);
-      if (remaining === 0 && moreBar) {
-        moreBar.hidden = true;
-      } else if (showMoreBtn) {
-        var step = Math.min(PAGE_STEP, remaining);
-        showMoreBtn.textContent = 'Mostrar mais (+' + step + ')';
+    var activeCatKey = '';
+    var activeCatLabel = '';
+    var visibleLimit = PAGE_INITIAL;
+
+    function fmtBrl(n) {
+      return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function parseAttrAmount(row) {
+      var raw = String(row.getAttribute('data-amount') || '0').replace(',', '.');
+      var n = parseFloat(raw);
+      return isFinite(n) ? n : 0;
+    }
+
+    function applyLedgerView() {
+      if (!tbody) return;
+      var q = searchInp ? searchInp.value.trim().toLowerCase() : '';
+      var sortMode = sortSel ? sortSel.value : 'date_desc';
+
+      var sorted = allRows.slice().sort(function (a, b) {
+        if (sortMode === 'amount_desc') {
+          return parseAttrAmount(b) - parseAttrAmount(a);
+        }
+        if (sortMode === 'amount_asc') {
+          return parseAttrAmount(a) - parseAttrAmount(b);
+        }
+        return (b.getAttribute('data-date-iso') || '').localeCompare(a.getAttribute('data-date-iso') || '');
+      });
+
+      var matched = [];
+      var sumCents = 0;
+      sorted.forEach(function (row) {
+        tbody.appendChild(row);
+        var hay = (
+          (row.getAttribute('data-desc') || '') + ' ' +
+          (row.getAttribute('data-cat') || '') + ' ' +
+          (row.getAttribute('data-card-name') || '')
+        ).toLowerCase();
+        var catOk = true;
+        if (activeCatKey === '__others__') {
+          catOk = row.getAttribute('data-is-other') === '1';
+        } else if (activeCatKey) {
+          catOk = (row.getAttribute('data-cat') || '') === activeCatKey;
+        }
+        var searchOk = !q || hay.indexOf(q) !== -1;
+        if (catOk && searchOk) {
+          matched.push(row);
+          sumCents += Math.round(parseAttrAmount(row) * 100);
+        } else {
+          row.hidden = true;
+        }
+      });
+
+      matched.forEach(function (row, idx) {
+        row.hidden = idx >= visibleLimit;
+      });
+
+      if (sumEl) sumEl.textContent = 'R$ ' + fmtBrl(sumCents / 100);
+      if (noMatchesEl) noMatchesEl.hidden = matched.length > 0;
+
+      if (catChip && catChipName) {
+        if (activeCatKey) {
+          catChipName.textContent = activeCatLabel || activeCatKey;
+          catChip.hidden = false;
+        } else {
+          catChip.hidden = true;
+        }
+      }
+
+      if (moreBar) {
+        var shown = Math.min(visibleLimit, matched.length);
+        var remaining = Math.max(0, matched.length - shown);
+        if (shownCountEl) shownCountEl.textContent = String(shown);
+        if (totalCountEl) totalCountEl.textContent = String(matched.length);
+        moreBar.hidden = remaining === 0;
+        if (showMoreBtn) {
+          showMoreBtn.textContent = 'Mostrar mais (+' + Math.min(PAGE_STEP, remaining) + ')';
+        }
+        if (showAllBtn) {
+          showAllBtn.textContent = 'Ver todas (' + matched.length + ')';
+        }
       }
     }
 
     if (showMoreBtn) {
       showMoreBtn.addEventListener('click', function () {
-        var revealed = 0;
-        extraCharges.forEach(function (row) {
-          if (row.hidden && revealed < PAGE_STEP) {
-            row.hidden = false;
-            revealed += 1;
-          }
-        });
-        updateChargesBar();
+        visibleLimit += PAGE_STEP;
+        applyLedgerView();
       });
     }
     if (showAllBtn) {
       showAllBtn.addEventListener('click', function () {
-        extraCharges.forEach(function (row) { row.hidden = false; });
-        updateChargesBar();
+        visibleLimit = 99999;
+        applyLedgerView();
       });
     }
-    if (extraCharges.length) updateChargesBar();
+    if (searchInp) {
+      searchInp.addEventListener('input', function () {
+        visibleLimit = PAGE_INITIAL;
+        applyLedgerView();
+      });
+    }
+    if (sortSel) {
+      sortSel.addEventListener('change', function () {
+        applyLedgerView();
+      });
+    }
+
+    // 4. Interactive SVG Donut & Category Legend
+    var donutCenterTop = document.getElementById('fx-donut-center-top');
+    var donutCenterSub = document.getElementById('fx-donut-center-sub');
+    var donutWrapCenter = document.getElementById('fx-donut-center');
+    var catItems = Array.prototype.slice.call(document.querySelectorAll('[data-cat-key]'));
+
+    function setDonutCenter(topText, subText) {
+      if (donutCenterTop) donutCenterTop.textContent = topText;
+      if (donutCenterSub) donutCenterSub.textContent = subText;
+    }
+
+    function resetDonutCenter() {
+      if (!donutWrapCenter) return;
+      if (activeCatKey) {
+        var found = catItems.find(function (el) {
+          return el.getAttribute('data-cat-key') === activeCatKey;
+        });
+        if (found) {
+          setDonutCenter(found.getAttribute('data-cat-pct') || '', found.getAttribute('data-cat-val') || '');
+          return;
+        }
+      }
+      setDonutCenter(
+        donutWrapCenter.getAttribute('data-default-top') || '',
+        donutWrapCenter.getAttribute('data-default-sub') || 'categ.'
+      );
+    }
+
+    function applyCategorySelection(key, label) {
+      if (activeCatKey === key) {
+        activeCatKey = '';
+        activeCatLabel = '';
+      } else {
+        activeCatKey = key;
+        activeCatLabel = label;
+      }
+      visibleLimit = PAGE_INITIAL;
+      catItems.forEach(function (el) {
+        el.classList.toggle('is-selected', Boolean(activeCatKey) && el.getAttribute('data-cat-key') === activeCatKey);
+      });
+      resetDonutCenter();
+      applyLedgerView();
+    }
+
+    catItems.forEach(function (el) {
+      var key = el.getAttribute('data-cat-key');
+      var label = el.getAttribute('data-cat-label') || key;
+      var pct = el.getAttribute('data-cat-pct') || '';
+      var val = el.getAttribute('data-cat-val') || '';
+
+      el.addEventListener('mouseenter', function () {
+        catItems.forEach(function (other) {
+          var same = other.getAttribute('data-cat-key') === key;
+          other.classList.toggle('is-dim', !same);
+          other.classList.toggle('is-active-slice', same);
+        });
+        setDonutCenter(pct, val);
+      });
+      el.addEventListener('mouseleave', function () {
+        catItems.forEach(function (other) {
+          other.classList.remove('is-dim', 'is-active-slice');
+        });
+        resetDonutCenter();
+      });
+      el.addEventListener('click', function () {
+        applyCategorySelection(key, label);
+      });
+      el.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          applyCategorySelection(key, label);
+        }
+      });
+    });
+
+    if (catChipClear) {
+      catChipClear.addEventListener('click', function () {
+        activeCatKey = '';
+        activeCatLabel = '';
+        catItems.forEach(function (el) { el.classList.remove('is-selected'); });
+        resetDonutCenter();
+        applyLedgerView();
+      });
+    }
 
     // Expand/collapse categories beyond Top 5
     var catsBtn = document.getElementById('cats-toggle-all');
@@ -496,6 +914,127 @@
       });
     }
 
+    // 5. Slide-over Charge Inspector Drawer
+    var drawerBackdrop = document.getElementById('fx-charge-drawer');
+    var drwClose = document.getElementById('fx-drw-close');
+    var drwAbbr = document.getElementById('fx-drw-abbr');
+    var drwAmount = document.getElementById('fx-drw-amount');
+    var drwFx = document.getElementById('fx-drw-fx');
+    var drwTitle = document.getElementById('fx-drw-title');
+    var drwDate = document.getElementById('fx-drw-date');
+    var drwStatus = document.getElementById('fx-drw-status');
+    var drwCat = document.getElementById('fx-drw-cat');
+    var drwCard = document.getElementById('fx-drw-card');
+    var drwInstBox = document.getElementById('fx-drw-inst-box');
+    var drwInst = document.getElementById('fx-drw-inst');
+    var drwEditRule = document.getElementById('fx-drw-edit-rule');
+    var drwMakeRec = document.getElementById('fx-drw-make-rec');
+    var drwFilterCat = document.getElementById('fx-drw-filter-cat');
+    var selectedRow = null;
+
+    function closeDrawer() {
+      if (drawerBackdrop) drawerBackdrop.hidden = true;
+    }
+
+    function openDrawerForRow(row) {
+      if (!drawerBackdrop || !row) return;
+      selectedRow = row;
+      if (drwAbbr) drwAbbr.textContent = row.getAttribute('data-card-abbr') || 'CT';
+      if (drwAmount) drwAmount.textContent = 'R$ ' + (row.getAttribute('data-amount-fmt') || '0,00');
+      var origCur = row.getAttribute('data-orig-cur') || 'BRL';
+      var origAmt = row.getAttribute('data-orig-amt') || '';
+      if (drwFx) {
+        if (origCur !== 'BRL' && origAmt) {
+          drwFx.textContent = 'Compra original: ' + origCur + ' ' + origAmt;
+          drwFx.hidden = false;
+        } else {
+          drwFx.hidden = true;
+        }
+      }
+      if (drwTitle) drwTitle.textContent = row.getAttribute('data-desc') || '';
+      if (drwDate) drwDate.textContent = row.getAttribute('data-date') || '-';
+      if (drwStatus) drwStatus.textContent = row.getAttribute('data-status') || '-';
+      if (drwCat) drwCat.textContent = row.getAttribute('data-cat') || 'Outros';
+      if (drwCard) drwCard.textContent = row.getAttribute('data-card-name') || '-';
+      var inst = row.getAttribute('data-inst') || '';
+      if (drwInstBox && drwInst) {
+        if (inst) {
+          drwInst.textContent = inst;
+          drwInstBox.hidden = false;
+        } else {
+          drwInstBox.hidden = true;
+        }
+      }
+      var ruleUrl = row.getAttribute('data-rule-edit-url') || '';
+      if (drwEditRule && drwMakeRec) {
+        if (ruleUrl) {
+          drwEditRule.href = ruleUrl;
+          drwEditRule.hidden = false;
+          drwMakeRec.hidden = true;
+        } else {
+          drwEditRule.hidden = true;
+          drwMakeRec.hidden = false;
+        }
+      }
+      drawerBackdrop.hidden = false;
+    }
+
+    allRows.forEach(function (row) {
+      row.addEventListener('click', function () {
+        openDrawerForRow(row);
+      });
+      row.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') openDrawerForRow(row);
+      });
+    });
+
+    if (drwClose) drwClose.addEventListener('click', closeDrawer);
+    if (drawerBackdrop) {
+      drawerBackdrop.addEventListener('click', function (ev) {
+        if (ev.target === drawerBackdrop) closeDrawer();
+      });
+    }
+    if (drwFilterCat) {
+      drwFilterCat.addEventListener('click', function () {
+        if (!selectedRow) return;
+        var cat = selectedRow.getAttribute('data-cat') || 'Outros';
+        closeDrawer();
+        applyCategorySelection(cat, cat);
+      });
+    }
+    if (drwMakeRec) {
+      drwMakeRec.addEventListener('click', function () {
+        if (!selectedRow) return;
+        closeDrawer();
+        var modalEl = document.getElementById('new-recurring-modal');
+        if (!modalEl) return;
+        var cSel = document.getElementById('rec-card');
+        var nInp = document.getElementById('rec-name');
+        var curS = document.getElementById('rec-currency');
+        var aInp = document.getElementById('rec-amount');
+        var dInp = document.getElementById('rec-day');
+        var pInp = document.getElementById('rec-pattern');
+        var origCur = selectedRow.getAttribute('data-orig-cur') || 'BRL';
+        var origAmt = selectedRow.getAttribute('data-orig-amt') || '';
+        if (cSel) cSel.value = selectedRow.getAttribute('data-card-id') || cSel.value;
+        if (nInp) nInp.value = selectedRow.getAttribute('data-desc') || '';
+        if (curS) curS.value = origCur === 'USD' ? 'USD' : 'BRL';
+        if (aInp) aInp.value = (origCur === 'USD' && origAmt) ? origAmt : (selectedRow.getAttribute('data-amount-fmt') || '');
+        if (dInp) dInp.value = selectedRow.getAttribute('data-day') || '';
+        if (pInp) pInp.value = selectedRow.getAttribute('data-desc') || '';
+        modalEl.classList.add('is-open');
+        if (typeof updatePreview === 'function') updatePreview();
+        if (nInp) nInp.focus();
+      });
+    }
+
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') {
+        closeAllPopovers();
+        closeDrawer();
+      }
+    });
+
     // Auto-open modal when arriving via #abrir-previsto
     if (window.location.hash === '#abrir-previsto') {
       var modalEl = document.getElementById('new-recurring-modal');
@@ -506,7 +1045,7 @@
       }
     }
 
-    // Live installment & closing-day preview inside creation modal
+    // 6. Live installment & closing-day preview inside creation modal
     var cardSel = document.getElementById('rec-card');
     var curSel = document.getElementById('rec-currency');
     var amtInp = document.getElementById('rec-amount');
@@ -535,10 +1074,6 @@
       }
       var v = parseFloat(s);
       return isFinite(v) && v > 0 ? v : NaN;
-    }
-
-    function fmtBrl(n) {
-      return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
     function addMonth(y, m, offset) {
@@ -615,6 +1150,8 @@
       el.addEventListener('input', updatePreview);
       el.addEventListener('change', updatePreview);
     });
+
+    if (allRows.length) applyLedgerView();
   })();
 </script>
 {% endblock %}
