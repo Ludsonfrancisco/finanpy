@@ -35,6 +35,7 @@ urlpatterns = [
     path('transacoes/', include('transactions.urls')),
     path('contas-fixas/', include('bills.urls')),
     path('cartoes/', include('cards.urls')),
+    path('openfinance/', include('openfinance.urls')),
     path('ai/', include('ai.urls')),
     path('api/planner/', include('api.planner_urls')),
     path('api/v1/', include('api.urls')),

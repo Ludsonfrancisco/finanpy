@@ -1777,3 +1777,213 @@ select {
     padding: 28px 24px 32px;
   }
 }
+
+/* Credit Limits Panel & Per-Card Bars */
+.p-limits-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+}
+
+.p-limit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: var(--p-radius-md);
+  border: 1px solid var(--p-border);
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--p-ink);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.p-limit-box:hover {
+  border-color: var(--p-ink-muted);
+}
+
+.p-limit-box.is-active {
+  border-color: var(--p-bronze);
+  box-shadow: 0 0 0 2px var(--p-bronze-soft);
+}
+
+.p-limit-box-dark {
+  background: var(--p-titanium);
+  border-color: var(--p-titanium-border);
+  color: var(--p-titanium-text);
+}
+
+.p-limit-box-dark:hover {
+  border-color: var(--p-bronze-bright);
+}
+
+.p-limit-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.p-limit-who {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.p-limit-badge {
+  font-size: 11px;
+  color: var(--p-ink-muted);
+}
+
+.p-limit-box-dark .p-limit-badge {
+  color: var(--p-titanium-muted);
+}
+
+.p-limit-val {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+  color: var(--p-sage);
+}
+
+.p-limit-box-dark .p-limit-val {
+  color: var(--p-sage-bright);
+}
+
+.p-limit-sub {
+  font-size: 11.5px;
+  color: var(--p-ink-muted);
+}
+
+.p-limit-box-dark .p-limit-sub {
+  color: var(--p-titanium-muted);
+}
+
+.p-limit-bar {
+  display: flex;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--p-track);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.p-limit-bar-dark {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.p-lb-used {
+  display: block;
+  height: 100%;
+  background: var(--p-steel);
+}
+
+.p-lb-forecast {
+  display: block;
+  height: 100%;
+  background: var(--p-bronze);
+}
+
+.p-limit-bar-dark .p-lb-forecast {
+  background: var(--p-bronze-bright);
+}
+
+.p-limit-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--p-ink-muted);
+  margin-top: 2px;
+}
+
+.p-limit-box-dark .p-limit-foot {
+  color: var(--p-titanium-muted);
+}
+
+.p-limit-empty {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--p-ink-muted);
+  padding-top: 4px;
+}
+
+.p-limit-box-dark .p-limit-empty {
+  color: var(--p-titanium-muted);
+}
+
+.p-card-limit {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px solid var(--p-row-border);
+}
+
+.p-card-limit-row,
+.p-card-limit-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--p-ink-muted);
+}
+
+.p-card-limit-empty {
+  padding-top: 6px;
+  border-top: 1px solid var(--p-row-border);
+  font-size: 11.5px;
+}
+
+.p-dk-limit {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.p-dk-limit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--p-titanium-muted);
+}
+
+.p-dk-limit-link {
+  color: var(--p-bronze-bright);
+  font-weight: 600;
+}
+
+.p-dk-limit-link:hover {
+  text-decoration: underline;
+}
+
+.p-dk-limit-val {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--p-titanium-muted);
+}
+
+.p-dk-limit-val strong {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--p-sage-bright);
+}
+
+.p-dk-limit-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--p-titanium-muted);
+}

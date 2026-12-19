@@ -101,6 +101,23 @@
       </form>
     </div>
   </div>
+
+  <div class="p-panel" style="margin-top:16px;">
+    <div class="p-phead">
+      <div>
+        <h3 class="p-ptitle">Webhook automático do Pluggy (grátis)</h3>
+        <p class="p-psub">Atualiza faturas, compras e limites sozinho sempre que o banco sincronizar</p>
+      </div>
+      {% if has_pluggy_webhook_secret %}
+        <span class="p-status-paid">Configurado</span>
+      {% else %}
+        <span class="p-status-open">Aguardando PLUGGY_WEBHOOK_SECRET</span>
+      {% endif %}
+    </div>
+    <p style="font-size:12.5px; color:var(--p-ink-muted); line-height:1.55;">
+      No painel da Pluggy (<strong>Monitorar &rarr; Webhooks</strong>), aponte o evento <code>item/updated</code> e <code>transactions/created</code> para <code>/openfinance/webhooks/pluggy/?secret=SEU_SEGREDO</code> com <code>PLUGGY_WEBHOOK_SECRET</code> definido no EasyPanel.
+    </p>
+  </div>
 </section>
 
 <section>

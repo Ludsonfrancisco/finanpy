@@ -551,6 +551,13 @@ def build_month_snapshot(
         for m in proj_months
     ]
 
+    card_limits = build_card_limits_summary(
+        household=household,
+        card_items=card_items,
+        target=target,
+        entries=entries,
+    )
+
     return {
         'month': target,
         'month_key': f'{target:%Y-%m}',
@@ -580,6 +587,7 @@ def build_month_snapshot(
         'card_recurring_forecast_count': card_recurring_forecast_count,
         'card_recurring_reconciled_count': card_recurring_reconciled_count,
         'card_recurring_rules_count': len(active_card_rules),
+        'card_limits': card_limits,
         'card_future_series': card_future_series,
         'chart_series': chart_series,
         'peak_month': peak_month,
@@ -685,6 +693,245 @@ def build_projection_matrix(
     }
 
 
+def _compute_limit_box(
+    *,
+    credit_limit: Decimal,
+    used_amount: Decimal,
+    bank_available: Decimal,
+    pending_forecast: Decimal,
+) -> dict:
+    """Compute exact credit limit utilization percentages and free amount."""
+    credit_limit = quantize_money(credit_limit)
+    used_amount = quantize_money(used_amount)
+    bank_available = quantize_money(bank_available)
+    pending_forecast = quantize_money(pending_forecast)
+    has_limit = credit_limit > ZERO
+    free_after_forecast = quantize_money(max(bank_available - pending_forecast, ZERO))
+
+    if has_limit:
+        used_pct = min(
+            100,
+            int(
+                (used_amount / credit_limit * 100).quantize(
+                    Decimal('1'), rounding=ROUND_HALF_UP
+                )
+            ),
+        )
+        effective_forecast = min(pending_forecast, bank_available)
+        raw_forecast_pct = int(
+            (effective_forecast / credit_limit * 100).quantize(
+                Decimal('1'), rounding=ROUND_HALF_UP
+            )
+        )
+        forecast_pct = min(
+            100 - used_pct,
+            max(1, raw_forecast_pct) if effective_forecast > ZERO else 0,
+        )
+        free_pct = max(0, 100 - used_pct - forecast_pct)
+    else:
+        used_pct = 0
+        forecast_pct = 0
+        free_pct = 0
+
+    return {
+        'has_limit': has_limit,
+        'credit_limit': credit_limit,
+        'used_amount': used_amount,
+        'bank_available': bank_available,
+        'pending_forecast': pending_forecast,
+        'free_after_forecast': free_after_forecast,
+        'used_pct': used_pct,
+        'forecast_pct': forecast_pct,
+        'free_pct': free_pct,
+        'utilization_pct': used_pct + forecast_pct,
+    }
+
+
+def build_card_limits_summary(
+    *,
+    household: Household,
+    card_items: list[MonthlyPlanItem],
+    target: date,
+    entries: dict[tuple[int, date], MonthlyEntry],
+) -> dict:
+    """Compute per-card, per-owner, and unified credit limit utilization."""
+    target = normalize_month(target)
+    open_cycle_by_item: dict[int, date] = {}
+    for item in card_items:
+        target_entry = entries.get((item.id, target))
+        if target_entry is not None and target_entry.is_paid:
+            open_cycle_by_item[item.id] = add_months(target, 1)
+        else:
+            open_cycle_by_item[item.id] = target
+
+    needed_forecast_months = set(open_cycle_by_item.values())
+    pending_forecast_by_item: dict[int, Decimal] = {}
+    if card_items and needed_forecast_months:
+        rows = CardStatementCharge.objects.filter(
+            household=household,
+            item__in=card_items,
+            bill_month__in=needed_forecast_months,
+            recurring_rule__isnull=False,
+            is_projected=True,
+        ).values_list('item_id', 'bill_month', 'amount')
+        for item_id, bill_month, amt in rows:
+            if open_cycle_by_item.get(item_id) == bill_month:
+                pending_forecast_by_item[item_id] = (
+                    pending_forecast_by_item.get(item_id, ZERO) + amt
+                )
+
+    owner_order = {
+        FinancialOwner.SELF: 0,
+        FinancialOwner.SPOUSE: 1,
+        FinancialOwner.SHARED: 2,
+    }
+    owner_param_map = {
+        FinancialOwner.SELF: 'self',
+        FinancialOwner.SPOUSE: 'spouse',
+        FinancialOwner.SHARED: 'shared',
+    }
+
+    by_item: dict[int, dict] = {}
+    owner_groups: dict[int, dict] = {}
+
+    total_limit = ZERO
+    total_used = ZERO
+    total_bank_avail = ZERO
+    total_forecast = ZERO
+    total_cards_with_limit = 0
+
+    for item in card_items:
+        open_cycle = open_cycle_by_item[item.id]
+        pending_fc = quantize_money(pending_forecast_by_item.get(item.id, ZERO))
+
+        if item.credit_limit is not None and item.credit_limit > ZERO:
+            c_limit = quantize_money(item.credit_limit)
+            if item.available_credit_limit is not None:
+                bank_avail = quantize_money(min(item.available_credit_limit, c_limit))
+                used = quantize_money(max(c_limit - bank_avail, ZERO))
+            else:
+                manual_open_sum = ZERO
+                for offset in range(6):
+                    m = add_months(open_cycle, offset)
+                    entry = entries.get((item.id, m))
+                    if offset == 0:
+                        if entry is None:
+                            if item.applies_to_month(m):
+                                manual_open_sum += item.default_amount
+                        elif not entry.is_paid:
+                            manual_open_sum += (
+                                entry.amount
+                                if entry.amount is not None
+                                else item.default_amount
+                            )
+                    elif entry is not None and not entry.is_paid and entry.amount is not None:
+                        manual_open_sum += entry.amount
+                used = quantize_money(min(manual_open_sum, c_limit))
+                bank_avail = quantize_money(max(c_limit - used, ZERO))
+
+            box = _compute_limit_box(
+                credit_limit=c_limit,
+                used_amount=used,
+                bank_available=bank_avail,
+                pending_forecast=pending_fc,
+            )
+            box.update(
+                {
+                    'is_live_bank': item.available_credit_limit is not None,
+                    'limit_updated_at': item.limit_updated_at,
+                    'open_cycle_month': open_cycle,
+                }
+            )
+        else:
+            box = _compute_limit_box(
+                credit_limit=ZERO,
+                used_amount=ZERO,
+                bank_available=ZERO,
+                pending_forecast=pending_fc,
+            )
+            box.update(
+                {
+                    'is_live_bank': False,
+                    'limit_updated_at': None,
+                    'open_cycle_month': open_cycle,
+                }
+            )
+
+        by_item[item.pk] = box
+
+        owner = item.financial_owner
+        grp = owner_groups.setdefault(
+            owner.pk,
+            {
+                'owner': owner,
+                'credit_limit': ZERO,
+                'used_amount': ZERO,
+                'bank_available': ZERO,
+                'pending_forecast': ZERO,
+                'cards_count': 0,
+                'cards_with_limit_count': 0,
+            },
+        )
+        grp['cards_count'] += 1
+        if box['has_limit']:
+            grp['cards_with_limit_count'] += 1
+            grp['credit_limit'] += box['credit_limit']
+            grp['used_amount'] += box['used_amount']
+            grp['bank_available'] += box['bank_available']
+            grp['pending_forecast'] += box['pending_forecast']
+
+            total_cards_with_limit += 1
+            total_limit += box['credit_limit']
+            total_used += box['used_amount']
+            total_bank_avail += box['bank_available']
+            total_forecast += box['pending_forecast']
+
+    owner_boxes = []
+    for grp in sorted(
+        owner_groups.values(),
+        key=lambda g: (
+            owner_order.get(g['owner'].type, 9),
+            g['owner'].name.lower(),
+        ),
+    ):
+        owner = grp['owner']
+        owner_box = _compute_limit_box(
+            credit_limit=grp['credit_limit'],
+            used_amount=grp['used_amount'],
+            bank_available=grp['bank_available'],
+            pending_forecast=grp['pending_forecast'],
+        )
+        owner_box.update(
+            {
+                'owner_name': owner.name,
+                'owner_type': owner.type,
+                'owner_param': owner_param_map.get(owner.type, 'all'),
+                'cards_count': grp['cards_count'],
+                'cards_with_limit_count': grp['cards_with_limit_count'],
+            }
+        )
+        owner_boxes.append(owner_box)
+
+    total_box = _compute_limit_box(
+        credit_limit=total_limit,
+        used_amount=total_used,
+        bank_available=total_bank_avail,
+        pending_forecast=total_forecast,
+    )
+    total_box.update(
+        {
+            'cards_count': len(card_items),
+            'cards_with_limit_count': total_cards_with_limit,
+        }
+    )
+
+    return {
+        'total': total_box,
+        'by_owner': owner_boxes,
+        'by_item': by_item,
+    }
+
+
 def build_cards_and_debts(
     *,
     household: Household,
@@ -694,9 +941,24 @@ def build_cards_and_debts(
     """Build context for Cartões e dívidas screen."""
     target = normalize_month(month)
     owner = resolve_owner(household, owner_param)
-    items = list(_base_items_qs(household, owner))
+    all_items = list(_base_items_qs(household, None))
+    items = (
+        [i for i in all_items if i.financial_owner_id == owner.id]
+        if owner is not None
+        else all_items
+    )
     future_months = [add_months(target, idx) for idx in range(6)]
     entries = _entries_map(household, future_months)
+
+    all_household_cards = [
+        i for i in all_items if i.debt_type == MonthlyPlanItem.CARD
+    ]
+    limits_summary = build_card_limits_summary(
+        household=household,
+        card_items=all_household_cards,
+        target=target,
+        entries=entries,
+    )
 
     card_item_ids = [i.pk for i in items if i.debt_type == MonthlyPlanItem.CARD]
     charges_count_by_item = (
@@ -790,6 +1052,7 @@ def build_cards_and_debts(
                     total_charges_by_item.get(item.pk, 0) > 0
                     or item.pluggy_account_link_id is not None
                 ),
+                'limit': limits_summary['by_item'].get(item.pk),
             }
         )
 
@@ -841,6 +1104,7 @@ def build_cards_and_debts(
         'cards_current_paid_total': cards_current_paid_total,
         'cards_future_total': cards_future_total,
         'cards_count': sum(len(v) for v in cards_by_owner.values()),
+        'limits_summary': limits_summary,
         'other_debts': other_debts,
         'other_debts_monthly': other_debts_monthly,
     }

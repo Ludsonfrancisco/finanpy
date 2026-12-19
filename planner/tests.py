@@ -1250,3 +1250,133 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         self.assertEqual(paid_snap['open_cards'], [])
         html_paid = self.client.get(home_url, {'mes': '2027-01'}).content.decode('utf-8')
         self.assertNotIn('Gastos previstos nos cartões (ainda não debitaram)', html_paid)
+
+    def test_card_limits_unified_split_and_forecast_deduction_without_double_count(self):
+        owner_spouse = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SPOUSE
+        )
+        self.card.credit_limit = Decimal('5000.00')
+        self.card.available_credit_limit = Decimal('2535.26')
+        self.card.save(update_fields=['credit_limit', 'available_credit_limit'])
+
+        CardRecurringRule.objects.create(
+            household=self.household,
+            item=self.card,
+            name='Anthropic Claude',
+            match_pattern='anthropic claude',
+            currency_code='BRL',
+            expected_amount=Decimal('110.00'),
+            expected_day=18,
+            is_active=True,
+        )
+        CardRecurringRule.objects.create(
+            household=self.household,
+            item=self.card,
+            name='Contabo',
+            match_pattern='contabo',
+            currency_code='USD',
+            foreign_amount=Decimal('5.40'),
+            expected_amount=Decimal('32.40'),
+            expected_day=29,
+            is_active=True,
+        )
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=self.card,
+            month=date(2026, 12, 1),
+            amount=Decimal('900.00'),
+            is_paid=True,
+        )
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=self.card,
+            open_cycle_month=date(2027, 1, 1),
+            months_ahead=2,
+            sync_entry_totals=True,
+        )
+
+        # Manual card for spouse (no live available_credit_limit from Pluggy)
+        spouse_card = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=owner_spouse,
+            name='Cartão Ericka Nubank',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=15,
+            default_amount=Decimal('0.00'),
+            credit_limit=Decimal('4000.00'),
+            start_month=date(2026, 12, 1),
+        )
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=spouse_card,
+            month=date(2027, 1, 1),
+            amount=Decimal('1500.00'),
+            is_paid=False,
+        )
+
+        data = build_cards_and_debts(household=self.household, month=date(2027, 1, 1))
+        summary = data['limits_summary']
+        self.assertEqual(summary['total']['credit_limit'], Decimal('9000.00'))
+        self.assertEqual(summary['total']['used_amount'], Decimal('3964.74'))
+        self.assertEqual(summary['total']['pending_forecast'], Decimal('142.40'))
+        self.assertEqual(summary['total']['free_after_forecast'], Decimal('4892.86'))
+
+        by_owner = {g['owner_param']: g for g in summary['by_owner']}
+        self.assertEqual(by_owner['self']['free_after_forecast'], Decimal('2392.86'))
+        self.assertEqual(by_owner['spouse']['free_after_forecast'], Decimal('2500.00'))
+
+        # Paid Dec/26 still looks at open Jan/27 cycle for self.card's pending forecast
+        dec_data = build_cards_and_debts(household=self.household, month=date(2026, 12, 1))
+        dec_by_owner = {g['owner_param']: g for g in dec_data['limits_summary']['by_owner']}
+        self.assertEqual(dec_by_owner['self']['pending_forecast'], Decimal('142.40'))
+        self.assertEqual(dec_by_owner['self']['free_after_forecast'], Decimal('2392.86'))
+
+        # Claude debits: bank lowers available limit by 110.00 and forecast drops out -> zero double-count
+        self.card.available_credit_limit = Decimal('2425.26')
+        self.card.save(update_fields=['available_credit_limit'])
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='claude-debited-limit-test',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 18),
+            description='ANTHROPIC CLAUDE SUB',
+            category='Subscriptions',
+            amount=Decimal('110.00'),
+        )
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=self.card,
+            open_cycle_month=date(2027, 1, 1),
+            months_ahead=2,
+            sync_entry_totals=True,
+        )
+
+        after_data = build_cards_and_debts(household=self.household, month=date(2027, 1, 1))
+        after_self = next(
+            g for g in after_data['limits_summary']['by_owner'] if g['owner_param'] == 'self'
+        )
+        self.assertEqual(after_self['pending_forecast'], Decimal('32.40'))
+        self.assertEqual(after_self['used_amount'], Decimal('2574.74'))
+        self.assertEqual(after_self['free_after_forecast'], Decimal('2392.86'))
+
+        # Verify both pages render limits and stay free of purple/violet
+        self.client.force_login(self.user)
+        cards_html = self.client.get(
+            reverse('planner:cards'), {'mes': '2027-01'}
+        ).content.decode('utf-8')
+        self.assertIn('Limites de crédito', cards_html)
+        self.assertIn('Geral (Casal)', cards_html)
+        self.assertIn('2.392,86', cards_html)
+        self.assertIn('2.500,00', cards_html)
+        self.assertIn('4.892,86', cards_html)
+        self.assertNotRegex(cards_html, r'(?i)\b(?:purple|violet)\b')
+
+        home_html = self.client.get(
+            reverse('planner:month'), {'mes': '2027-01'}
+        ).content.decode('utf-8')
+        self.assertIn('Limite livre após previstos', home_html)
+        self.assertIn('4.892,86', home_html)
+        self.assertNotRegex(home_html, r'(?i)\b(?:purple|violet)\b')

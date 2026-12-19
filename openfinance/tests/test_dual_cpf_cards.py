@@ -2,6 +2,7 @@
 
 import datetime
 import io
+import json
 import os
 from decimal import Decimal
 from unittest import mock
@@ -28,6 +29,7 @@ from openfinance.client import (
 from openfinance.ingestion import link_item_accounts
 from openfinance.models import PluggyAccountLink, PluggyItem
 from openfinance.tests.support import FakePluggyServer, json_route
+from openfinance.webhooks import PluggyWebhookView
 from planner.models import (
     CardRecurringRule,
     CardStatementCharge,
@@ -102,10 +104,16 @@ def card_account(
     marketing_name=None,
     balance=1250.45,
     balance_due_date='2026-08-15T00:00:00.000Z',
+    credit_limit=None,
+    available_credit_limit=None,
 ):
     credit_data = {}
     if balance_due_date is not None:
         credit_data['balanceDueDate'] = balance_due_date
+    if credit_limit is not None:
+        credit_data['creditLimit'] = credit_limit
+    if available_credit_limit is not None:
+        credit_data['availableCreditLimit'] = available_credit_limit
     payload = {
         'id': account_id,
         'type': 'CREDIT',
@@ -1569,3 +1577,125 @@ class PluggyCardMonthlyScheduleAndRecoveryTests(TestCase):
             MonthlyEntry.objects.get(item=inter_item, month=datetime.date(2027, 1, 1)).amount,
             Decimal('32.40'),
         )
+
+    def test_sync_updates_credit_limits_and_pluggy_webhook_endpoint(self):
+        client_v1 = FakeCardClient(
+            accounts=[
+                card_account(
+                    'acc-limit-1',
+                    name='GOLD',
+                    marketing_name='Inter',
+                    balance=2464.74,
+                    balance_due_date='2027-01-12T00:00:00.000Z',
+                    credit_limit=5000.00,
+                    available_credit_limit=2535.26,
+                )
+            ],
+            bills_by_account={'acc-limit-1': []},
+            transactions_by_account={'acc-limit-1': []},
+        )
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=client_v1,
+            item_id='webhook-limit-item',
+            reference_month=datetime.date(2026, 12, 15),
+        )
+        plan_item = MonthlyPlanItem.objects.get(
+            household=self.household, name='Cartão Inter'
+        )
+        self.assertEqual(plan_item.credit_limit, Decimal('5000.00'))
+        self.assertEqual(plan_item.available_credit_limit, Decimal('2535.26'))
+        self.assertIsNotNone(plan_item.limit_updated_at)
+
+        # Missing secret -> 503
+        with mock.patch.dict(os.environ, {'PLUGGY_WEBHOOK_SECRET': ''}, clear=False):
+            resp_503 = self.client.post(
+                '/openfinance/webhooks/pluggy/',
+                data=json.dumps({'event': 'item/updated', 'itemId': 'webhook-limit-item'}),
+                content_type='application/json',
+            )
+            self.assertEqual(resp_503.status_code, 503)
+
+        # Wrong secret / ignored / unknown / synced
+        client_v2 = FakeCardClient(
+            accounts=[
+                card_account(
+                    'acc-limit-1',
+                    name='GOLD',
+                    marketing_name='Inter',
+                    balance=2600.00,
+                    balance_due_date='2027-01-12T00:00:00.000Z',
+                    credit_limit=5000.00,
+                    available_credit_limit=2400.00,
+                )
+            ],
+            bills_by_account={'acc-limit-1': []},
+            transactions_by_account={'acc-limit-1': []},
+        )
+        client_v3 = FakeCardClient(
+            accounts=[
+                card_account(
+                    'acc-limit-1',
+                    name='GOLD',
+                    marketing_name='Inter',
+                    balance=2650.00,
+                    balance_due_date='2027-01-12T00:00:00.000Z',
+                    credit_limit=5000.00,
+                    available_credit_limit=2350.00,
+                )
+            ],
+            bills_by_account={'acc-limit-1': []},
+            transactions_by_account={'acc-limit-1': []},
+        )
+        with (
+            mock.patch.dict(os.environ, {'PLUGGY_WEBHOOK_SECRET': 'top-secret'}, clear=False),
+            mock.patch.object(PluggyWebhookView, 'client_factory', staticmethod(lambda _p: client_v2)),
+        ):
+            bad_resp = self.client.post(
+                '/openfinance/webhooks/pluggy/?secret=wrong',
+                data=json.dumps({'event': 'item/updated', 'itemId': 'webhook-limit-item'}),
+                content_type='application/json',
+            )
+            self.assertEqual(bad_resp.status_code, 403)
+
+            ignored_resp = self.client.post(
+                '/openfinance/webhooks/pluggy/?secret=top-secret',
+                data=json.dumps({'event': 'connector/status_updated', 'itemId': 'webhook-limit-item'}),
+                content_type='application/json',
+            )
+            self.assertEqual(ignored_resp.status_code, 200)
+            self.assertEqual(ignored_resp.json()['status'], 'ignored')
+
+            unknown_resp = self.client.post(
+                '/openfinance/webhooks/pluggy/?secret=top-secret',
+                data=json.dumps({'event': 'item/updated', 'itemId': 'missing-item'}),
+                content_type='application/json',
+            )
+            self.assertEqual(unknown_resp.status_code, 200)
+            self.assertEqual(unknown_resp.json()['status'], 'unknown_item')
+
+            ok_resp = self.client.post(
+                '/openfinance/webhooks/pluggy/?secret=top-secret',
+                data=json.dumps({'event': 'item/updated', 'itemId': 'webhook-limit-item'}),
+                content_type='application/json',
+            )
+            self.assertEqual(ok_resp.status_code, 200)
+            self.assertEqual(ok_resp.json()['status'], 'synced')
+            plan_item.refresh_from_db()
+            self.assertEqual(plan_item.available_credit_limit, Decimal('2400.00'))
+
+        with (
+            mock.patch.dict(os.environ, {'PLUGGY_WEBHOOK_SECRET': 'top-secret'}, clear=False),
+            mock.patch.object(PluggyWebhookView, 'client_factory', staticmethod(lambda _p: client_v3)),
+        ):
+            tx_resp = self.client.post(
+                '/openfinance/webhooks/pluggy/',
+                data=json.dumps({'event': 'transactions/created', 'itemId': 'webhook-limit-item'}),
+                content_type='application/json',
+                HTTP_X_PLUGGY_WEBHOOK_SECRET='top-secret',
+            )
+            self.assertEqual(tx_resp.status_code, 200)
+            self.assertEqual(tx_resp.json()['status'], 'synced')
+            plan_item.refresh_from_db()
+            self.assertEqual(plan_item.available_credit_limit, Decimal('2350.00'))

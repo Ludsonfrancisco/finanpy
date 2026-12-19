@@ -345,6 +345,9 @@ class PlannerConnectionsView(PlannerBaseMixin, TemplateView):
                 'has_pluggy_spouse': bool(
                     os.environ.get('PLUGGY_SPOUSE_CLIENT_ID', '').strip()
                 ),
+                'has_pluggy_webhook_secret': bool(
+                    os.environ.get('PLUGGY_WEBHOOK_SECRET', '').strip()
+                ),
                 'has_gemini_key': bool(os.environ.get('GEMINI_API_KEY', '').strip()),
                 'has_telegram_token': bool(
                     os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()

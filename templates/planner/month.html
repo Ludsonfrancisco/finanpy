@@ -205,6 +205,26 @@
         </p>
       {% endif %}
     {% endif %}
+    {% if card_limits.total.has_limit %}
+      <div class="p-dk-limit">
+        <div class="p-dk-limit-head">
+          <span>Limite livre após previstos</span>
+          <a href="{% url 'planner:cards' %}?mes={{ month_key }}&owner={{ owner_filter }}" class="p-dk-limit-link">Ver por titular</a>
+        </div>
+        <div class="p-dk-limit-val num">
+          <strong><span class="rs">R$</span>{{ card_limits.total.free_after_forecast|brl }}</strong>
+          <span>de R$ {{ card_limits.total.credit_limit|brl }}</span>
+        </div>
+        <div class="p-limit-bar p-limit-bar-dark">
+          <span class="p-lb-used" style="width:{{ card_limits.total.used_pct }}%;"></span>
+          <span class="p-lb-forecast" style="width:{{ card_limits.total.forecast_pct }}%;"></span>
+        </div>
+        <div class="p-dk-limit-foot num">
+          <span>Usado R$ {{ card_limits.total.used_amount|brl }}</span>
+          <span>Previsto R$ {{ card_limits.total.pending_forecast|brl }}</span>
+        </div>
+      </div>
+    {% endif %}
   </div>
 </section>
 

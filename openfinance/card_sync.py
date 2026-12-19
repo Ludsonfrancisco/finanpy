@@ -201,8 +201,13 @@ def _write_item_cards_to_planner(
         if link is None:
             continue
 
-        due_day = _parse_due_day(entry.get('creditData'))
-        due_date = _parse_iso_date((entry.get('creditData') or {}).get('balanceDueDate'))
+        credit_data = entry.get('creditData') or {}
+        due_day = _parse_due_day(credit_data)
+        due_date = _parse_iso_date(credit_data.get('balanceDueDate'))
+        credit_limit = _exact_non_negative(credit_data.get('creditLimit'))
+        available_credit_limit = _exact_non_negative(
+            credit_data.get('availableCreditLimit')
+        )
 
         plan_item = _upsert_card_plan_item(
             household=household,
@@ -215,6 +220,8 @@ def _write_item_cards_to_planner(
             ),
             due_day=due_day,
             target_month=target_month,
+            credit_limit=credit_limit,
+            available_credit_limit=available_credit_limit,
         )
 
         bills = bills_by_account.get(entry.get('id'), [])
@@ -456,11 +463,17 @@ def _upsert_card_plan_item(
     name,
     due_day,
     target_month,
+    credit_limit=None,
+    available_credit_limit=None,
 ):
     plan_item = MonthlyPlanItem.objects.filter(
         household=household,
         pluggy_account_link=link,
     ).first()
+    now = timezone.now()
+    has_limit_payload = (
+        credit_limit is not None or available_credit_limit is not None
+    )
     if plan_item is None:
         plan_item = MonthlyPlanItem(
             household=household,
@@ -473,6 +486,9 @@ def _upsert_card_plan_item(
             default_amount=Decimal('0.00'),
             start_month=target_month,
             pluggy_account_link=link,
+            credit_limit=credit_limit,
+            available_credit_limit=available_credit_limit,
+            limit_updated_at=now if has_limit_payload else None,
             is_active=True,
         )
     else:
@@ -485,6 +501,12 @@ def _upsert_card_plan_item(
             plan_item.due_day = due_day
         if target_month < plan_item.start_month:
             plan_item.start_month = target_month
+        if credit_limit is not None:
+            plan_item.credit_limit = credit_limit
+        if available_credit_limit is not None:
+            plan_item.available_credit_limit = available_credit_limit
+        if has_limit_payload:
+            plan_item.limit_updated_at = now
 
     plan_item.full_clean()
     plan_item.save()

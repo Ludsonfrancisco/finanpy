@@ -254,6 +254,7 @@
     var pctWrap = form.querySelector('[data-field-percentage]');
     var amountWrap = form.querySelector('[data-field-amount]');
     var instWrap = form.querySelector('[data-field-installments]');
+    var limitWrap = form.querySelector('[data-field-credit-limit]');
     var dueLabel = form.querySelector('[data-due-day-label]');
     var paidLabel = form.querySelector('[data-paid-label]');
     if (!dir || !debtType) return;
@@ -274,6 +275,7 @@
     if (pctWrap) pctWrap.style.display = isAutoPct ? 'flex' : 'none';
     if (amountWrap) amountWrap.style.display = isAutoPct ? 'none' : 'flex';
     if (instWrap) instWrap.style.display = isInstallment ? 'grid' : 'none';
+    if (limitWrap) limitWrap.style.display = (!isIncome && debtType.value === 'card') ? 'flex' : 'none';
     if (dueLabel) {
       dueLabel.textContent = isIncome ? 'Dia que entra (1 a 31)' : 'Dia do vencimento (1 a 31)';
     }

@@ -48,6 +48,68 @@
   </div>
 </section>
 
+{% if limits_summary.by_owner %}
+  <section class="p-panel" aria-label="Limites de crédito">
+    <div class="p-phead">
+      <div>
+        <h2 class="p-ptitle">Limites de crédito</h2>
+        <p class="p-psub">Atualizado automaticamente pelo Open Finance; gastos previstos são descontados do limite livre sem duplicar</p>
+      </div>
+      <div class="p-leg-row">
+        <span><i style="background:var(--p-steel);"></i>Usado no banco</span>
+        <span><i style="background:var(--p-bronze);"></i>Previsto a debitar</span>
+        <span><i style="background:var(--p-sage);"></i>Livre real</span>
+      </div>
+    </div>
+
+    <div class="p-limits-grid">
+      <a href="?mes={{ month_key }}&owner=all" class="p-limit-box p-limit-box-dark {% if owner_filter == 'all' %}is-active{% endif %}">
+        <div class="p-limit-top">
+          <span class="p-limit-who">Geral (Casal)</span>
+          <span class="p-limit-badge num">{{ limits_summary.total.cards_with_limit_count }}/{{ limits_summary.total.cards_count }} cartões</span>
+        </div>
+        {% if limits_summary.total.has_limit %}
+          <div class="p-limit-val num"><span class="rs">R$</span>{{ limits_summary.total.free_after_forecast|brl }}</div>
+          <div class="p-limit-sub">Livre após previstos · de R$ {{ limits_summary.total.credit_limit|brl }}</div>
+          <div class="p-limit-bar p-limit-bar-dark" role="img" aria-label="{{ limits_summary.total.utilization_pct }}% comprometido">
+            <span class="p-lb-used" style="width:{{ limits_summary.total.used_pct }}%;"></span>
+            <span class="p-lb-forecast" style="width:{{ limits_summary.total.forecast_pct }}%;"></span>
+          </div>
+          <div class="p-limit-foot num">
+            <span>Usado R$ {{ limits_summary.total.used_amount|brl }}</span>
+            <span>Previsto R$ {{ limits_summary.total.pending_forecast|brl }}</span>
+          </div>
+        {% else %}
+          <div class="p-limit-empty">Sincronize no Open Finance ou informe o limite nos cartões.</div>
+        {% endif %}
+      </a>
+
+      {% for grp in limits_summary.by_owner %}
+        <a href="?mes={{ month_key }}&owner={{ grp.owner_param }}" class="p-limit-box {% if owner_filter == grp.owner_param %}is-active{% endif %}">
+          <div class="p-limit-top">
+            <span class="p-limit-who">{{ grp.owner_name }}</span>
+            <span class="p-limit-badge num">{{ grp.cards_with_limit_count }}/{{ grp.cards_count }} cartões</span>
+          </div>
+          {% if grp.has_limit %}
+            <div class="p-limit-val num"><span class="rs">R$</span>{{ grp.free_after_forecast|brl }}</div>
+            <div class="p-limit-sub">Livre após previstos · de R$ {{ grp.credit_limit|brl }}</div>
+            <div class="p-limit-bar" role="img" aria-label="{{ grp.utilization_pct }}% comprometido">
+              <span class="p-lb-used" style="width:{{ grp.used_pct }}%;"></span>
+              <span class="p-lb-forecast" style="width:{{ grp.forecast_pct }}%;"></span>
+            </div>
+            <div class="p-limit-foot num">
+              <span>Usado R$ {{ grp.used_amount|brl }}</span>
+              <span>Previsto R$ {{ grp.pending_forecast|brl }}</span>
+            </div>
+          {% else %}
+            <div class="p-limit-empty">Sem limite informado ainda. Edite o cartão ou conecte o Open Finance.</div>
+          {% endif %}
+        </a>
+      {% endfor %}
+    </div>
+  </section>
+{% endif %}
+
 {% if cards_by_owner %}
   {% for owner_name, card_list in cards_by_owner.items %}
     <section>
@@ -98,6 +160,31 @@
             {% if card.current.is_paid and card.current.amount > 0 %}
               <div class="num" style="font-size:11.5px; color:var(--p-ink-muted); margin-top:-6px;">
                 Quitada: R$ {{ card.current.amount|brl }}
+              </div>
+            {% endif %}
+
+            {% if card.limit and card.limit.has_limit %}
+              <div class="p-card-limit">
+                <div class="p-card-limit-row num">
+                  <span style="font-weight:600; color:var(--p-sage);">Livre R$ {{ card.limit.free_after_forecast|brl }}</span>
+                  <span style="color:var(--p-ink-muted);">Limite R$ {{ card.limit.credit_limit|brl }}</span>
+                </div>
+                <div class="p-limit-bar">
+                  <span class="p-lb-used" style="width:{{ card.limit.used_pct }}%;"></span>
+                  <span class="p-lb-forecast" style="width:{{ card.limit.forecast_pct }}%;"></span>
+                </div>
+                <div class="p-card-limit-foot num">
+                  <span>Usado R$ {{ card.limit.used_amount|brl }}</span>
+                  {% if card.limit.pending_forecast > 0 %}
+                    <span style="color:var(--p-bronze-ink); font-weight:600;">Previsto R$ {{ card.limit.pending_forecast|brl }}</span>
+                  {% else %}
+                    <span>{{ card.limit.utilization_pct }}% usado</span>
+                  {% endif %}
+                </div>
+              </div>
+            {% else %}
+              <div class="p-card-limit-empty">
+                <a href="{% url 'planner:item_edit' item_id=card.item.pk %}" class="p-link-muted">Informar limite do cartão</a>
               </div>
             {% endif %}
 

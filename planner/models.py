@@ -112,6 +112,19 @@ class MonthlyPlanItem(models.Model):
         on_delete=models.SET_NULL,
         related_name='plan_items',
     )
+    credit_limit = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+    )
+    available_credit_limit = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+    )
+    limit_updated_at = models.DateTimeField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
     sort_order = models.PositiveSmallIntegerField(default=100)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -151,6 +164,17 @@ class MonthlyPlanItem(models.Model):
 
         if self.default_amount is not None and self.default_amount < Decimal('0.00'):
             errors['default_amount'] = 'O valor não pode ser negativo.'
+
+        if self.credit_limit is not None and self.credit_limit < Decimal('0.00'):
+            errors['credit_limit'] = 'O limite do cartão não pode ser negativo.'
+
+        if (
+            self.available_credit_limit is not None
+            and self.available_credit_limit < Decimal('0.00')
+        ):
+            errors['available_credit_limit'] = (
+                'O limite disponível não pode ser negativo.'
+            )
 
         if self.direction == self.INCOME and self.debt_type not in self.INCOME_DEBT_TYPES:
             self.debt_type = self.INCOME_FIXED
