@@ -15,6 +15,7 @@ from planner.models import (
     MonthlyEntry,
     MonthlyPlanItem,
     add_months,
+    months_between,
     normalize_month,
 )
 
@@ -266,12 +267,11 @@ def reconcile_card_recurring_forecasts(
     household,
     plan_item: MonthlyPlanItem,
     open_cycle_month: date,
-    months_ahead: int = 6,
+    months_ahead: int = 12,
     sync_entry_totals: bool = True,
 ) -> dict:
-    """Project active recurring rules into upcoming months until real charges debit."""
+    """Project active recurring rules and planned purchases until real charges debit."""
     start = normalize_month(open_cycle_month)
-    months = [add_months(start, offset) for offset in range(months_ahead)]
     active_rules = list(
         CardRecurringRule.objects.filter(
             household=household,
@@ -281,6 +281,28 @@ def reconcile_card_recurring_forecasts(
         ).order_by('id')
     )
     active_rule_ids = {r.pk for r in active_rules}
+
+    max_span = months_ahead
+    for rule in active_rules:
+        if rule.total_installments and rule.start_month:
+            end_offset = (
+                months_between(
+                    start,
+                    add_months(rule.start_month, rule.total_installments - 1),
+                )
+                + 1
+            )
+            if end_offset > max_span:
+                max_span = min(end_offset, 24)
+    months = [add_months(start, offset) for offset in range(max_span)]
+
+    # Drop all future forecasts for paused/dismissed rules even outside the current window.
+    CardStatementCharge.objects.filter(
+        household=household,
+        item=plan_item,
+        bill_month__gte=start,
+        recurring_rule__isnull=False,
+    ).exclude(recurring_rule_id__in=active_rule_ids).delete()
 
     forecasts_active = 0
     reconciled_count = 0
@@ -312,16 +334,34 @@ def reconcile_card_recurring_forecasts(
         )
         posted_keys = [normalize_merchant_key(ch.description) for ch in posted_charges]
 
-        # Drop forecasts for paused/dismissed rules in this month.
-        CardStatementCharge.objects.filter(
-            household=household,
-            item=plan_item,
-            bill_month=month,
-            recurring_rule__isnull=False,
-        ).exclude(recurring_rule_id__in=active_rule_ids).delete()
-
+        month_offset = months_between(start, month)
         for rule in active_rules:
+            inst_num = None
+            inst_total = None
+            in_window = True
+            if rule.total_installments:
+                rule_start = normalize_month(rule.start_month or start)
+                inst_offset = months_between(rule_start, month)
+                if inst_offset < 0 or inst_offset >= rule.total_installments:
+                    in_window = False
+                else:
+                    inst_num = inst_offset + 1
+                    inst_total = rule.total_installments
+            else:
+                if month_offset >= months_ahead:
+                    in_window = False
+                elif rule.start_month and month < normalize_month(rule.start_month):
+                    in_window = False
+
             ext_id = f'recurring-{rule.pk}#{month:%Y-%m}'[:128]
+            if not in_window:
+                CardStatementCharge.objects.filter(
+                    household=household,
+                    item=plan_item,
+                    external_id=ext_id,
+                ).delete()
+                continue
+
             matched_real = any(
                 pattern_matches_description(rule.match_pattern, desc_key)
                 for desc_key in posted_keys
@@ -335,7 +375,14 @@ def reconcile_card_recurring_forecasts(
                 reconciled_count += 1 if deleted else 0
                 continue
 
-            tx_date = safe_month_day(month, rule.expected_day)
+            tx_date = (
+                rule.purchase_date
+                if (rule.purchase_date and inst_num == 1)
+                else safe_month_day(month, rule.expected_day)
+            )
+            category_label = (
+                'Compra prevista' if rule.total_installments else 'Recorrente prevista'
+            )
             orig_cur = rule.currency_code if rule.currency_code != 'BRL' else 'BRL'
             orig_amt = rule.foreign_amount if rule.currency_code != 'BRL' else None
             forecast, created = CardStatementCharge.objects.get_or_create(
@@ -347,10 +394,12 @@ def reconcile_card_recurring_forecasts(
                     'bill_month': month,
                     'transaction_date': tx_date,
                     'description': rule.name[:200],
-                    'category': 'Recorrente prevista',
+                    'category': category_label,
                     'amount': rule.expected_amount,
                     'original_currency': orig_cur,
                     'original_amount': orig_amt,
+                    'installment_number': inst_num,
+                    'total_installments': inst_total,
                     'is_projected': True,
                 },
             )
@@ -368,6 +417,9 @@ def reconcile_card_recurring_forecasts(
                 if forecast.description != rule.name[:200]:
                     forecast.description = rule.name[:200]
                     changed = True
+                if forecast.category != category_label:
+                    forecast.category = category_label
+                    changed = True
                 if forecast.amount != rule.expected_amount:
                     forecast.amount = rule.expected_amount
                     changed = True
@@ -376,6 +428,12 @@ def reconcile_card_recurring_forecasts(
                     changed = True
                 if forecast.original_amount != orig_amt:
                     forecast.original_amount = orig_amt
+                    changed = True
+                if forecast.installment_number != inst_num:
+                    forecast.installment_number = inst_num
+                    changed = True
+                if forecast.total_installments != inst_total:
+                    forecast.total_installments = inst_total
                     changed = True
                 if not forecast.is_projected:
                     forecast.is_projected = True

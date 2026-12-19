@@ -251,6 +251,7 @@
         {% else %}
           <span class="p-forecast-chip-ok">Previsto pendente: R$ 0,00</span>
         {% endif %}
+        <a href="{% url 'planner:card_expenses' %}?mes={{ month_key }}&tipo=recurring#novo-previsto" class="p-btn-ghost">Adicionar previsto</a>
         <a href="{% url 'planner:card_expenses' %}?mes={{ month_key }}&tipo=recurring" class="p-btn-ghost">Gerenciar em Faturas</a>
       </div>
     </div>
@@ -274,6 +275,9 @@
                 <td class="num" style="color:var(--p-ink-muted);">Dia {{ ch.transaction_date|date:"d" }}</td>
                 <td>
                   <strong>{{ ch.description }}</strong>
+                  {% if ch.installment_short %}
+                    <span class="p-stmt-proj" style="margin-left:6px;">{{ ch.installment_short }}</span>
+                  {% endif %}
                   <span class="p-stmt-rec" style="margin-left:6px;">Ainda não debitou</span>
                   {% if ch.original_currency != 'BRL' and ch.original_amount %}
                     <div class="p-row-sub num">{{ ch.original_currency }} {{ ch.original_amount|brl }} × R$ 6,00</div>

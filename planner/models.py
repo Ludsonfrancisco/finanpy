@@ -28,6 +28,26 @@ def months_between(start: date, target: date) -> int:
     return (target.year - start.year) * 12 + (target.month - start.month)
 
 
+def first_bill_month_for_purchase(
+    *,
+    purchase_date: date,
+    closing_day: int | None,
+    due_day: int | None,
+) -> date:
+    """Compute first billing month for a purchase given card closing & due days."""
+    base = normalize_month(purchase_date)
+    if closing_day:
+        closing_month = (
+            add_months(base, 1) if purchase_date.day > closing_day else base
+        )
+        if due_day and due_day < closing_day:
+            return add_months(closing_month, 1)
+        return closing_month
+    if due_day and purchase_date.day > due_day:
+        return add_months(base, 1)
+    return base
+
+
 class MonthlyPlanItem(models.Model):
     """A single row in the household's monthly financial plan."""
 
@@ -314,6 +334,9 @@ class CardRecurringRule(models.Model):
     )
     expected_amount = models.DecimalField(max_digits=12, decimal_places=2)
     expected_day = models.PositiveSmallIntegerField(default=10)
+    purchase_date = models.DateField(null=True, blank=True)
+    start_month = models.DateField(null=True, blank=True)
+    total_installments = models.PositiveSmallIntegerField(null=True, blank=True)
     auto_detected = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
     is_dismissed = models.BooleanField(default=False)
@@ -333,6 +356,16 @@ class CardRecurringRule(models.Model):
 
     def __str__(self):
         return f'{self.item.name} — {self.name}'
+
+    @property
+    def is_planned_purchase(self) -> bool:
+        return self.total_installments is not None
+
+    @property
+    def end_month(self) -> date | None:
+        if self.start_month and self.total_installments:
+            return add_months(self.start_month, self.total_installments - 1)
+        return None
 
     @staticmethod
     def normalize_pattern(text: str | None) -> str:
@@ -362,6 +395,23 @@ class CardRecurringRule(models.Model):
             errors['expected_amount'] = 'Informe um valor previsto maior que zero.'
         if self.expected_day is None or not (1 <= self.expected_day <= 31):
             errors['expected_day'] = 'Dia previsto deve ficar entre 1 e 31.'
+        if self.start_month:
+            self.start_month = normalize_month(self.start_month)
+        if self.total_installments is not None:
+            if not (1 <= self.total_installments <= 60):
+                errors['total_installments'] = (
+                    'Número de parcelas deve ficar entre 1 e 60.'
+                )
+            if self.start_month is None and self.purchase_date is not None and self.item_id:
+                self.start_month = first_bill_month_for_purchase(
+                    purchase_date=self.purchase_date,
+                    closing_day=self.item.closing_day,
+                    due_day=self.item.due_day,
+                )
+            if self.start_month is None:
+                errors['start_month'] = (
+                    'Informe a data da compra ou o mês da 1ª fatura.'
+                )
         if errors:
             raise ValidationError(errors)
 

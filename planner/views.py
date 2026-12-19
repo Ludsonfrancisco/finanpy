@@ -1,6 +1,7 @@
 import os
 import re
-from decimal import Decimal, InvalidOperation
+from datetime import date as date_cls
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -29,6 +30,7 @@ from planner.models import (
     MonthlyEntry,
     MonthlyPlanItem,
     add_months,
+    first_bill_month_for_purchase,
     normalize_month,
 )
 from planner.services import (
@@ -216,10 +218,61 @@ class CardRecurringCreateView(PlannerBaseMixin, View):
             messages.error(request, 'Informe um valor mensal maior que zero.')
             return redirect(redirect_url)
 
-        try:
-            expected_day = int((request.POST.get('expected_day') or '10').strip())
-        except ValueError:
-            expected_day = 10
+        raw_installments = (request.POST.get('total_installments') or '').strip()
+        total_installments = None
+        if raw_installments:
+            try:
+                total_installments = int(raw_installments)
+            except ValueError:
+                messages.error(request, 'Número de parcelas inválido.')
+                return redirect(redirect_url)
+            if not (1 <= total_installments <= 60):
+                messages.error(request, 'Número de parcelas deve ficar entre 1 e 60.')
+                return redirect(redirect_url)
+
+        amount_mode = (request.POST.get('amount_mode') or 'installment').strip().lower()
+        if amount_mode == 'total' and total_installments and total_installments > 1:
+            amount = (amount / Decimal(total_installments)).quantize(
+                Decimal('0.01'), rounding=ROUND_HALF_UP
+            )
+
+        raw_purchase_date = (request.POST.get('purchase_date') or '').strip()
+        purchase_date = None
+        if raw_purchase_date:
+            try:
+                purchase_date = date_cls.fromisoformat(raw_purchase_date)
+            except ValueError:
+                messages.error(request, 'Data da compra inválida.')
+                return redirect(redirect_url)
+
+        raw_start_month = (request.POST.get('start_month') or '').strip()
+        explicit_start_month = None
+        if raw_start_month:
+            parsed_sm = parse_month_param(raw_start_month, fallback=None)
+            if re.match(r'^\d{4}-\d{2}$', raw_start_month):
+                explicit_start_month = parsed_sm
+
+        if explicit_start_month is not None:
+            resolved_start_month = explicit_start_month
+        elif purchase_date is not None:
+            resolved_start_month = first_bill_month_for_purchase(
+                purchase_date=purchase_date,
+                closing_day=card_item.closing_day,
+                due_day=card_item.due_day,
+            )
+        elif total_installments is not None:
+            resolved_start_month = target_month
+        else:
+            resolved_start_month = None
+
+        raw_expected_day = (request.POST.get('expected_day') or '').strip()
+        if purchase_date is not None and not raw_expected_day:
+            expected_day = purchase_date.day
+        else:
+            try:
+                expected_day = int(raw_expected_day or '10')
+            except ValueError:
+                expected_day = 10
         if not (1 <= expected_day <= 31):
             messages.error(request, 'Dia previsto deve ficar entre 1 e 31.')
             return redirect(redirect_url)
@@ -255,6 +308,9 @@ class CardRecurringCreateView(PlannerBaseMixin, View):
                 'foreign_amount': foreign_amount,
                 'expected_amount': expected_brl,
                 'expected_day': expected_day,
+                'purchase_date': purchase_date,
+                'start_month': resolved_start_month,
+                'total_installments': total_installments,
                 'auto_detected': False,
                 'is_active': True,
                 'is_dismissed': False,
@@ -265,6 +321,9 @@ class CardRecurringCreateView(PlannerBaseMixin, View):
         rule.foreign_amount = foreign_amount
         rule.expected_amount = expected_brl
         rule.expected_day = expected_day
+        rule.purchase_date = purchase_date
+        rule.start_month = resolved_start_month
+        rule.total_installments = total_installments
         rule.auto_detected = False
         rule.is_active = True
         rule.is_dismissed = False
@@ -275,13 +334,24 @@ class CardRecurringCreateView(PlannerBaseMixin, View):
             household=self.household,
             plan_item=card_item,
             open_cycle_month=determine_open_cycle_month(card_item),
-            months_ahead=6,
+            months_ahead=12,
             sync_entry_totals=True,
         )
-        messages.success(
-            request,
-            f'Recorrência "{rule.name}" salva. Ela entra como prevista e sai sozinha quando a fatura debitar.',
-        )
+        if rule.total_installments and rule.start_month:
+            first_label = (
+                f'{format_month_short(rule.start_month)}/'
+                f'{str(rule.start_month.year)[2:]}'
+            )
+            messages.success(
+                request,
+                f'"{rule.name}" salva ({rule.total_installments}x de R$ '
+                f'{format_brl_number(rule.expected_amount)}, 1ª fatura em {first_label}).',
+            )
+        else:
+            messages.success(
+                request,
+                f'Recorrência "{rule.name}" salva. Ela entra como prevista e sai sozinha quando a fatura debitar.',
+            )
         return redirect(redirect_url)
 
 
@@ -309,7 +379,7 @@ class CardRecurringToggleView(PlannerBaseMixin, View):
             household=self.household,
             plan_item=rule.item,
             open_cycle_month=determine_open_cycle_month(rule.item),
-            months_ahead=6,
+            months_ahead=12,
             sync_entry_totals=True,
         )
         messages.success(request, status_msg)

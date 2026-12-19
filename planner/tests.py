@@ -20,6 +20,7 @@ from planner.models import (
     CardStatementCharge,
     MonthlyEntry,
     MonthlyPlanItem,
+    first_bill_month_for_purchase,
 )
 from planner.services import (
     build_cards_and_debts,
@@ -1407,3 +1408,170 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         self.assertIn('Limite livre após previstos', home_html)
         self.assertIn('4.892,86', home_html)
         self.assertNotRegex(home_html, r'(?i)\b(?:purple|violet)\b')
+
+    def test_planned_installment_card_purchases_with_closing_day_and_projection(self):
+        # Pure helper matrix covering normal & wrap-around closing/due pairs
+        self.assertEqual(
+            first_bill_month_for_purchase(
+                purchase_date=date(2027, 1, 5), closing_day=4, due_day=11
+            ),
+            date(2027, 2, 1),
+        )
+        self.assertEqual(
+            first_bill_month_for_purchase(
+                purchase_date=date(2027, 2, 5), closing_day=4, due_day=11
+            ),
+            date(2027, 3, 1),
+        )
+        self.assertEqual(
+            first_bill_month_for_purchase(
+                purchase_date=date(2027, 1, 3), closing_day=4, due_day=11
+            ),
+            date(2027, 1, 1),
+        )
+        self.assertEqual(
+            first_bill_month_for_purchase(
+                purchase_date=date(2027, 1, 10), closing_day=25, due_day=5
+            ),
+            date(2027, 2, 1),
+        )
+        self.assertEqual(
+            first_bill_month_for_purchase(
+                purchase_date=date(2027, 1, 26), closing_day=25, due_day=5
+            ),
+            date(2027, 3, 1),
+        )
+
+        self.card.closing_day = 4
+        self.card.due_day = 11
+        self.card.save(update_fields=['closing_day', 'due_day'])
+        self.client.force_login(self.user)
+
+        # Scenario 1: purchase on Jan 5 in 10x of R$ 223,16 -> first bill Feb/27
+        resp1 = self.client.post(
+            reverse('planner:card_recurring_create'),
+            {
+                'mes': '2027-01',
+                'item_id': self.card.pk,
+                'name': 'Compra Jan 2k',
+                'currency_code': 'BRL',
+                'expected_amount': '223,16',
+                'amount_mode': 'installment',
+                'total_installments': '10',
+                'purchase_date': '2027-01-05',
+            },
+            follow=True,
+        )
+        self.assertEqual(resp1.status_code, 200)
+        rule1 = CardRecurringRule.objects.get(
+            household=self.household, item=self.card, match_pattern='compra jan 2k'
+        )
+        self.assertEqual(rule1.start_month, date(2027, 2, 1))
+        self.assertEqual(rule1.total_installments, 10)
+        self.assertEqual(rule1.expected_amount, Decimal('223.16'))
+        r1_charges = list(
+            CardStatementCharge.objects.filter(recurring_rule=rule1).order_by('bill_month')
+        )
+        self.assertEqual(len(r1_charges), 10)
+        self.assertEqual(r1_charges[0].bill_month, date(2027, 2, 1))
+        self.assertEqual(r1_charges[0].installment_short, '1/10')
+        self.assertEqual(r1_charges[-1].bill_month, date(2027, 11, 1))
+        self.assertEqual(r1_charges[-1].installment_short, '10/10')
+
+        # Scenario 2: purchase on Feb 5 of R$ 2.400,00 total in 10x -> R$ 240,00/month, first bill Mar/27
+        resp2 = self.client.post(
+            reverse('planner:card_recurring_create'),
+            {
+                'mes': '2027-01',
+                'item_id': self.card.pk,
+                'name': 'Compra Fev sem juros',
+                'currency_code': 'BRL',
+                'expected_amount': '2400,00',
+                'amount_mode': 'total',
+                'total_installments': '10',
+                'purchase_date': '2027-02-05',
+            },
+            follow=True,
+        )
+        self.assertEqual(resp2.status_code, 200)
+        rule2 = CardRecurringRule.objects.get(
+            household=self.household,
+            item=self.card,
+            match_pattern='compra fev sem juros',
+        )
+        self.assertEqual(rule2.start_month, date(2027, 3, 1))
+        self.assertEqual(rule2.total_installments, 10)
+        self.assertEqual(rule2.expected_amount, Decimal('240.00'))
+        r2_charges = list(
+            CardStatementCharge.objects.filter(recurring_rule=rule2).order_by('bill_month')
+        )
+        self.assertEqual(len(r2_charges), 10)
+        self.assertEqual(r2_charges[0].bill_month, date(2027, 3, 1))
+        self.assertEqual(r2_charges[-1].bill_month, date(2027, 12, 1))
+
+        # Projection matrix reflects exact installment cadence across Jan-Jun/27
+        proj = build_projection_matrix(
+            household=self.household, start_month=date(2027, 1, 1), months_count=6
+        )
+        self.assertEqual(
+            proj['card_recurring_forecast_row'],
+            [
+                Decimal('0.00'),
+                Decimal('223.16'),
+                Decimal('463.16'),
+                Decimal('463.16'),
+                Decimal('463.16'),
+                Decimal('463.16'),
+            ],
+        )
+
+        # Home page renders installment chips and totals per month
+        feb_html = self.client.get(reverse('planner:month'), {'mes': '2027-02'}).content.decode('utf-8')
+        self.assertIn('Compra Jan 2k', feb_html)
+        self.assertIn('1/10', feb_html)
+        self.assertIn('223,16', feb_html)
+        self.assertNotIn('Compra Fev sem juros', feb_html)
+
+        mar_html = self.client.get(reverse('planner:month'), {'mes': '2027-03'}).content.decode('utf-8')
+        self.assertIn('Compra Jan 2k', mar_html)
+        self.assertIn('Compra Fev sem juros', mar_html)
+        self.assertIn('2/10', mar_html)
+        self.assertIn('1/10', mar_html)
+        self.assertIn('463,16', mar_html)
+
+        # Real posted debit in Feb/27 reconciles out 1/10 while 2/10..10/10 remain
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='real-jan-2k-feb',
+            bill_month=date(2027, 2, 1),
+            transaction_date=date(2027, 1, 5),
+            description='COMPRA JAN 2K LOJA',
+            amount=Decimal('223.16'),
+            installment_number=1,
+            total_installments=10,
+        )
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=self.card,
+            open_cycle_month=date(2027, 1, 1),
+            months_ahead=12,
+            sync_entry_totals=True,
+        )
+        self.assertFalse(
+            CardStatementCharge.objects.filter(
+                recurring_rule=rule1, bill_month=date(2027, 2, 1)
+            ).exists()
+        )
+        self.assertEqual(
+            CardStatementCharge.objects.filter(recurring_rule=rule1).count(), 9
+        )
+
+        # Pausing Scenario 2 clears all 10 projected rows cleanly
+        self.client.post(
+            reverse('planner:card_recurring_toggle', kwargs={'rule_id': rule2.pk}),
+            {'mes': '2027-03', 'cartao': self.card.pk},
+        )
+        self.assertEqual(
+            CardStatementCharge.objects.filter(recurring_rule=rule2).count(), 0
+        )

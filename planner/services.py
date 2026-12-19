@@ -1303,6 +1303,15 @@ def build_card_expenses_detail(
         if not rule.is_active or rule.is_dismissed:
             month_status = 'paused'
             month_status_label = 'Pausada'
+        elif rule.start_month and target < rule.start_month:
+            month_status = 'scheduled'
+            month_status_label = (
+                f'Começa em {format_month_short(rule.start_month)}/'
+                f'{str(rule.start_month.year)[2:]}'
+            )
+        elif rule.end_month and target > rule.end_month:
+            month_status = 'finished'
+            month_status_label = 'Encerrada'
         elif debited_now:
             month_status = 'posted'
             month_status_label = 'Já na fatura'

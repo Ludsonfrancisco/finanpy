@@ -358,7 +358,7 @@ def _write_item_cards_to_planner(
             household=household,
             plan_item=plan_item,
             open_cycle_month=open_cycle_month,
-            months_ahead=6,
+            months_ahead=12,
             sync_entry_totals=True,
         )
 
