@@ -1573,9 +1573,90 @@ class PluggyCardMonthlyScheduleAndRecoveryTests(TestCase):
         self.assertEqual(jan_fc.amount, Decimal('32.40'))
         self.assertEqual(jan_fc.original_currency, 'USD')
         self.assertEqual(jan_fc.original_amount, Decimal('5.40'))
+        # Option A: MonthlyEntry stays pure (only real bills/installments), forecast stays separate
+        self.assertFalse(
+            MonthlyEntry.objects.filter(
+                item=inter_item, month=datetime.date(2027, 1, 1)
+            ).exists()
+        )
+
+    def test_sync_extracts_closing_day_and_anchors_shifted_installment(self):
+        client = FakeCardClient(
+            accounts=[
+                card_account(
+                    'acc-anchor-1',
+                    name='gold',
+                    marketing_name='Nubank',
+                    balance=1500.00,
+                    balance_due_date='2026-12-11T00:00:00.000Z',
+                )
+            ],
+            bills_by_account={
+                'acc-anchor-1': [
+                    {
+                        'id': 'bill-dec-nu',
+                        'dueDate': '2026-12-11T00:00:00.000Z',
+                        'billClosingDate': '2026-12-04T00:00:00.000Z',
+                        'totalAmount': 76.23,
+                    }
+                ]
+            },
+            transactions_by_account={
+                'acc-anchor-1': [
+                    {
+                        'id': 'hubla-9',
+                        'date': '2026-11-04T00:00:00.000Z',
+                        'amount': 76.23,
+                        'description': 'HUBLA  *PYCODEBR 9/10',
+                        'creditCardMetadata': {
+                            'billId': 'bill-dec-nu',
+                            'billForecastDate': '2027-01',
+                            'installmentNumber': 9,
+                            'totalInstallments': 10,
+                        },
+                    },
+                    {
+                        'id': 'hubla-10',
+                        'date': '2027-01-27T00:00:00.000Z',
+                        'amount': 76.23,
+                        'description': 'HUBLA  *PYCODEBR 10/10',
+                        'creditCardMetadata': {
+                            'billId': None,
+                            'billForecastDate': '2027-02',
+                            'installmentNumber': 10,
+                            'totalInstallments': 10,
+                        },
+                    },
+                ]
+            },
+        )
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=client,
+            item_id='anchor-hubla-item',
+            reference_month=datetime.date(2026, 12, 19),
+        )
+        plan_item = MonthlyPlanItem.objects.get(
+            household=self.household, name='Cartão Nubank'
+        )
+        self.assertEqual(plan_item.closing_day, 4)
+        self.assertEqual(plan_item.best_purchase_day, 5)
+
+        # HUBLA 9/10 stays in 2026-12 (anchored by billId)
+        c9 = CardStatementCharge.objects.get(item=plan_item, external_id='hubla-9')
+        self.assertEqual(c9.bill_month, datetime.date(2026, 12, 1))
+        # HUBLA 10/10 moves from shifted 2027-02 -> 2027-01 (no gap, no double-count)
+        c10 = CardStatementCharge.objects.get(item=plan_item, external_id='hubla-10')
+        self.assertEqual(c10.bill_month, datetime.date(2027, 1, 1))
         self.assertEqual(
-            MonthlyEntry.objects.get(item=inter_item, month=datetime.date(2027, 1, 1)).amount,
-            Decimal('32.40'),
+            MonthlyEntry.objects.get(item=plan_item, month=datetime.date(2027, 1, 1)).amount,
+            Decimal('76.23'),
+        )
+        self.assertFalse(
+            MonthlyEntry.objects.filter(
+                item=plan_item, month=datetime.date(2027, 2, 1)
+            ).exists()
         )
 
     def test_sync_updates_credit_limits_and_pluggy_webhook_endpoint(self):

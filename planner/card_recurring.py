@@ -386,15 +386,16 @@ def reconcile_card_recurring_forecasts(
             forecasts_active += 1
 
         if sync_entry_totals and plan_item.pluggy_account_link_id is not None:
-            month_charges = list(
+            month_real_charges = list(
                 CardStatementCharge.objects.filter(
                     household=household,
                     item=plan_item,
                     bill_month=month,
+                    recurring_rule__isnull=True,
                 )
             )
-            if month_charges:
-                total = sum((ch.amount for ch in month_charges), ZERO)
+            if month_real_charges:
+                total = sum((ch.amount for ch in month_real_charges), ZERO)
                 clamped = max(total, ZERO).quantize(CENT)
                 if entry is None:
                     MonthlyEntry.objects.create(

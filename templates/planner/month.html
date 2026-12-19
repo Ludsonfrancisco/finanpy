@@ -76,8 +76,8 @@
     <div class="p-vval num"><span class="rs">R$</span><span data-kpi-cards-open>{{ cards_open_total|brl }}</span></div>
     {% if card_recurring_forecast_total > 0 %}
       <div class="p-vfoot p-vfoot-split num">
-        <span>Na fatura: <strong>R$ {{ cards_posted_open_total|brl }}</strong></span>
-        <span class="p-vfoot-forecast">Previsto: <strong>R$ {{ card_recurring_forecast_total|brl }}</strong></span>
+        <span>Faturas reais do banco</span>
+        <span class="p-vfoot-forecast">+ Previsto: <strong>R$ {{ card_recurring_forecast_total|brl }}</strong></span>
       </div>
     {% endif %}
     <div class="p-mini-cols" aria-label="Projeção de faturas dos próximos 5 meses">
@@ -183,7 +183,7 @@
                 <span class="p-dk-mono">{{ card.abbr }}</span>
                 <div>
                   <div class="p-dk-name">{{ card.row.item.name }} ({{ card.owner_label }})</div>
-                  <div class="p-dk-meta">{{ card.row.due_label }}{% if card.is_auto %}, sincronizado{% endif %}{% if card.row.is_paid %}, pago{% endif %}{% if card.forecast_amount > 0 %} · inclui R$ {{ card.forecast_amount|brl }} previsto{% endif %}</div>
+                  <div class="p-dk-meta">{{ card.row.due_label }}{% if card.is_auto %}, sincronizado{% endif %}{% if card.row.is_paid %}, pago{% endif %}{% if card.forecast_amount > 0 %} · + R$ {{ card.forecast_amount|brl }} previsto à parte{% endif %}</div>
                 </div>
               </div>
               <div class="p-dk-val num"><span class="rs">R$</span>{{ card.row.amount|brl }}</div>
@@ -236,7 +236,7 @@
         <h2 class="p-ptitle">Gastos previstos nos cartões (ainda não debitaram)</h2>
         <p class="p-psub">
           {% if card_recurring_forecasts %}
-            Assinaturas recorrentes que ainda não entraram na fatura deste mês. Quando debitarem, saem deste previsto e entram na fatura real sem duplicar.
+            Somados nas saídas e na sobra do mês, sem alterar o valor real da fatura do cartão. Quando debitarem no banco, saem daqui e entram na fatura real sem duplicar.
           {% else %}
             Todas as {{ card_recurring_reconciled_count }} assinatura{{ card_recurring_reconciled_count|pluralize:"s" }} recorrente{{ card_recurring_reconciled_count|pluralize:"s" }} deste mês já debitaram na fatura real.
           {% endif %}
@@ -350,7 +350,7 @@
                 {% endif %}
                 {% if r.recurring_forecast_amount > 0 %}
                   <div class="p-row-sub num">
-                    {% if r.posted_card_amount is not None %}Na fatura R$ {{ r.posted_card_amount|brl }} · {% endif %}<span class="p-row-sub-forecast">Previsto R$ {{ r.recurring_forecast_amount|brl }} ({{ r.recurring_forecast_count }})</span>
+                    <span class="p-row-sub-forecast">+ Previsto separado: R$ {{ r.recurring_forecast_amount|brl }} ({{ r.recurring_forecast_count }})</span>
                   </div>
                 {% endif %}
               </td>

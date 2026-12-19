@@ -312,10 +312,46 @@ def build_month_snapshot(
         household_income_total=household_incomes[target],
     )
 
-    expenses_total = sum((r.amount for r in expense_rows), ZERO)
-    paid_total = sum((r.amount for r in expense_rows if r.is_paid), ZERO)
-    remaining_total = expenses_total - paid_total
-    surplus = income_total - expenses_total
+    # Cards and pending recurring forecasts (Option A: kept separate from card bill)
+    card_items = [i for i in filtered_items if i.debt_type == MonthlyPlanItem.CARD]
+    card_rows = [r for r in expense_rows if r.item.debt_type == MonthlyPlanItem.CARD]
+    cards_total = sum((r.amount for r in card_rows), ZERO)
+    cards_open_total = sum((r.amount for r in card_rows if not r.is_paid), ZERO)
+    cards_paid_total = sum((r.amount for r in card_rows if r.is_paid), ZERO)
+
+    open_card_ids = {r.item.id for r in card_rows if not r.is_paid}
+    card_recurring_forecasts = (
+        list(
+            CardStatementCharge.objects.filter(
+                household=household,
+                item_id__in=open_card_ids,
+                bill_month=target,
+                recurring_rule__isnull=False,
+                is_projected=True,
+            )
+            .select_related('item', 'item__financial_owner', 'recurring_rule')
+            .order_by('transaction_date', 'description', 'id')
+        )
+        if open_card_ids
+        else []
+    )
+    forecast_by_item: dict[int, Decimal] = {}
+    forecast_count_by_item: dict[int, int] = {}
+    for ch in card_recurring_forecasts:
+        forecast_by_item[ch.item_id] = forecast_by_item.get(ch.item_id, ZERO) + ch.amount
+        forecast_count_by_item[ch.item_id] = forecast_count_by_item.get(ch.item_id, 0) + 1
+
+    card_recurring_forecast_total = quantize_money(
+        sum((ch.amount for ch in card_recurring_forecasts), ZERO)
+    )
+    card_recurring_forecast_count = len(card_recurring_forecasts)
+
+    expenses_total = quantize_money(
+        sum((r.amount for r in expense_rows), ZERO) + card_recurring_forecast_total
+    )
+    paid_total = quantize_money(sum((r.amount for r in expense_rows if r.is_paid), ZERO))
+    remaining_total = quantize_money(expenses_total - paid_total)
+    surplus = quantize_money(income_total - expenses_total)
 
     paid_count = sum(1 for r in expense_rows if r.is_paid)
     open_count = len(expense_rows) - paid_count
@@ -325,12 +361,15 @@ def build_month_snapshot(
         else 0
     )
 
-    # Debt-type breakdown for the donut widget
+    # Debt-type breakdown for the donut widget (includes pending card forecasts under Cartões)
     totals_by_type: dict[str, Decimal] = {}
     for r in expense_rows:
         key = r.item.debt_type
-        # Group installments and loans together under 'Parcelas' if both exist? Keep explicit!
         totals_by_type[key] = totals_by_type.get(key, ZERO) + r.amount
+    if card_recurring_forecast_total > ZERO:
+        totals_by_type[MonthlyPlanItem.CARD] = (
+            totals_by_type.get(MonthlyPlanItem.CARD, ZERO) + card_recurring_forecast_total
+        )
 
     breakdown = []
     donut_offset = 0.0
@@ -364,40 +403,6 @@ def build_month_snapshot(
         donut_offset += dash
 
     top_debt_pct = breakdown[0]['pct'] if breakdown else 0
-
-    # Cards summary for current month + next 4 months (mini-bars)
-    card_items = [i for i in filtered_items if i.debt_type == MonthlyPlanItem.CARD]
-    card_rows = [r for r in expense_rows if r.item.debt_type == MonthlyPlanItem.CARD]
-    cards_total = sum((r.amount for r in card_rows), ZERO)
-    cards_open_total = sum((r.amount for r in card_rows if not r.is_paid), ZERO)
-    cards_paid_total = sum((r.amount for r in card_rows if r.is_paid), ZERO)
-
-    open_card_ids = {r.item.id for r in card_rows if not r.is_paid}
-    card_recurring_forecasts = (
-        list(
-            CardStatementCharge.objects.filter(
-                household=household,
-                item_id__in=open_card_ids,
-                bill_month=target,
-                recurring_rule__isnull=False,
-                is_projected=True,
-            )
-            .select_related('item', 'item__financial_owner', 'recurring_rule')
-            .order_by('transaction_date', 'description', 'id')
-        )
-        if open_card_ids
-        else []
-    )
-    forecast_by_item: dict[int, Decimal] = {}
-    forecast_count_by_item: dict[int, int] = {}
-    for ch in card_recurring_forecasts:
-        forecast_by_item[ch.item_id] = forecast_by_item.get(ch.item_id, ZERO) + ch.amount
-        forecast_count_by_item[ch.item_id] = forecast_count_by_item.get(ch.item_id, 0) + 1
-
-    card_recurring_forecast_total = quantize_money(
-        sum((ch.amount for ch in card_recurring_forecasts), ZERO)
-    )
-    card_recurring_forecast_count = len(card_recurring_forecasts)
 
     active_card_rules = (
         list(
@@ -433,16 +438,9 @@ def build_month_snapshot(
             ):
                 card_recurring_reconciled_count += 1
 
-    cards_included_forecast_total = ZERO
-    for r in card_rows:
-        if r.is_paid:
-            continue
-        f_amt = quantize_money(forecast_by_item.get(r.item.id, ZERO))
-        if f_amt > ZERO and r.item.pluggy_account_link_id is not None:
-            cards_included_forecast_total += min(f_amt, r.amount)
-    cards_included_forecast_total = quantize_money(cards_included_forecast_total)
-    cards_posted_open_total = quantize_money(
-        max(cards_open_total - cards_included_forecast_total, ZERO)
+    cards_posted_open_total = quantize_money(cards_open_total)
+    cards_open_with_forecast_total = quantize_money(
+        cards_open_total + card_recurring_forecast_total
     )
 
     enriched_expenses: list[ResolvedRow] = []
@@ -454,16 +452,11 @@ def build_month_snapshot(
         ):
             f_amt = quantize_money(forecast_by_item[r.item.id])
             f_cnt = forecast_count_by_item[r.item.id]
-            posted_amt = (
-                quantize_money(max(r.amount - f_amt, ZERO))
-                if r.item.pluggy_account_link_id is not None
-                else None
-            )
             r = replace(
                 r,
                 recurring_forecast_amount=f_amt,
                 recurring_forecast_count=f_cnt,
-                posted_card_amount=posted_amt,
+                posted_card_amount=r.amount,
             )
         enriched_expenses.append(r)
     expense_rows = enriched_expenses
@@ -513,6 +506,12 @@ def build_month_snapshot(
         )
 
     # Monthly projection series for main chart
+    proj_forecasts = _pending_card_forecasts_by_month(
+        household=household,
+        card_items=card_items,
+        months=proj_months,
+        entries=entries,
+    )
     chart_series = []
     for m in proj_months:
         _, m_exp, m_inc = resolve_month_rows(
@@ -521,7 +520,9 @@ def build_month_snapshot(
             month=m,
             household_income_total=household_incomes[m],
         )
-        m_exp_total = sum((r.amount for r in m_exp), ZERO)
+        m_exp_total = quantize_money(
+            sum((r.amount for r in m_exp), ZERO) + proj_forecasts[m]
+        )
         chart_series.append(
             {
                 'month': m,
@@ -580,6 +581,7 @@ def build_month_snapshot(
         'cards_open_total': cards_open_total,
         'cards_paid_total': cards_paid_total,
         'cards_posted_open_total': cards_posted_open_total,
+        'cards_open_with_forecast_total': cards_open_with_forecast_total,
         'cards_count': len(card_items),
         'open_cards': open_cards,
         'card_recurring_forecasts': card_recurring_forecasts,
@@ -594,6 +596,40 @@ def build_month_snapshot(
         'turnaround_month': turnaround_month,
         'last_month': last_month,
     }
+
+
+def _pending_card_forecasts_by_month(
+    *,
+    household: Household,
+    card_items: list[MonthlyPlanItem],
+    months: list[date],
+    entries: dict[tuple[int, date], MonthlyEntry],
+) -> dict[date, Decimal]:
+    """Sum pending recurring card forecasts per month, skipping paid card bills."""
+    result: dict[date, Decimal] = {m: ZERO for m in months}
+    if not card_items or not months:
+        return result
+
+    open_ids_by_month: dict[date, set[int]] = {}
+    for m in months:
+        open_ids_by_month[m] = {
+            item.id
+            for item in card_items
+            if not (entries.get((item.id, m)) and entries[(item.id, m)].is_paid)
+        }
+
+    rows = CardStatementCharge.objects.filter(
+        household=household,
+        item__in=card_items,
+        bill_month__in=months,
+        recurring_rule__isnull=False,
+        is_projected=True,
+    ).values_list('item_id', 'bill_month', 'amount')
+    for item_id, bill_month, amt in rows:
+        if item_id in open_ids_by_month.get(bill_month, set()):
+            result[bill_month] = result.get(bill_month, ZERO) + amt
+
+    return {m: quantize_money(result[m]) for m in months}
 
 
 def build_projection_matrix(
@@ -627,6 +663,14 @@ def build_projection_matrix(
     totals_incomes: list[Decimal] = []
     totals_surplus: list[Decimal] = []
 
+    card_items = [i for i in filtered_items if i.debt_type == MonthlyPlanItem.CARD]
+    forecasts_by_month = _pending_card_forecasts_by_month(
+        household=household,
+        card_items=card_items,
+        months=months,
+        entries=entries,
+    )
+
     for m in months:
         inc_rows, exp_rows, inc_total = resolve_month_rows(
             items=filtered_items,
@@ -636,7 +680,9 @@ def build_projection_matrix(
         )
         by_month_incomes[m] = {r.item.id: r for r in inc_rows}
         by_month_expenses[m] = {r.item.id: r for r in exp_rows}
-        exp_total = sum((r.amount for r in exp_rows), ZERO)
+        exp_total = quantize_money(
+            sum((r.amount for r in exp_rows), ZERO) + forecasts_by_month[m]
+        )
         totals_incomes.append(inc_total)
         totals_expenses.append(exp_total)
         totals_surplus.append(inc_total - exp_total)
@@ -686,6 +732,10 @@ def build_projection_matrix(
         'month_headers': month_headers,
         'expense_matrix': expense_matrix,
         'income_matrix': income_matrix,
+        'card_recurring_forecast_row': [forecasts_by_month[m] for m in months],
+        'has_card_recurring_forecasts': any(
+            forecasts_by_month[m] > ZERO for m in months
+        ),
         'totals_expenses': totals_expenses,
         'totals_incomes': totals_incomes,
         'totals_surplus': totals_surplus,

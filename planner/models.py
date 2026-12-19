@@ -89,6 +89,7 @@ class MonthlyPlanItem(models.Model):
         default=FIXED,
     )
     due_day = models.PositiveSmallIntegerField(null=True, blank=True)
+    closing_day = models.PositiveSmallIntegerField(null=True, blank=True)
     default_amount = models.DecimalField(
         max_digits=12,
         decimal_places=2,
@@ -162,6 +163,9 @@ class MonthlyPlanItem(models.Model):
         if self.due_day is not None and not (1 <= self.due_day <= 31):
             errors['due_day'] = 'Dia do vencimento deve ficar entre 1 e 31.'
 
+        if self.closing_day is not None and not (1 <= self.closing_day <= 31):
+            errors['closing_day'] = 'Dia do fechamento deve ficar entre 1 e 31.'
+
         if self.default_amount is not None and self.default_amount < Decimal('0.00'):
             errors['default_amount'] = 'O valor não pode ser negativo.'
 
@@ -204,6 +208,12 @@ class MonthlyPlanItem(models.Model):
 
         if errors:
             raise ValidationError(errors)
+
+    @property
+    def best_purchase_day(self) -> int | None:
+        if not self.closing_day:
+            return None
+        return 1 if self.closing_day >= 31 else self.closing_day + 1
 
     def applies_to_month(self, month: date) -> bool:
         target = normalize_month(month)

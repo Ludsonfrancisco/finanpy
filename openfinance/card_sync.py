@@ -6,6 +6,7 @@ and updates `MonthlyEntry` rows with exact `Decimal` amounts without ever
 erasing a manual payment mark (`is_paid=True`).
 """
 
+import re
 import threading
 from contextlib import contextmanager
 from datetime import date, datetime
@@ -202,8 +203,11 @@ def _write_item_cards_to_planner(
             continue
 
         credit_data = entry.get('creditData') or {}
+        bills = bills_by_account.get(entry.get('id'), [])
+        txs = transactions_by_account.get(entry.get('id'), [])
         due_day = _parse_due_day(credit_data)
         due_date = _parse_iso_date(credit_data.get('balanceDueDate'))
+        closing_day = _parse_closing_day(bills, credit_data)
         credit_limit = _exact_non_negative(credit_data.get('creditLimit'))
         available_credit_limit = _exact_non_negative(
             credit_data.get('availableCreditLimit')
@@ -219,13 +223,12 @@ def _write_item_cards_to_planner(
                 bank_label=bank_label,
             ),
             due_day=due_day,
+            closing_day=closing_day,
             target_month=target_month,
             credit_limit=credit_limit,
             available_credit_limit=available_credit_limit,
         )
 
-        bills = bills_by_account.get(entry.get('id'), [])
-        txs = transactions_by_account.get(entry.get('id'), [])
         payment_amounts = _collect_bill_payment_amounts(bills)
         txs_by_bill_id = {}
         for tx in txs:
@@ -298,6 +301,7 @@ def _write_item_cards_to_planner(
 
         future_schedule = _build_future_card_schedule(
             txs=txs,
+            bills=bills,
             open_cycle_month=open_cycle_month,
             latest_bill_month=latest_bill_month,
             latest_bill_id=latest_bill_id,
@@ -462,6 +466,7 @@ def _upsert_card_plan_item(
     link,
     name,
     due_day,
+    closing_day=None,
     target_month,
     credit_limit=None,
     available_credit_limit=None,
@@ -483,6 +488,7 @@ def _upsert_card_plan_item(
             direction=MonthlyPlanItem.EXPENSE,
             debt_type=MonthlyPlanItem.CARD,
             due_day=due_day,
+            closing_day=closing_day,
             default_amount=Decimal('0.00'),
             start_month=target_month,
             pluggy_account_link=link,
@@ -499,6 +505,8 @@ def _upsert_card_plan_item(
         plan_item.default_amount = Decimal('0.00')
         if due_day is not None:
             plan_item.due_day = due_day
+        if closing_day is not None:
+            plan_item.closing_day = closing_day
         if target_month < plan_item.start_month:
             plan_item.start_month = target_month
         if credit_limit is not None:
@@ -675,21 +683,135 @@ def _sum_non_payment_txs(txs: list[dict], payment_amounts: set[Decimal]) -> Deci
     return total.quantize(CENT)
 
 
+_INSTALLMENT_SUFFIX_RE = re.compile(r'\s+\d{1,2}\s*/\s*\d{1,2}\s*$')
+
+
+def _parse_closing_day(bills: list[dict], credit_data: dict | None) -> int | None:
+    """Return the latest bill closing day from /bills, falling back to creditData."""
+    dated_bills = []
+    for bill in bills or []:
+        if not isinstance(bill, dict):
+            continue
+        due_dt = _parse_iso_date(bill.get('dueDate'))
+        close_dt = _parse_iso_date(bill.get('billClosingDate'))
+        if due_dt is not None and close_dt is not None:
+            dated_bills.append((due_dt, close_dt))
+    if dated_bills:
+        dated_bills.sort(key=lambda pair: pair[0], reverse=True)
+        return dated_bills[0][1].day
+    fallback_close = _parse_iso_date((credit_data or {}).get('balanceCloseDate'))
+    return fallback_close.day if fallback_close is not None else None
+
+
+def _installment_series_key(description: str | None) -> str:
+    stripped = _INSTALLMENT_SUFFIX_RE.sub('', (description or '').strip())
+    return re.sub(r'\s+', ' ', stripped).strip().lower()
+
+
+def _valid_installment_pair(meta: dict) -> tuple[int, int] | None:
+    inst_num = meta.get('installmentNumber')
+    inst_total = meta.get('totalInstallments')
+    if (
+        isinstance(inst_num, int)
+        and not isinstance(inst_num, bool)
+        and isinstance(inst_total, int)
+        and not isinstance(inst_total, bool)
+        and 1 <= inst_num <= inst_total <= 60
+        and inst_total >= 2
+    ):
+        return (inst_num, inst_total)
+    return None
+
+
+def _build_bill_month_map(bills: list[dict] | None) -> dict[str, date]:
+    bill_month_by_id: dict[str, date] = {}
+    for bill in bills or []:
+        if not isinstance(bill, dict):
+            continue
+        bid = bill.get('id')
+        due_dt = _parse_iso_date(bill.get('dueDate'))
+        if bid and due_dt is not None:
+            bill_month_by_id[str(bid)] = normalize_month(due_dt)
+    return bill_month_by_id
+
+
+def _build_installment_anchors(
+    txs: list[dict],
+    bill_month_by_id: dict[str, date],
+) -> dict[tuple[str, int], tuple[int, date]]:
+    """Map (normalized_desc, total_installments) -> latest billed (inst_num, bill_month)."""
+    anchors: dict[tuple[str, int], tuple[int, date]] = {}
+    for tx in txs:
+        if not isinstance(tx, dict):
+            continue
+        meta = tx.get('creditCardMetadata') or {}
+        bid = meta.get('billId')
+        actual_month = bill_month_by_id.get(str(bid)) if bid else None
+        if actual_month is None:
+            continue
+        pair = _valid_installment_pair(meta)
+        if pair is None:
+            continue
+        inst_num, inst_total = pair
+        series_name = _installment_series_key(
+            tx.get('description') or tx.get('descriptionRaw')
+        )
+        if not series_name:
+            continue
+        key = (series_name, inst_total)
+        prev = anchors.get(key)
+        if prev is None or (inst_num, actual_month) > prev:
+            anchors[key] = (inst_num, actual_month)
+    return anchors
+
+
+def _resolve_tx_bill_month(
+    tx: dict,
+    bill_month_by_id: dict[str, date],
+    anchors: dict[tuple[str, int], tuple[int, date]],
+) -> date | None:
+    """Resolve bill month using billed anchor to fix shifted Pluggy billForecastDate."""
+    meta = tx.get('creditCardMetadata') or {}
+    bid = meta.get('billId')
+    if bid and str(bid) in bill_month_by_id:
+        return bill_month_by_id[str(bid)]
+
+    fc_month = _parse_year_month(meta.get('billForecastDate'))
+    pair = _valid_installment_pair(meta)
+    if pair is not None:
+        inst_num, inst_total = pair
+        series_name = _installment_series_key(
+            tx.get('description') or tx.get('descriptionRaw')
+        )
+        anchor = anchors.get((series_name, inst_total)) if series_name else None
+        if anchor is not None:
+            anchor_inst, anchor_month = anchor
+            if inst_num > anchor_inst:
+                return add_months(anchor_month, inst_num - anchor_inst)
+    return fc_month
+
+
 def _build_future_card_schedule(
     *,
     txs: list[dict],
+    bills: list[dict] | None = None,
     open_cycle_month: date,
     latest_bill_month: date | None,
     latest_bill_id: str | None,
     payment_amounts: set[Decimal],
     positive_bill_months: set[date],
 ) -> dict[date, Decimal]:
+    bill_month_by_id = _build_bill_month_map(bills)
+    anchors = _build_installment_anchors(txs, bill_month_by_id)
     by_month: dict[date, Decimal] = {}
     for tx in txs:
         if not isinstance(tx, dict):
             continue
         meta = tx.get('creditCardMetadata') or {}
-        fc_month = _parse_year_month(meta.get('billForecastDate'))
+        bid = meta.get('billId')
+        if bid and str(bid) in bill_month_by_id:
+            continue
+        fc_month = _resolve_tx_bill_month(tx, bill_month_by_id, anchors)
         if (
             fc_month is None
             or fc_month < open_cycle_month
@@ -766,21 +888,14 @@ def _sync_card_statement_charges(
     min_bill_month: date,
 ) -> int:
     """Persist detailed card purchases/refunds (and projected installments)."""
-    bill_month_by_id: dict[str, date] = {}
-    for bill in bills or []:
-        if not isinstance(bill, dict):
-            continue
-        bid = bill.get('id')
-        due_dt = _parse_iso_date(bill.get('dueDate'))
-        if bid and due_dt is not None:
-            bill_month_by_id[str(bid)] = normalize_month(due_dt)
+    bill_month_by_id = _build_bill_month_map(bills)
+    anchors = _build_installment_anchors(txs, bill_month_by_id)
 
     has_preemitted_future = False
     for tx in txs:
         if not isinstance(tx, dict) or _is_bill_payment_tx(tx, payment_amounts):
             continue
-        meta = tx.get('creditCardMetadata') or {}
-        fc_month = _parse_year_month(meta.get('billForecastDate'))
+        fc_month = _resolve_tx_bill_month(tx, bill_month_by_id, anchors)
         amt = _tx_brl_amount(tx)
         if (
             fc_month is not None
@@ -803,11 +918,7 @@ def _sync_card_statement_charges(
         ):
             continue
         meta = tx.get('creditCardMetadata') or {}
-        bill_month = (
-            bill_month_by_id.get(str(meta.get('billId')))
-            if meta.get('billId')
-            else None
-        ) or _parse_year_month(meta.get('billForecastDate'))
+        bill_month = _resolve_tx_bill_month(tx, bill_month_by_id, anchors)
         if bill_month is None or bill_month < min_bill_month:
             continue
 
@@ -846,6 +957,16 @@ def _sync_card_statement_charges(
         }
 
     if not has_preemitted_future and latest_bill_month is not None:
+        emitted_installments = {
+            (
+                _installment_series_key(attrs['description']),
+                attrs['installment_number'],
+                attrs['total_installments'],
+            )
+            for attrs in desired.values()
+            if attrs['installment_number'] is not None
+            and attrs['total_installments'] is not None
+        }
         for tx in txs:
             if not isinstance(tx, dict):
                 continue
@@ -860,16 +981,10 @@ def _sync_card_statement_charges(
             if amt is None or amt <= Decimal('0.00'):
                 continue
 
-            inst_num = meta.get('installmentNumber')
-            inst_total = meta.get('totalInstallments')
-            if (
-                not isinstance(inst_num, int)
-                or isinstance(inst_num, bool)
-                or not isinstance(inst_total, int)
-                or isinstance(inst_total, bool)
-                or not (1 <= inst_num < inst_total <= 60)
-            ):
+            pair = _valid_installment_pair(meta)
+            if pair is None or pair[0] >= pair[1]:
                 continue
+            inst_num, inst_total = pair
 
             base_id = str(tx.get('id') or '').strip()
             if not base_id:
@@ -879,10 +994,13 @@ def _sync_card_statement_charges(
                 tx.get('description') or tx.get('descriptionRaw') or 'Compra no cartão'
             ).strip()[:200] or 'Compra no cartão'
             cat = (tx.get('category') or '').strip()[:80]
+            series_key = _installment_series_key(desc)
 
             for offset in range(1, inst_total - inst_num + 1):
                 proj_month = add_months(latest_bill_month, offset)
                 if proj_month < open_cycle_month:
+                    continue
+                if (series_key, inst_num + offset, inst_total) in emitted_installments:
                     continue
                 proj_ext_id = f'{base_id}#proj-{proj_month:%Y-%m}'[:128]
                 desired[proj_ext_id] = {

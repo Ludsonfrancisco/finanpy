@@ -125,8 +125,7 @@
                 <div>
                   <div style="font-size:14px; font-weight:700;">{{ card.item.name }}</div>
                   <div style="font-size:11.5px; color:var(--p-ink-muted);">
-                    {% if card.item.due_day %}Vence dia {{ card.item.due_day|stringformat:"02d" }}{% else %}Sem dia fixo{% endif %}
-                    {% if card.is_auto %}, Open Finance{% endif %}
+                    {% if card.item.closing_day %}Fecha dia {{ card.item.closing_day|stringformat:"02d" }} · {% endif %}{% if card.item.due_day %}Vence dia {{ card.item.due_day|stringformat:"02d" }}{% else %}Sem dia fixo{% endif %}{% if card.item.best_purchase_day %} · Melhor dia {{ card.item.best_purchase_day|stringformat:"02d" }}{% endif %}{% if card.is_auto %}, Open Finance{% endif %}
                   </div>
                 </div>
               </div>

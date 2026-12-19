@@ -48,12 +48,18 @@
       </div>
     </div>
 
-    <div class="p-field" data-field-credit-limit>
-      <label for="id_credit_limit">Limite total do cartão (R$, opcional)</label>
-      {{ edit_form.credit_limit }}
-      <span style="font-size:11.5px; color:var(--p-ink-muted);">
-        Nos cartões conectados ao Open Finance, o limite e o disponível atualizam automaticamente.
-      </span>
+    <div class="p-form-grid" data-field-credit-limit>
+      <div class="p-field">
+        <label for="id_credit_limit">Limite total do cartão (R$, opcional)</label>
+        {{ edit_form.credit_limit }}
+        <span style="font-size:11.5px; color:var(--p-ink-muted);">
+          Nos cartões conectados ao Open Finance, limite, disponível e fechamento atualizam automaticamente.
+        </span>
+      </div>
+      <div class="p-field">
+        <label for="id_closing_day">Dia do fechamento (1 a 31, opcional)</label>
+        {{ edit_form.closing_day }}
+      </div>
     </div>
 
     <div class="p-form-grid">

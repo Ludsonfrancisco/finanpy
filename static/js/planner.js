@@ -275,7 +275,7 @@
     if (pctWrap) pctWrap.style.display = isAutoPct ? 'flex' : 'none';
     if (amountWrap) amountWrap.style.display = isAutoPct ? 'none' : 'flex';
     if (instWrap) instWrap.style.display = isInstallment ? 'grid' : 'none';
-    if (limitWrap) limitWrap.style.display = (!isIncome && debtType.value === 'card') ? 'flex' : 'none';
+    if (limitWrap) limitWrap.style.display = (!isIncome && debtType.value === 'card') ? 'grid' : 'none';
     if (dueLabel) {
       dueLabel.textContent = isIncome ? 'Dia que entra (1 a 31)' : 'Dia do vencimento (1 a 31)';
     }

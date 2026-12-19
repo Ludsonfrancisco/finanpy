@@ -905,7 +905,8 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         self.assertEqual(rule.match_pattern, 'anthropic claude sub san francisco')
         self.assertEqual(rule.expected_amount, Decimal('110.00'))
 
-        # Before real Jan charge arrives -> Forecast row created & Jan total = 44.25 + 110.00 = 154.25
+        # Before real Jan charge arrives -> Forecast stays separate from MonthlyEntry,
+        # while build_month_snapshot sums it into expenses_total (44.25 + 110.00 = 154.25).
         reconcile_card_recurring_forecasts(
             household=self.household,
             plan_item=self.card,
@@ -914,7 +915,9 @@ class CardRecurringAndExpensesDetailTest(TestCase):
             sync_entry_totals=True,
         )
         jan_entry = MonthlyEntry.objects.get(item=self.card, month=date(2027, 1, 1))
-        self.assertEqual(jan_entry.amount, Decimal('154.25'))
+        self.assertEqual(jan_entry.amount, Decimal('44.25'))
+        snap_before = build_month_snapshot(household=self.household, month=date(2027, 1, 1))
+        self.assertEqual(snap_before['expenses_total'], Decimal('154.25'))
         self.assertTrue(
             CardStatementCharge.objects.filter(
                 item=self.card,
@@ -959,6 +962,8 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         )
         jan_entry.refresh_from_db()
         self.assertEqual(jan_entry.amount, Decimal('156.75'))
+        snap_after = build_month_snapshot(household=self.household, month=date(2027, 1, 1))
+        self.assertEqual(snap_after['expenses_total'], Decimal('156.75'))
         # Future Feb/27 remains projected!
         self.assertTrue(
             CardStatementCharge.objects.filter(
@@ -1144,15 +1149,26 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         )
 
         snap = build_month_snapshot(household=self.household, month=date(2027, 1, 1))
-        self.assertEqual(snap['cards_open_total'], Decimal('342.40'))
+        # Option A: card row holds pure bank bill (200.00); totals include separate forecast (142.40)
+        self.assertEqual(snap['cards_open_total'], Decimal('200.00'))
         self.assertEqual(snap['cards_posted_open_total'], Decimal('200.00'))
+        self.assertEqual(snap['cards_open_with_forecast_total'], Decimal('342.40'))
+        self.assertEqual(snap['expenses_total'], Decimal('342.40'))
         self.assertEqual(snap['card_recurring_forecast_total'], Decimal('142.40'))
         self.assertEqual(snap['card_recurring_forecast_count'], 2)
         self.assertEqual(snap['card_recurring_reconciled_count'], 0)
         card_row = next(r for r in snap['expense_rows'] if r.item.id == self.card.pk)
+        self.assertEqual(card_row.amount, Decimal('200.00'))
         self.assertEqual(card_row.recurring_forecast_amount, Decimal('142.40'))
         self.assertEqual(card_row.recurring_forecast_count, 2)
         self.assertEqual(card_row.posted_card_amount, Decimal('200.00'))
+
+        proj = build_projection_matrix(
+            household=self.household, start_month=date(2027, 1, 1), months_count=2
+        )
+        self.assertTrue(proj['has_card_recurring_forecasts'])
+        self.assertEqual(proj['card_recurring_forecast_row'], [Decimal('142.40'), Decimal('142.40')])
+        self.assertEqual(proj['totals_expenses'][0], Decimal('342.40'))
 
         # Owner filter isolates forecasts to the selected titular
         spouse_snap = build_month_snapshot(
@@ -1174,6 +1190,12 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         self.assertIn('USD 5,40', html)
         self.assertIn('Ainda não debitou', html)
         self.assertNotRegex(html, r'(?i)\b(?:purple|violet)\b')
+
+        proj_html = self.client.get(
+            reverse('planner:projection'), {'mes': '2027-01'}
+        ).content.decode('utf-8')
+        self.assertIn('Previsto nos cartões (assinaturas)', proj_html)
+        self.assertIn('142,40', proj_html)
 
         # 1st subscription debits -> leaves pending forecasts and enters posted bill
         CardStatementCharge.objects.create(
@@ -1201,7 +1223,8 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         self.assertEqual(snap_after_one['card_recurring_forecast_count'], 1)
         self.assertEqual(snap_after_one['card_recurring_reconciled_count'], 1)
         self.assertEqual(snap_after_one['cards_posted_open_total'], Decimal('312.00'))
-        self.assertEqual(snap_after_one['cards_open_total'], Decimal('344.40'))
+        self.assertEqual(snap_after_one['cards_open_total'], Decimal('312.00'))
+        self.assertEqual(snap_after_one['expenses_total'], Decimal('344.40'))
 
         html_after_one = self.client.get(home_url, {'mes': '2027-01'}).content.decode('utf-8')
         self.assertIn('32,40', html_after_one)
@@ -1236,6 +1259,7 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         self.assertEqual(snap_all_debited['card_recurring_reconciled_count'], 2)
         self.assertEqual(snap_all_debited['cards_posted_open_total'], Decimal('343.43'))
         self.assertEqual(snap_all_debited['cards_open_total'], Decimal('343.43'))
+        self.assertEqual(snap_all_debited['expenses_total'], Decimal('343.43'))
 
         html_all_debited = self.client.get(home_url, {'mes': '2027-01'}).content.decode('utf-8')
         self.assertIn('Previsto pendente: R$ 0,00', html_all_debited)
@@ -1257,7 +1281,8 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         )
         self.card.credit_limit = Decimal('5000.00')
         self.card.available_credit_limit = Decimal('2535.26')
-        self.card.save(update_fields=['credit_limit', 'available_credit_limit'])
+        self.card.closing_day = 4
+        self.card.save(update_fields=['credit_limit', 'available_credit_limit', 'closing_day'])
 
         CardRecurringRule.objects.create(
             household=self.household,
@@ -1372,6 +1397,8 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         self.assertIn('2.392,86', cards_html)
         self.assertIn('2.500,00', cards_html)
         self.assertIn('4.892,86', cards_html)
+        self.assertIn('Fecha dia 04', cards_html)
+        self.assertIn('Melhor dia 05', cards_html)
         self.assertNotRegex(cards_html, r'(?i)\b(?:purple|violet)\b')
 
         home_html = self.client.get(

@@ -88,6 +88,21 @@
               {% endfor %}
             </tr>
           {% endfor %}
+          {% if has_card_recurring_forecasts %}
+            <tr class="p-proj-forecast-row">
+              <td>
+                <a href="{% url 'planner:card_expenses' %}?mes={{ month_headers.0.key }}&tipo=recurring" style="font-weight:600; color:var(--p-bronze-ink);">
+                  Previsto nos cartões (assinaturas)
+                </a>
+              </td>
+              <td><span class="p-stmt-rec">Previsto</span></td>
+              {% for amt in card_recurring_forecast_row %}
+                <td style="text-align:right; font-weight:600; color:var(--p-bronze-ink);" class="num">
+                  {% if amt > 0 %}{{ amt|brl }}{% else %}<span style="color:var(--p-ink-subtle);">-</span>{% endif %}
+                </td>
+              {% endfor %}
+            </tr>
+          {% endif %}
         </tbody>
         <tfoot>
           <tr>

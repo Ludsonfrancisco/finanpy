@@ -32,6 +32,7 @@ class MonthlyPlanItemForm(forms.ModelForm):
             'debt_type',
             'financial_owner',
             'due_day',
+            'closing_day',
             'default_amount',
             'credit_limit',
             'percentage_of_income',
@@ -52,6 +53,7 @@ class MonthlyPlanItemForm(forms.ModelForm):
         self.fields['starting_installment'].required = False
         self.fields['default_amount'].required = False
         self.fields['credit_limit'].required = False
+        self.fields['closing_day'].required = False
 
         if self.instance and self.instance.pk:
             self.fields['start_month_input'].initial = f'{self.instance.start_month:%Y-%m}'
