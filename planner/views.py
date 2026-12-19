@@ -1,8 +1,12 @@
+import hashlib
 import os
 import re
 from datetime import date as date_cls
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from functools import lru_cache
+from pathlib import Path
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
@@ -66,6 +70,16 @@ def parse_ptbr_decimal(raw: str | None) -> Decimal:
     return quantize_money(value)
 
 
+@lru_cache(maxsize=8)
+def _static_asset_version(relative_path: str) -> str:
+    """Return short content hash so deploys bust browser/Cloudflare caches."""
+    for root in (settings.BASE_DIR / 'static', Path(settings.STATIC_ROOT)):
+        candidate = root / relative_path
+        if candidate.is_file():
+            return hashlib.sha256(candidate.read_bytes()).hexdigest()[:10]
+    return '1'
+
+
 class PlannerBaseMixin(LoginRequiredMixin, HouseholdContextMixin):
     active_tab = 'month'
 
@@ -103,6 +117,8 @@ class PlannerBaseMixin(LoginRequiredMixin, HouseholdContextMixin):
             'pluggy_card_links_count': pluggy_card_links,
             'pluggy_last_synced_at': max(synced_dates) if synced_dates else None,
             'current_month_key': f'{current_month:%Y-%m}',
+            'planner_css_v': _static_asset_version('css/planner.css'),
+            'planner_js_v': _static_asset_version('js/planner.js'),
         }
 
 

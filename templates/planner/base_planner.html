@@ -12,7 +12,7 @@
   <link rel="apple-touch-icon" sizes="180x180" href="{% static 'img/apple-touch-icon.png' %}">
   <meta name="theme-color" content="#222428">
   <link rel="stylesheet" href="{% static 'css/planner-fonts.css' %}">
-  <link rel="stylesheet" href="{% static 'css/planner.css' %}">
+  <link rel="stylesheet" href="{% static 'css/planner.css' %}?v={{ planner_css_v }}">
 </head>
 <body>
   <a href="#conteudo-principal" class="sr-only">Ir para o conteúdo principal</a>
@@ -264,6 +264,6 @@
     </form>
   </aside>
 
-  <script src="{% static 'js/planner.js' %}"></script>
+  <script src="{% static 'js/planner.js' %}?v={{ planner_js_v }}"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@
 {% block content %}
 <section class="p-context">
   <div class="p-context-left">
-    <h1 class="p-page-title">Faturas e gastos detalhados</h1>
+    <h1 class="p-page-title">Faturas e gastos</h1>
     <nav class="p-months" aria-label="Selecionar mês">
       {% for m in month_pills %}
         <a href="?mes={{ m.key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo={{ kind }}{% if query %}&q={{ query|urlencode }}{% endif %}"
@@ -14,7 +14,7 @@
       {% endfor %}
     </nav>
   </div>
-  <div class="p-context-right" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+  <div class="p-context-right fx-header-actions">
     <a href="{% url 'planner:cards' %}?mes={{ month_key }}" class="p-btn-ghost">Resumo dos cartões</a>
     {% if card_items %}
       <button type="button" class="p-btn-primary" data-open-modal="new-recurring-modal">+ Novo previsto</button>
@@ -22,266 +22,327 @@
   </div>
 </section>
 
-<section class="p-verdict" style="grid-template-columns: repeat(3, 1fr);">
-  <div class="p-vcell p-vcell-dark">
-    <div class="p-vhead">
-      <span>Total projetado no mês</span>
-      <span class="p-pill-ok">{{ month_label|lower }}</span>
+<section class="fx-command" aria-label="Resumo e filtros de cartão">
+  <div class="fx-cmd-total">
+    <div class="fx-cmd-eyebrow">
+      <span>Total projetado</span>
+      <span class="fx-cmd-pill">{{ month_label|lower }}</span>
     </div>
-    <div class="p-vval num"><span class="rs">R$</span>{{ projected_month_total|brl }}</div>
-    <div class="p-vfoot num">
-      <span>Na fatura real <strong>R$ {{ posted_total|brl }}</strong></span>
-      <span>Previsto <strong>R$ {{ forecast_total|brl }}</strong></span>
-    </div>
-  </div>
-  <div class="p-vcell">
-    <div class="p-vhead"><span>Compras já debitadas na fatura</span><span>{{ month_key }}</span></div>
-    <div class="p-vval num"><span class="rs">R$</span>{{ posted_total|brl }}</div>
-    <div class="p-vfoot"><span>Lançamentos reais recebidos da Pluggy</span></div>
-  </div>
-  <div class="p-vcell">
-    <div class="p-vhead"><span>Previsto (parcelas + recorrentes)</span><span>Auto-conciliação</span></div>
-    <div class="p-vval num"><span class="rs">R$</span>{{ forecast_total|brl }}</div>
-    <div class="p-vfoot num">
-      <span>Parcelas: R$ {{ forecast_installments_total|brl }}</span>
-      <span>Recorrentes: R$ {{ forecast_recurring_total|brl }}</span>
+    <div class="fx-cmd-value num"><span class="rs">R$</span>{{ projected_month_total|brl }}</div>
+    <div class="fx-cmd-meta num">
+      {% if selected_card %}
+        <span>{{ selected_card.name }}</span>
+        <a href="?mes={{ month_key }}&tipo={{ kind }}{% if query %}&q={{ query|urlencode }}{% endif %}" class="fx-cmd-reset">Ver todos</a>
+      {% else %}
+        <span>{{ charges_count }} lançamento{{ charges_count|pluralize:"s" }} · {{ card_items|length }} cart{{ card_items|pluralize:"ão,ões" }}</span>
+      {% endif %}
     </div>
   </div>
-</section>
 
-<section class="p-panel">
-  <div class="p-fatura-filters">
-    <nav class="p-seg" aria-label="Filtrar por cartão">
-      <a href="?mes={{ month_key }}&tipo={{ kind }}{% if query %}&q={{ query|urlencode }}{% endif %}" class="{% if not selected_card_id %}is-on{% endif %}">Todos os cartões</a>
-      {% for card in card_items %}
-        <a href="?mes={{ month_key }}&cartao={{ card.pk }}&tipo={{ kind }}{% if query %}&q={{ query|urlencode }}{% endif %}"
-           class="{% if selected_card_id == card.pk %}is-on{% endif %}">{{ card.name }}</a>
+  <div class="fx-cmd-comp">
+    <div class="fx-cmd-eyebrow">
+      <span>Composição da fatura</span>
+      <span class="num fx-cmd-subtle">Previsto total: R$ {{ forecast_total|brl }}</span>
+    </div>
+    <div class="fx-comp-bar" role="img" aria-label="Proporção entre fatura real, parcelas previstas e assinaturas previstas">
+      {% if posted_pct > 0 %}
+        <span class="fx-comp-seg fx-comp-posted" style="width:{{ posted_pct }}%;"></span>
+      {% endif %}
+      {% if forecast_installments_pct > 0 %}
+        <span class="fx-comp-seg fx-comp-inst" style="width:{{ forecast_installments_pct }}%;"></span>
+      {% endif %}
+      {% if forecast_recurring_pct > 0 %}
+        <span class="fx-comp-seg fx-comp-rec" style="width:{{ forecast_recurring_pct }}%;"></span>
+      {% endif %}
+    </div>
+    <div class="fx-comp-metrics num">
+      <div class="fx-comp-metric">
+        <span class="fx-comp-lbl"><i class="fx-dot fx-comp-posted"></i>Na fatura real</span>
+        <strong>R$ {{ posted_total|brl }}</strong>
+      </div>
+      <div class="fx-comp-metric">
+        <span class="fx-comp-lbl"><i class="fx-dot fx-comp-inst"></i>Parcelas prev.</span>
+        <strong>R$ {{ forecast_installments_total|brl }}</strong>
+      </div>
+      <div class="fx-comp-metric">
+        <span class="fx-comp-lbl"><i class="fx-dot fx-comp-rec"></i>Assinaturas / fut.</span>
+        <strong>R$ {{ forecast_recurring_total|brl }}</strong>
+      </div>
+    </div>
+  </div>
+
+  <div class="fx-cmd-cards">
+    <div class="fx-cmd-eyebrow">
+      <span>Cartões no mês</span>
+      <a href="?mes={{ month_key }}&tipo={{ kind }}{% if query %}&q={{ query|urlencode }}{% endif %}"
+         class="fx-all-cards-link{% if not selected_card_id %} is-active{% endif %}">Todos</a>
+    </div>
+    <div class="fx-card-tiles">
+      {% for cb in card_breakdown %}
+        <a href="?mes={{ month_key }}&cartao={{ cb.id }}&tipo={{ kind }}{% if query %}&q={{ query|urlencode }}{% endif %}"
+           class="fx-card-tile{% if cb.is_selected %} is-selected{% endif %}"
+           title="{{ cb.name }} ({{ cb.count }} lançamento{{ cb.count|pluralize:'s' }})">
+          <span class="fx-tile-monogram">{{ cb.abbr }}</span>
+          <span class="fx-tile-body">
+            <span class="fx-tile-name">{{ cb.short_name }}</span>
+            <span class="fx-tile-val num">R$ {{ cb.total|brl }}</span>
+          </span>
+        </a>
+      {% empty %}
+        <div class="fx-cmd-subtle" style="font-size:12px;">Nenhum cartão ativo.</div>
       {% endfor %}
-    </nav>
-
-    <nav class="p-seg" aria-label="Filtrar por situação">
-      <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=all{% if query %}&q={{ query|urlencode }}{% endif %}" class="{% if kind == 'all' %}is-on{% endif %}">Tudo</a>
-      <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=posted{% if query %}&q={{ query|urlencode }}{% endif %}" class="{% if kind == 'posted' %}is-on{% endif %}">Na fatura</a>
-      <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=recurring{% if query %}&q={{ query|urlencode }}{% endif %}" class="{% if kind == 'recurring' %}is-on{% endif %}">Recorrentes previstas</a>
-      <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=installment{% if query %}&q={{ query|urlencode }}{% endif %}" class="{% if kind == 'installment' %}is-on{% endif %}">Parcelas previstas</a>
-    </nav>
-
-    <form method="get" style="display:flex; gap:8px; align-items:center;">
-      <input type="hidden" name="mes" value="{{ month_key }}">
-      {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
-      <input type="hidden" name="tipo" value="{{ kind }}">
-      <input type="search" name="q" value="{{ query }}" class="p-stmt-search" placeholder="Buscar estabelecimento ou categoria">
-      <button type="submit" class="p-btn-ghost">Filtrar</button>
-    </form>
+    </div>
   </div>
 </section>
 
-<section class="p-faturas-split">
-  <div class="p-panel">
-    <div class="p-phead">
-      <div>
-        <h2 class="p-ptitle">Despesas do mês ({{ charges_count }})</h2>
-        <p class="p-psub">Quando uma recorrência debitar no cartão, ela sai de prevista e entra na fatura real sem duplicar</p>
+<section class="fx-bento">
+  <div class="fx-panel fx-ledger">
+    <header class="fx-ledger-head">
+      <nav class="fx-seg" aria-label="Filtrar por situação">
+        <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=all{% if query %}&q={{ query|urlencode }}{% endif %}"
+           class="{% if kind == 'all' %}is-on{% endif %}">Tudo</a>
+        <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=posted{% if query %}&q={{ query|urlencode }}{% endif %}"
+           class="{% if kind == 'posted' %}is-on{% endif %}">Na fatura</a>
+        <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=installment{% if query %}&q={{ query|urlencode }}{% endif %}"
+           class="{% if kind == 'installment' %}is-on{% endif %}">Parcelas</a>
+        <a href="?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo=recurring{% if query %}&q={{ query|urlencode }}{% endif %}"
+           class="{% if kind == 'recurring' %}is-on{% endif %}">Previstos</a>
+      </nav>
+
+      <div class="fx-ledger-tools">
+        <form method="get" class="fx-search-form">
+          <input type="hidden" name="mes" value="{{ month_key }}">
+          {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
+          <input type="hidden" name="tipo" value="{{ kind }}">
+          <span class="fx-search-wrap">
+            <svg class="fx-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <input type="search" name="q" value="{{ query }}" class="fx-search-input" placeholder="Buscar despesa ou categoria" aria-label="Buscar despesa ou categoria">
+          </span>
+        </form>
+        <span class="fx-sum-chip num">Soma: <strong>R$ {{ filtered_total|brl }}</strong></span>
       </div>
-      <div class="num" style="font-size:13.5px; font-weight:700;">
-        Soma exibida: R$ {{ filtered_total|brl }}
-      </div>
-    </div>
+    </header>
 
     {% if charges %}
-      <div class="p-table-wrap">
-        <table class="p-table p-table-compact">
+      <div class="fx-table-wrap">
+        <table class="fx-table">
           <thead>
             <tr>
-              <th style="width:62px;">Data</th>
-              <th>Estabelecimento / Descrição</th>
-              <th>Cartão</th>
-              <th>Status</th>
-              <th style="text-align:right;">Valor</th>
+              <th style="width:58px;">Data</th>
+              <th>Estabelecimento</th>
+              <th style="width:146px;">Cartão</th>
+              <th style="width:106px;">Status</th>
+              <th style="width:112px; text-align:right;">Valor</th>
             </tr>
           </thead>
           <tbody>
             {% for ch in charges %}
-              <tr{% if forloop.counter > 12 %} data-extra-charge hidden{% endif %}>
-                <td class="num" style="color:var(--p-ink-muted);" title="{{ ch.transaction_date|date:'d/m/Y' }}">{{ ch.transaction_date|date:"d/m" }}</td>
-                <td>
-                  <strong>{{ ch.description }}</strong>
-                  <div style="font-size:11.5px; color:var(--p-ink-muted);">
+              <tr{% if forloop.counter > 14 %} data-extra-charge hidden{% endif %}>
+                <td class="num fx-td-date" title="{{ ch.transaction_date|date:'d/m/Y' }}">{{ ch.transaction_date|date:"d/m" }}</td>
+                <td class="fx-td-desc">
+                  <strong class="fx-desc-title">{{ ch.description }}</strong>
+                  <span class="fx-desc-sub">
                     {% if ch.category %}{{ ch.category }}{% else %}Sem categoria{% endif %}
                     {% if ch.original_currency != 'BRL' and ch.original_amount %} · {{ ch.original_currency }} {{ ch.original_amount|brl }}{% endif %}
                     {% if ch.installment_short %} · Parcela {{ ch.installment_short }}{% endif %}
-                  </div>
+                  </span>
                 </td>
-                <td style="color:var(--p-ink-muted); font-size:12.5px;">
-                  {{ ch.item.name }}
+                <td class="fx-td-card">
+                  <span class="fx-bank-chip" title="{{ ch.item.name }}">
+                    <span class="fx-bank-abbr">{{ ch.card_abbr }}</span>
+                    <span class="fx-bank-name">{{ ch.card_short }}</span>
+                  </span>
                 </td>
-                <td>
+                <td class="fx-td-status">
                   {% if ch.recurring_rule_id %}
-                    <span class="p-stmt-rec">Prevista (recorrente)</span>
+                    <span class="fx-status fx-status-rec"><i class="fx-status-dot"></i>Prevista</span>
                   {% elif ch.is_projected %}
-                    <span class="p-stmt-proj">Prevista (parcela)</span>
+                    <span class="fx-status fx-status-proj"><i class="fx-status-dot"></i>Parcela</span>
                   {% elif ch.amount < 0 %}
-                    <span class="p-status-paid">Estorno / Crédito</span>
+                    <span class="fx-status fx-status-credit"><i class="fx-status-dot"></i>Estorno</span>
                   {% else %}
-                    <span class="p-status-paid">Na fatura</span>
+                    <span class="fx-status fx-status-paid"><i class="fx-status-dot"></i>Na fatura</span>
                   {% endif %}
                 </td>
-                <td style="text-align:right;" class="num">
-                  <strong class="{% if ch.amount < 0 %}p-stmt-credit{% endif %}">R$ {{ ch.amount|brl }}</strong>
+                <td class="num fx-td-val{% if ch.amount < 0 %} is-credit{% endif %}">
+                  R$ {{ ch.amount|brl }}
                 </td>
               </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
-      {% if charges_count > 12 %}
-        <div class="p-table-more" id="charges-more-bar">
-          <span>Mostrando <strong id="charges-shown-count">12</strong> de {{ charges_count }} despesas</span>
-          <div style="display:flex; align-items:center; gap:12px;">
-            <button type="button" class="p-btn-ghost" id="charges-show-more">Mostrar mais</button>
+      {% if charges_count > 14 %}
+        <footer class="fx-ledger-foot" id="charges-more-bar">
+          <span class="num">Mostrando <strong id="charges-shown-count">14</strong> de {{ charges_count }}</span>
+          <div class="fx-ledger-foot-actions">
+            <button type="button" class="fx-btn-soft" id="charges-show-more">Mostrar mais</button>
             <button type="button" class="p-link-muted p-link-btn" id="charges-show-all">Ver todas ({{ charges_count }})</button>
           </div>
-        </div>
+        </footer>
       {% endif %}
     {% else %}
-      <div class="chart-empty">
+      <div class="chart-empty fx-empty">
         Nenhuma despesa encontrada para este filtro em {{ month_label|lower }}.
       </div>
     {% endif %}
   </div>
 
-  <aside class="p-faturas-aside">
-    <section class="p-panel" id="novo-previsto">
-      <div class="p-phead">
+  <aside class="fx-rail">
+    <section class="fx-panel fx-cat-panel" aria-label="Categorias no mês">
+      <header class="fx-panel-head">
         <div>
-          <h2 class="p-ptitle">Assinaturas e previstos ({{ recurring_rules|length }})</h2>
-          <p class="p-psub">Entram na projeção e conciliam sozinhas</p>
-        </div>
-        {% if card_items %}
-          <button type="button" class="p-btn-ghost" data-open-modal="new-recurring-modal">+ Adicionar</button>
-        {% endif %}
-      </div>
-
-      {% if recurring_rules %}
-        <div class="p-rec-list">
-          {% for row in recurring_rules %}
-            <div class="p-rec-row{% if row.month_status == 'paused' %} is-paused{% endif %}"{% if forloop.counter > 6 %} data-extra-rule hidden{% endif %}>
-              <div class="p-rec-row-top">
-                <div style="min-width:0;">
-                  <strong>{{ row.rule.name }}</strong>
-                  {% if row.rule.total_installments %}
-                    <span class="p-stmt-proj" style="margin-left:5px;">{{ row.rule.total_installments }}x</span>
-                  {% endif %}
-                  {% if row.rule.auto_detected %}
-                    <span class="p-kind p-kind-fixed" style="margin-left:4px;">Auto</span>
-                  {% else %}
-                    <span class="p-kind p-kind-auto_percent" style="margin-left:4px;">Manual</span>
-                  {% endif %}
-                </div>
-                <div class="num" style="text-align:right; white-space:nowrap;">
-                  <strong>R$ {{ row.rule.expected_amount|brl }}</strong>
-                  {% if row.rule.currency_code == 'USD' and row.rule.foreign_amount %}
-                    <div style="font-size:10.5px; color:var(--p-ink-muted);">US$ {{ row.rule.foreign_amount|brl }} &times; 6</div>
-                  {% endif %}
-                </div>
-              </div>
-              <div class="p-rec-row-meta">
-                <div style="font-size:11.5px; color:var(--p-ink-muted); display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-                  <span>{{ row.rule.item.name }} · Dia {{ row.rule.expected_day|stringformat:"02d" }}</span>
-                  {% if row.rule.start_month and row.rule.total_installments %}
-                    <span>· Início {{ row.rule.start_month|date:"m/Y" }}</span>
-                  {% endif %}
-                  {% if row.month_status == 'posted' %}
-                    <span class="p-status-paid">{{ row.month_status_label }}</span>
-                  {% elif row.month_status == 'paused' or row.month_status == 'scheduled' or row.month_status == 'finished' %}
-                    <span>{{ row.month_status_label }}</span>
-                  {% elif row.month_status == 'paid' %}
-                    <span class="p-status-paid">{{ row.month_status_label }}</span>
-                  {% else %}
-                    <span class="p-stmt-rec">{{ row.month_status_label }}</span>
-                  {% endif %}
-                </div>
-                <div class="p-rec-actions">
-                  <a href="{% url 'planner:card_recurring_edit' rule_id=row.rule.pk %}?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}" class="p-link-muted">Editar</a>
-                  <form method="post" action="{% url 'planner:card_recurring_toggle' rule_id=row.rule.pk %}" style="display:inline;">
-                    {% csrf_token %}
-                    <input type="hidden" name="mes" value="{{ month_key }}">
-                    {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
-                    <button type="submit" class="p-link-muted p-link-btn">
-                      {% if row.rule.is_active and not row.rule.is_dismissed %}Pausar{% else %}Reativar{% endif %}
-                    </button>
-                  </form>
-                  <form method="post" action="{% url 'planner:card_recurring_delete' rule_id=row.rule.pk %}" style="display:inline;" onsubmit="return confirm('Excluir {{ row.rule.name|escapejs }} das projeções?');">
-                    {% csrf_token %}
-                    <input type="hidden" name="mes" value="{{ month_key }}">
-                    {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
-                    <button type="submit" class="p-link-danger p-link-btn">Excluir</button>
-                  </form>
-                </div>
-              </div>
-            </div>
-          {% endfor %}
-        </div>
-        {% if recurring_rules|length > 6 %}
-          <div style="margin-top:10px; text-align:center;">
-            <button type="button" class="p-link-muted p-link-btn" id="rules-toggle-more">Ver todas ({{ recurring_rules|length }})</button>
-          </div>
-        {% endif %}
-      {% else %}
-        <p style="font-size:12.5px; color:var(--p-ink-muted); margin-bottom:10px;">
-          Nenhuma assinatura ou compra prevista cadastrada ainda.
-        </p>
-        {% if card_items %}
-          <button type="button" class="p-btn-ghost" data-open-modal="new-recurring-modal">+ Adicionar previsto</button>
-        {% endif %}
-      {% endif %}
-    </section>
-
-    <section class="p-panel">
-      <div class="p-phead">
-        <div>
-          <h2 class="p-ptitle">Categorias no mês</h2>
-          <p class="p-psub">Top 5 em {{ month_label|lower }}</p>
+          <h2 class="fx-panel-title">Categorias</h2>
+          <p class="fx-panel-sub">Top 5 em {{ month_label|lower }}</p>
         </div>
         {% if extra_categories %}
           <button type="button" class="p-link-muted p-link-btn" id="cats-toggle-all">Ver todas (+{{ extra_categories|length }})</button>
         {% endif %}
-      </div>
+      </header>
+
       {% if top_categories %}
-        <div class="p-cat-list">
-          {% for cat in top_categories %}
-            <div>
-              <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">
-                <span><strong>{{ cat.name }}</strong> <span style="color:var(--p-ink-muted);">({{ cat.pct }}%)</span></span>
-                <span class="num"><strong>R$ {{ cat.amount|brl }}</strong></span>
+        <div class="fx-cat-grid">
+          <div class="fx-donut-wrap">
+            <svg class="fx-donut" viewBox="0 0 112 112" width="112" height="112" role="img" aria-label="Distribuição por categoria">
+              <circle class="fx-donut-track" cx="56" cy="56" r="42"/>
+              {% for seg in donut_segments %}
+                <circle class="fx-donut-seg {{ seg.seg_class }}" cx="56" cy="56" r="42"
+                        stroke-dasharray="{{ seg.dasharray }}"
+                        stroke-dashoffset="{{ seg.dashoffset }}"/>
+              {% endfor %}
+            </svg>
+            <div class="fx-donut-center">
+              <strong class="num">{{ total_categories_count }}</strong>
+              <span>categ.</span>
+            </div>
+          </div>
+
+          <div class="fx-cat-legend">
+            {% for cat in top_categories %}
+              <div class="fx-legend-row">
+                <span class="fx-legend-name" title="{{ cat.name }}">
+                  <i class="fx-dot {{ cat.seg_class }}"></i>
+                  <span>{{ cat.name }}</span>
+                </span>
+                <span class="fx-legend-val num">
+                  <span class="fx-legend-pct">{{ cat.pct }}%</span>
+                  <strong>R$ {{ cat.amount|brl }}</strong>
+                </span>
               </div>
-              <div class="p-bar-thin" style="margin-top:0;"><i style="width:{{ cat.bar_pct }}%;"></i></div>
+            {% endfor %}
+            {% if extra_categories %}
+              <div class="fx-legend-row fx-legend-other" id="cats-others-row">
+                <span class="fx-legend-name">
+                  <i class="fx-dot fx-seg-other"></i>
+                  <span>Outras ({{ extra_categories|length }})</span>
+                </span>
+                <span class="fx-legend-val num">
+                  <span class="fx-legend-pct">{{ extra_categories_pct }}%</span>
+                  <strong>R$ {{ extra_categories_total|brl }}</strong>
+                </span>
+              </div>
+            {% endif %}
+          </div>
+        </div>
+
+        {% if extra_categories %}
+          <div id="cats-extra-list" class="fx-cat-extra" hidden>
+            {% for cat in extra_categories %}
+              <div class="fx-legend-row">
+                <span class="fx-legend-name" title="{{ cat.name }}">
+                  <i class="fx-dot fx-seg-other"></i>
+                  <span>{{ cat.name }}</span>
+                </span>
+                <span class="fx-legend-val num">
+                  <span class="fx-legend-pct">{{ cat.pct }}%</span>
+                  <strong>R$ {{ cat.amount|brl }}</strong>
+                </span>
+              </div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      {% else %}
+        <div class="fx-panel-empty">Sem compras lançadas neste mês.</div>
+      {% endif %}
+    </section>
+
+    <section class="fx-panel fx-sub-panel" id="novo-previsto" aria-label="Assinaturas e previstos">
+      <header class="fx-panel-head">
+        <div>
+          <h2 class="fx-panel-title">Previstos e assinaturas <span class="fx-count-pill num">{{ recurring_rules|length }}</span></h2>
+          <p class="fx-panel-sub num">Previsto/mês: <strong>R$ {{ recurring_active_monthly_total|brl }}</strong></p>
+        </div>
+        {% if card_items %}
+          <button type="button" class="fx-btn-soft" data-open-modal="new-recurring-modal">+ Novo</button>
+        {% endif %}
+      </header>
+
+      {% if recurring_rules %}
+        <div class="fx-sub-list">
+          {% for row in recurring_rules %}
+            <div class="fx-sub-row{% if row.month_status == 'paused' %} is-paused{% endif %}">
+              <span class="fx-sub-badge" title="{{ row.rule.item.name }}">{{ row.card_abbr }}</span>
+              <div class="fx-sub-info">
+                <div class="fx-sub-title-line">
+                  <strong class="fx-sub-name" title="{{ row.rule.name }}">{{ row.rule.name }}</strong>
+                  {% if row.rule.total_installments %}
+                    <span class="fx-sub-inst num">{{ row.rule.total_installments }}x</span>
+                  {% endif %}
+                </div>
+                <div class="fx-sub-meta">
+                  <span>Dia {{ row.rule.expected_day|stringformat:"02d" }}</span>
+                  <span class="fx-sub-status fx-sub-status-{{ row.month_status }}">{{ row.month_status_label }}</span>
+                </div>
+              </div>
+              <div class="fx-sub-val num">
+                <strong>R$ {{ row.rule.expected_amount|brl }}</strong>
+                {% if row.rule.currency_code == 'USD' and row.rule.foreign_amount %}
+                  <span class="fx-sub-fx">US$ {{ row.rule.foreign_amount|brl }}</span>
+                {% endif %}
+              </div>
+              <div class="fx-sub-actions">
+                <a href="{% url 'planner:card_recurring_edit' rule_id=row.rule.pk %}?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}"
+                   class="fx-icon-btn"
+                   title="Editar">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                  <span class="sr-only">Editar</span>
+                </a>
+                <form method="post" action="{% url 'planner:card_recurring_toggle' rule_id=row.rule.pk %}" style="display:contents;">
+                  {% csrf_token %}
+                  <input type="hidden" name="mes" value="{{ month_key }}">
+                  {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
+                  <button type="submit" class="fx-icon-btn"
+                          title="{% if row.rule.is_active and not row.rule.is_dismissed %}Pausar{% else %}Reativar{% endif %}">
+                    {% if row.rule.is_active and not row.rule.is_dismissed %}
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+                      <span class="sr-only">Pausar</span>
+                    {% else %}
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                      <span class="sr-only">Reativar</span>
+                    {% endif %}
+                  </button>
+                </form>
+                <form method="post" action="{% url 'planner:card_recurring_delete' rule_id=row.rule.pk %}" style="display:contents;"
+                      onsubmit="return confirm('Excluir {{ row.rule.name|escapejs }} das projeções?');">
+                  {% csrf_token %}
+                  <input type="hidden" name="mes" value="{{ month_key }}">
+                  {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
+                  <button type="submit" class="fx-icon-btn fx-icon-btn-danger" title="Excluir">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+                    <span class="sr-only">Excluir</span>
+                  </button>
+                </form>
+              </div>
             </div>
           {% endfor %}
-
-          {% if extra_categories %}
-            <div id="cats-others-row">
-              <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px; color:var(--p-ink-muted);">
-                <span><strong>Outras ({{ extra_categories|length }})</strong> ({{ extra_categories_pct }}%)</span>
-                <span class="num"><strong>R$ {{ extra_categories_total|brl }}</strong></span>
-              </div>
-              <div class="p-bar-thin" style="margin-top:0;"><i style="width:{{ extra_categories_bar_pct }}%; opacity:0.55;"></i></div>
-            </div>
-            <div id="cats-extra-list" class="p-cat-list" hidden>
-              {% for cat in extra_categories %}
-                <div>
-                  <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">
-                    <span><strong>{{ cat.name }}</strong> <span style="color:var(--p-ink-muted);">({{ cat.pct }}%)</span></span>
-                    <span class="num"><strong>R$ {{ cat.amount|brl }}</strong></span>
-                  </div>
-                  <div class="p-bar-thin" style="margin-top:0;"><i style="width:{{ cat.bar_pct }}%;"></i></div>
-                </div>
-              {% endfor %}
-            </div>
-          {% endif %}
         </div>
       {% else %}
-        <p style="font-size:12.5px; color:var(--p-ink-muted);">Sem compras lançadas neste mês.</p>
+        <div class="fx-panel-empty">
+          <p>Nenhuma assinatura ou compra prevista cadastrada ainda.</p>
+          {% if card_items %}
+            <button type="button" class="fx-btn-soft" style="margin-top:10px;" data-open-modal="new-recurring-modal">+ Adicionar previsto</button>
+          {% endif %}
+        </div>
       {% endif %}
     </section>
   </aside>
@@ -379,7 +440,9 @@
 
 <script>
   (function () {
-    // Progressive reveal for monthly expenses table
+    // Progressive reveal for statement ledger
+    var PAGE_INITIAL = 14;
+    var PAGE_STEP = 25;
     var extraCharges = Array.prototype.slice.call(document.querySelectorAll('[data-extra-charge]'));
     var shownCountEl = document.getElementById('charges-shown-count');
     var showMoreBtn = document.getElementById('charges-show-more');
@@ -388,12 +451,12 @@
 
     function updateChargesBar() {
       var remaining = extraCharges.filter(function (row) { return row.hidden; }).length;
-      var shown = 12 + (extraCharges.length - remaining);
+      var shown = PAGE_INITIAL + (extraCharges.length - remaining);
       if (shownCountEl) shownCountEl.textContent = String(shown);
       if (remaining === 0 && moreBar) {
         moreBar.hidden = true;
       } else if (showMoreBtn) {
-        var step = Math.min(20, remaining);
+        var step = Math.min(PAGE_STEP, remaining);
         showMoreBtn.textContent = 'Mostrar mais (+' + step + ')';
       }
     }
@@ -402,7 +465,7 @@
       showMoreBtn.addEventListener('click', function () {
         var revealed = 0;
         extraCharges.forEach(function (row) {
-          if (row.hidden && revealed < 20) {
+          if (row.hidden && revealed < PAGE_STEP) {
             row.hidden = false;
             revealed += 1;
           }
@@ -417,19 +480,6 @@
       });
     }
     if (extraCharges.length) updateChargesBar();
-
-    // Expand/collapse extra recurring rules (> 6)
-    var rulesBtn = document.getElementById('rules-toggle-more');
-    var extraRules = Array.prototype.slice.call(document.querySelectorAll('[data-extra-rule]'));
-    if (rulesBtn && extraRules.length) {
-      var rulesExpanded = false;
-      var totalRules = 6 + extraRules.length;
-      rulesBtn.addEventListener('click', function () {
-        rulesExpanded = !rulesExpanded;
-        extraRules.forEach(function (el) { el.hidden = !rulesExpanded; });
-        rulesBtn.textContent = rulesExpanded ? 'Mostrar menos' : 'Ver todas (' + totalRules + ')';
-      });
-    }
 
     // Expand/collapse categories beyond Top 5
     var catsBtn = document.getElementById('cats-toggle-all');

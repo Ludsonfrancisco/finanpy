@@ -1160,6 +1160,15 @@ def build_cards_and_debts(
     }
 
 
+def _short_card_name(name: str) -> str:
+    cleaned = (name or '').strip()
+    for prefix in ('Cartão ', 'Cartao ', 'CARTÃO ', 'CARTAO '):
+        if cleaned.startswith(prefix):
+            cleaned = cleaned[len(prefix) :].strip()
+            break
+    return cleaned or name
+
+
 def build_card_expenses_detail(
     *,
     household: Household,
@@ -1183,16 +1192,37 @@ def build_card_expenses_detail(
     if card_id:
         selected_card = next((c for c in card_items if c.pk == card_id), None)
 
-    base_qs = CardStatementCharge.objects.filter(
-        household=household,
-        item__in=card_items,
-        bill_month=target,
-    ).select_related('item', 'item__financial_owner', 'recurring_rule')
+    all_month_charges = list(
+        CardStatementCharge.objects.filter(
+            household=household,
+            item__in=card_items,
+            bill_month=target,
+        ).select_related('item', 'item__financial_owner', 'recurring_rule')
+    )
+
+    per_card_totals: dict[int, Decimal] = {}
+    per_card_counts: dict[int, int] = {}
+    for ch in all_month_charges:
+        per_card_totals[ch.item_id] = per_card_totals.get(ch.item_id, ZERO) + ch.amount
+        per_card_counts[ch.item_id] = per_card_counts.get(ch.item_id, 0) + 1
+
+    card_breakdown = [
+        {
+            'id': c.pk,
+            'name': c.name,
+            'short_name': _short_card_name(c.name),
+            'abbr': _bank_abbr(c.name),
+            'total': max(quantize_money(per_card_totals.get(c.pk, ZERO)), ZERO),
+            'count': per_card_counts.get(c.pk, 0),
+            'is_selected': selected_card is not None and c.pk == selected_card.pk,
+        }
+        for c in card_items
+    ]
 
     if selected_card is not None:
-        base_qs = base_qs.filter(item=selected_card)
-
-    all_charges = list(base_qs)
+        all_charges = [ch for ch in all_month_charges if ch.item_id == selected_card.pk]
+    else:
+        all_charges = all_month_charges
 
     posted_total = ZERO
     forecast_installments_total = ZERO
@@ -1220,6 +1250,33 @@ def build_card_expenses_detail(
     )
     projected_month_total = max(quantize_money(posted_total + forecast_total), ZERO)
 
+    posted_pos = max(posted_total, ZERO)
+    comp_denom = posted_pos + forecast_installments_total + forecast_recurring_total
+    if comp_denom > ZERO:
+        raw_parts = [
+            ('posted', posted_pos),
+            ('inst', forecast_installments_total),
+            ('rec', forecast_recurring_total),
+        ]
+        comp_pcts = {}
+        for key, val in raw_parts:
+            if val <= ZERO:
+                comp_pcts[key] = 0
+            else:
+                pct_val = int((val / comp_denom * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+                comp_pcts[key] = max(3, pct_val)
+        over = sum(comp_pcts.values()) - 100
+        if over > 0:
+            largest_key = max(comp_pcts, key=lambda k: comp_pcts[k])
+            comp_pcts[largest_key] = max(0, comp_pcts[largest_key] - over)
+        posted_pct = comp_pcts['posted']
+        forecast_installments_pct = comp_pcts['inst']
+        forecast_recurring_pct = comp_pcts['rec']
+    else:
+        posted_pct = 0
+        forecast_installments_pct = 0
+        forecast_recurring_pct = 0
+
     clean_kind = (kind or 'all').strip().lower()
     if clean_kind not in {'all', 'posted', 'installment', 'recurring'}:
         clean_kind = 'all'
@@ -1246,6 +1303,8 @@ def build_card_expenses_detail(
                 and norm_query not in card_norm
             ):
                 continue
+        ch.card_abbr = _bank_abbr(ch.item.name)
+        ch.card_short = _short_card_name(ch.item.name)
         filtered_charges.append(ch)
 
     filtered_total = sum((ch.amount for ch in filtered_charges), ZERO)
@@ -1275,6 +1334,8 @@ def build_card_expenses_detail(
             }
         )
     top_categories = all_categories[:5]
+    for idx, cat in enumerate(top_categories):
+        cat['seg_class'] = f'fx-seg-{idx}'
     extra_categories = all_categories[5:]
     extra_categories_total = quantize_money(
         sum((c['amount'] for c in extra_categories), ZERO)
@@ -1293,6 +1354,38 @@ def build_card_expenses_detail(
         if (max_cat > ZERO and extra_categories_total > ZERO)
         else 8
     )
+
+    circumference = 263.89
+    donut_segments = []
+    if positive_cat_sum > ZERO:
+        slices = [
+            (cat['name'], cat['amount'], cat['pct'], cat['seg_class'])
+            for cat in top_categories
+        ]
+        if extra_categories_total > ZERO:
+            slices.append(
+                (
+                    f'Outras ({len(extra_categories)})',
+                    extra_categories_total,
+                    extra_categories_pct,
+                    'fx-seg-other',
+                )
+            )
+        offset = 0.0
+        for s_name, s_amt, s_pct, s_cls in slices:
+            frac = float(s_amt / positive_cat_sum)
+            seg_len = max(0.0, frac * circumference)
+            donut_segments.append(
+                {
+                    'name': s_name,
+                    'amount': s_amt,
+                    'pct': s_pct,
+                    'seg_class': s_cls,
+                    'dasharray': f'{seg_len:.2f} {circumference:.2f}',
+                    'dashoffset': f'{-offset:.2f}',
+                }
+            )
+            offset += seg_len
 
     paid_card_ids = set(
         MonthlyEntry.objects.filter(
@@ -1349,8 +1442,21 @@ def build_card_expenses_detail(
                 'rule': rule,
                 'month_status': month_status,
                 'month_status_label': month_status_label,
+                'card_abbr': _bank_abbr(rule.item.name),
+                'card_short': _short_card_name(rule.item.name),
             }
         )
+
+    recurring_active_monthly_total = quantize_money(
+        sum(
+            (
+                r['rule'].expected_amount
+                for r in recurring_rules
+                if r['rule'].is_active and not r['rule'].is_dismissed
+            ),
+            ZERO,
+        )
+    )
 
     pill_start = add_months(target, -2)
     month_pills = [
@@ -1368,6 +1474,7 @@ def build_card_expenses_detail(
         'month_label': format_month_label(target),
         'month_pills': month_pills,
         'card_items': card_items,
+        'card_breakdown': card_breakdown,
         'selected_card': selected_card,
         'selected_card_id': selected_card.pk if selected_card else None,
         'kind': clean_kind,
@@ -1380,15 +1487,21 @@ def build_card_expenses_detail(
         'forecast_recurring_total': quantize_money(forecast_recurring_total),
         'forecast_total': forecast_total,
         'projected_month_total': projected_month_total,
+        'posted_pct': posted_pct,
+        'forecast_installments_pct': forecast_installments_pct,
+        'forecast_recurring_pct': forecast_recurring_pct,
         'top_categories': top_categories,
         'extra_categories': extra_categories,
+        'total_categories_count': len(all_categories),
         'extra_categories_total': extra_categories_total,
         'extra_categories_pct': extra_categories_pct,
         'extra_categories_bar_pct': extra_categories_bar_pct,
+        'donut_segments': donut_segments,
         'recurring_rules': recurring_rules,
         'recurring_rules_active_count': sum(
             1 for r in recurring_rules if r['rule'].is_active and not r['rule'].is_dismissed
         ),
+        'recurring_active_monthly_total': recurring_active_monthly_total,
     }
 
 

@@ -997,9 +997,9 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         html = self.client.get(
             reverse('planner:card_expenses'), {'mes': '2027-01'}
         ).content.decode('utf-8')
-        self.assertIn('Faturas e gastos detalhados', html)
+        self.assertIn('Faturas e gastos', html)
         self.assertIn('ChatGPT Plus', html)
-        self.assertIn('Prevista (recorrente)', html)
+        self.assertIn('Prevista', html)
         self.assertIn('105,00', html)
         self.assertNotRegex(html, r'(?i)\b(?:purple|violet)\b')
 
@@ -1797,8 +1797,8 @@ class CardRecurringAndExpensesDetailTest(TestCase):
             ('Educação', Decimal('150.00')),
             ('Pets', Decimal('100.00')),
         ]
-        # 15 charges spread across 7 categories (first 7 with distinct amounts, rest in Supermercado)
-        for idx in range(15):
+        # 16 charges spread across 7 categories (first 7 with distinct amounts, rest in Supermercado)
+        for idx in range(16):
             if idx < len(categories):
                 cat_name, amt = categories[idx]
             else:
@@ -1808,7 +1808,7 @@ class CardRecurringAndExpensesDetailTest(TestCase):
                 item=self.card,
                 external_id=f'opt1-charge-{idx}',
                 bill_month=date(2027, 1, 1),
-                transaction_date=date(2026, 12, 10 + (idx % 15)),
+                transaction_date=date(2026, 12, 10 + (idx % 16)),
                 description=f'Compra {idx + 1}',
                 category=cat_name,
                 amount=amt,
@@ -1832,20 +1832,31 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         self.assertEqual(len(detail['extra_categories']), 2)
         self.assertEqual(detail['extra_categories_total'], Decimal('250.00'))
         self.assertEqual(detail['recurring_rules_active_count'], 2)
+        self.assertEqual(detail['recurring_active_monthly_total'], Decimal('126.90'))
+        self.assertEqual(len(detail['card_breakdown']), 1)
+        self.assertEqual(len(detail['donut_segments']), 6)
 
         self.client.force_login(self.user)
         resp = self.client.get(reverse('planner:card_expenses'), {'mes': '2027-01'})
         self.assertEqual(resp.status_code, 200)
         html = resp.content.decode('utf-8')
+        # Static cache-busting query string is present
+        self.assertIn('planner.css?v=', html)
+        self.assertIn('planner.js?v=', html)
+        # New cockpit layout elements
+        self.assertIn('fx-command', html)
+        self.assertIn('fx-bento', html)
+        self.assertIn('fx-donut', html)
+        self.assertIn('fx-sub-row', html)
         self.assertIn('id="new-recurring-modal"', html)
         self.assertIn('data-open-modal="new-recurring-modal"', html)
         self.assertIn('+ Novo previsto', html)
         self.assertIn('Mostrar mais', html)
-        self.assertIn('Ver todas (15)', html)
-        self.assertEqual(html.count('data-extra-charge hidden'), 3)
+        self.assertIn('Ver todas (16)', html)
+        self.assertEqual(html.count('data-extra-charge hidden'), 2)
         self.assertIn('Ver todas (+2)', html)
         self.assertIn('Outras (2)', html)
-        self.assertIn('Assinaturas e previstos', html)
+        self.assertIn('Previstos e assinaturas', html)
         self.assertIn('Editar', html)
         self.assertIn('Pausar', html)
         self.assertIn('Excluir', html)
