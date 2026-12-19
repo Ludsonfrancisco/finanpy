@@ -2315,3 +2315,39 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         for marker in ('mx-card-deck', 'mx-debt-grid', 'mx-debt-tile'):
             self.assertIn(marker, month_html)
         self.assertNotRegex(month_html, r'(?i)\b(?:purple|violet)\b')
+
+    def test_projection_month_and_faturas_hide_past_months_before_current(self):
+        self.client.force_login(self.user)
+        with mock.patch(
+            'planner.services.timezone.localdate', return_value=date(2026, 12, 19)
+        ):
+            proj_resp = self.client.get(reverse('planner:projection'), {'mes': '2026-12'})
+            self.assertEqual(proj_resp.status_code, 200)
+            proj_html = proj_resp.content.decode('utf-8')
+            self.assertIn('Dez/26', proj_html)
+            self.assertNotIn('Out/26', proj_html)
+            self.assertNotIn('Nov/26', proj_html)
+
+            dec_snap = build_month_snapshot(
+                household=self.household, month=date(2026, 12, 1)
+            )
+            dec_keys = [p['key'] for p in dec_snap['month_pills']]
+            self.assertEqual(dec_keys[0], '2026-12')
+            self.assertNotIn('2026-10', dec_keys)
+            self.assertNotIn('2026-11', dec_keys)
+
+            jan_snap = build_month_snapshot(
+                household=self.household, month=date(2027, 1, 1)
+            )
+            jan_keys = [p['key'] for p in jan_snap['month_pills']]
+            self.assertEqual(jan_keys[0], '2026-12')
+            self.assertNotIn('2026-10', jan_keys)
+            self.assertNotIn('2026-11', jan_keys)
+
+            exp_ctx = build_card_expenses_detail(
+                household=self.household, month=date(2026, 12, 1)
+            )
+            exp_keys = [p['key'] for p in exp_ctx['month_pills']]
+            self.assertEqual(exp_keys[0], '2026-12')
+            self.assertNotIn('2026-10', exp_keys)
+            self.assertNotIn('2026-11', exp_keys)

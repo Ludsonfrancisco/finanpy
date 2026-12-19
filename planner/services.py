@@ -295,6 +295,14 @@ def _card_skin(name: str) -> str:
     return 'skin-obsidian'
 
 
+def _forward_window_start(target: date) -> date:
+    """Keep month windows starting from current/target month without old past months."""
+    today_month = normalize_month(timezone.localdate())
+    if target > today_month:
+        return max(add_months(target, -1), today_month)
+    return target
+
+
 def build_month_snapshot(
     *,
     household: Household,
@@ -312,8 +320,8 @@ def build_month_snapshot(
         else all_items
     )
 
-    # Projection window: 2 months back + current + remaining forward
-    proj_start = add_months(target, -2)
+    # Projection window: forward from current month (never showing old past months)
+    proj_start = _forward_window_start(target)
     proj_months = [add_months(proj_start, idx) for idx in range(projection_months)]
     card_future_months = [add_months(target, idx) for idx in range(5)]
     needed_months = sorted(set(proj_months) | set(card_future_months) | {target})
@@ -595,7 +603,7 @@ def build_month_snapshot(
     )
     last_month = chart_series[-1] if chart_series else None
 
-    # Month navigation strip (2 back + current + 5 forward = 8 pills)
+    # Month navigation strip starting from current/target month
     month_pills = [
         {
             'key': f'{m:%Y-%m}',
@@ -736,11 +744,7 @@ def build_projection_matrix(
     """Build multi-month spreadsheet matrix (Projeção screen)."""
     start = normalize_month(start_month)
     months = [add_months(start, idx) for idx in range(months_count)]
-    current_ref = (
-        normalize_month(current_month)
-        if current_month
-        else (add_months(start, 2) if months_count == 8 else start)
-    )
+    current_ref = normalize_month(current_month) if current_month else start
     owner = resolve_owner(household, owner_param)
     all_items = list(_base_items_qs(household, None))
     filtered_items = (
@@ -1901,7 +1905,7 @@ def build_card_expenses_detail(
         )
     )
 
-    pill_start = add_months(target, -2)
+    pill_start = _forward_window_start(target)
     month_pills = [
         {
             'key': f'{add_months(pill_start, idx):%Y-%m}',

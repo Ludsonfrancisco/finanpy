@@ -34,7 +34,6 @@ from planner.models import (
     CardStatementCharge,
     MonthlyEntry,
     MonthlyPlanItem,
-    add_months,
     first_bill_month_for_purchase,
     normalize_month,
 )
@@ -179,7 +178,7 @@ class PlannerProjectionView(PlannerBaseMixin, TemplateView):
         current_month = self.get_current_month()
         raw_span = self.request.GET.get('meses', '8')
         months_count = 12 if raw_span == '12' else (6 if raw_span == '6' else 8)
-        start_month = add_months(current_month, -2) if months_count == 8 else current_month
+        start_month = current_month
         matrix = build_projection_matrix(
             household=self.household,
             start_month=start_month,
