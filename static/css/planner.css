@@ -2008,6 +2008,25 @@ select {
   font-weight: 600;
 }
 
+.p-rec-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  white-space: nowrap;
+}
+
+.p-link-danger {
+  color: var(--p-terracotta);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.p-link-danger:hover {
+  text-decoration: underline;
+}
+
 @media (max-width: 980px) {
   .p-rec-form-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

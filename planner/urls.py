@@ -19,6 +19,16 @@ urlpatterns = [
         views.CardRecurringToggleView.as_view(),
         name='card_recurring_toggle',
     ),
+    path(
+        'faturas/recorrentes/<int:rule_id>/editar/',
+        views.CardRecurringUpdateView.as_view(),
+        name='card_recurring_edit',
+    ),
+    path(
+        'faturas/recorrentes/<int:rule_id>/excluir/',
+        views.CardRecurringDeleteView.as_view(),
+        name='card_recurring_delete',
+    ),
     path('conexoes/', views.PlannerConnectionsView.as_view(), name='connections'),
     path(
         'conexoes/sincronizar-cartoes/',

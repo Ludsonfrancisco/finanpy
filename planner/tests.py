@@ -1575,3 +1575,213 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         self.assertEqual(
             CardStatementCharge.objects.filter(recurring_rule=rule2).count(), 0
         )
+
+    def test_card_recurring_edit_updates_fields_installments_and_card_transfer(self):
+        second_card = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=self.owner_self,
+            name='Cartão Nubank',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=11,
+            closing_day=4,
+            default_amount=Decimal('0.00'),
+            start_month=date(2026, 9, 1),
+        )
+        other_user = User.objects.create_user(
+            email='outro-lar@example.com',
+            password='strong-password-123',
+        )
+        ensure_household_for_user(other_user)
+
+        self.client.force_login(self.user)
+        self.client.post(
+            reverse('planner:card_recurring_create'),
+            {
+                'mes': '2027-01',
+                'item_id': self.card.pk,
+                'name': 'Notebook Antigo',
+                'currency_code': 'BRL',
+                'expected_amount': '300,00',
+                'amount_mode': 'installment',
+                'total_installments': '6',
+                'start_month': '2027-02',
+                'expected_day': '15',
+            },
+        )
+        rule = CardRecurringRule.objects.get(
+            household=self.household,
+            item=self.card,
+            match_pattern='notebook antigo',
+        )
+        self.assertEqual(
+            CardStatementCharge.objects.filter(recurring_rule=rule).count(), 6
+        )
+
+        # Listing page exposes Editar, Pausar and Excluir actions
+        list_html = self.client.get(
+            reverse('planner:card_expenses'), {'mes': '2027-02'}
+        ).content.decode('utf-8')
+        edit_url = reverse('planner:card_recurring_edit', kwargs={'rule_id': rule.pk})
+        self.assertIn(edit_url, list_html)
+        self.assertIn('Editar', list_html)
+        self.assertIn('Pausar', list_html)
+        self.assertIn('Excluir', list_html)
+        self.assertNotRegex(list_html, r'(?i)\b(?:purple|violet)\b')
+
+        # GET edit page returns pre-filled form
+        get_resp = self.client.get(edit_url, {'mes': '2027-02', 'cartao': self.card.pk})
+        self.assertEqual(get_resp.status_code, 200)
+        edit_html = get_resp.content.decode('utf-8')
+        self.assertIn('Notebook Antigo', edit_html)
+        self.assertIn('300,00', edit_html)
+        self.assertIn('2027-02', edit_html)
+        self.assertNotRegex(edit_html, r'(?i)\b(?:purple|violet)\b')
+
+        # Create another rule on second_card to verify duplicate collision handling
+        CardRecurringRule.objects.create(
+            household=self.household,
+            item=second_card,
+            name='Assinatura Duplicada',
+            match_pattern='assinatura duplicada',
+            expected_amount=Decimal('50.00'),
+            expected_day=10,
+        )
+        coll_resp = self.client.post(
+            edit_url,
+            {
+                'mes': '2027-02',
+                'item_id': second_card.pk,
+                'name': 'Assinatura Duplicada',
+                'currency_code': 'BRL',
+                'expected_amount': '50,00',
+                'amount_mode': 'installment',
+                'expected_day': '10',
+                'match_pattern': 'assinatura duplicada',
+            },
+            follow=True,
+        )
+        self.assertEqual(coll_resp.status_code, 200)
+        self.assertIn(
+            'Já existe outra regra com esse mesmo texto de reconhecimento neste cartão.',
+            coll_resp.content.decode('utf-8'),
+        )
+        rule.refresh_from_db()
+        self.assertEqual(rule.item_id, self.card.pk)
+
+        # Valid edit: rename, change value, shrink 6x -> 3x, move to second_card
+        upd_resp = self.client.post(
+            edit_url,
+            {
+                'mes': '2027-02',
+                'cartao': self.card.pk,
+                'item_id': second_card.pk,
+                'name': 'Notebook Novo',
+                'currency_code': 'BRL',
+                'expected_amount': '250,00',
+                'amount_mode': 'installment',
+                'total_installments': '3',
+                'start_month': '2027-02',
+                'expected_day': '18',
+                'match_pattern': 'notebook novo',
+            },
+            follow=True,
+        )
+        self.assertEqual(upd_resp.status_code, 200)
+        rule.refresh_from_db()
+        self.assertEqual(rule.item_id, second_card.pk)
+        self.assertEqual(rule.name, 'Notebook Novo')
+        self.assertEqual(rule.expected_amount, Decimal('250.00'))
+        self.assertEqual(rule.total_installments, 3)
+
+        self.assertEqual(
+            CardStatementCharge.objects.filter(
+                item=self.card, recurring_rule=rule
+            ).count(),
+            0,
+        )
+        moved_charges = list(
+            CardStatementCharge.objects.filter(
+                item=second_card, recurring_rule=rule
+            ).order_by('bill_month')
+        )
+        self.assertEqual(len(moved_charges), 3)
+        self.assertEqual(
+            [c.bill_month for c in moved_charges],
+            [date(2027, 2, 1), date(2027, 3, 1), date(2027, 4, 1)],
+        )
+        self.assertTrue(all(c.amount == Decimal('250.00') for c in moved_charges))
+        self.assertTrue(all(c.description == 'Notebook Novo' for c in moved_charges))
+
+        # Cross-household access is blocked with 404
+        self.client.force_login(other_user)
+        self.assertEqual(self.client.get(edit_url).status_code, 404)
+        self.assertEqual(
+            self.client.post(edit_url, {'item_id': second_card.pk, 'name': 'X'}).status_code,
+            404,
+        )
+
+    def test_card_recurring_delete_removes_rule_and_forecasts_preserving_real_charges(self):
+        other_user = User.objects.create_user(
+            email='outro-delete@example.com',
+            password='strong-password-123',
+        )
+        ensure_household_for_user(other_user)
+
+        self.client.force_login(self.user)
+        self.client.post(
+            reverse('planner:card_recurring_create'),
+            {
+                'mes': '2027-01',
+                'item_id': self.card.pk,
+                'name': 'Compra Para Excluir',
+                'currency_code': 'BRL',
+                'expected_amount': '199,90',
+                'amount_mode': 'installment',
+                'total_installments': '4',
+                'start_month': '2027-02',
+                'expected_day': '12',
+            },
+        )
+        rule = CardRecurringRule.objects.get(
+            household=self.household,
+            item=self.card,
+            match_pattern='compra para excluir',
+        )
+        self.assertEqual(
+            CardStatementCharge.objects.filter(recurring_rule=rule).count(), 4
+        )
+        real_charge = CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='real-keep-me',
+            bill_month=date(2027, 2, 1),
+            transaction_date=date(2027, 1, 12),
+            description='SUPERMERCADO REAL',
+            amount=Decimal('320.00'),
+        )
+
+        del_url = reverse('planner:card_recurring_delete', kwargs={'rule_id': rule.pk})
+
+        # Cross-household POST returns 404 and preserves rule
+        self.client.force_login(other_user)
+        self.assertEqual(self.client.post(del_url, {'mes': '2027-02'}).status_code, 404)
+        self.assertTrue(CardRecurringRule.objects.filter(pk=rule.pk).exists())
+
+        # Owner deletes rule cleanly while preserving real charge
+        self.client.force_login(self.user)
+        resp = self.client.post(
+            del_url,
+            {'mes': '2027-02', 'cartao': self.card.pk},
+            follow=True,
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(CardRecurringRule.objects.filter(pk=rule.pk).exists())
+        self.assertEqual(
+            CardStatementCharge.objects.filter(
+                item=self.card, recurring_rule__isnull=False
+            ).count(),
+            0,
+        )
+        self.assertTrue(CardStatementCharge.objects.filter(pk=real_charge.pk).exists())

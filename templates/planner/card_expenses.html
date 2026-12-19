@@ -182,7 +182,7 @@
             <th style="width:82px;">Dia</th>
             <th>Situação em {{ month_label|lower }}</th>
             <th style="text-align:right;">Valor previsto</th>
-            <th style="width:110px; text-align:right;">Ação</th>
+            <th style="width:210px; text-align:right;">Ações</th>
           </tr>
         </thead>
         <tbody>
@@ -225,14 +225,23 @@
                 {% endif %}
               </td>
               <td style="text-align:right;">
-                <form method="post" action="{% url 'planner:card_recurring_toggle' rule_id=row.rule.pk %}" style="display:inline;">
-                  {% csrf_token %}
-                  <input type="hidden" name="mes" value="{{ month_key }}">
-                  {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
-                  <button type="submit" class="p-link-muted p-link-btn">
-                    {% if row.rule.is_active and not row.rule.is_dismissed %}Pausar{% else %}Reativar{% endif %}
-                  </button>
-                </form>
+                <div class="p-rec-actions">
+                  <a href="{% url 'planner:card_recurring_edit' rule_id=row.rule.pk %}?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}" class="p-link-muted">Editar</a>
+                  <form method="post" action="{% url 'planner:card_recurring_toggle' rule_id=row.rule.pk %}" style="display:inline;">
+                    {% csrf_token %}
+                    <input type="hidden" name="mes" value="{{ month_key }}">
+                    {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
+                    <button type="submit" class="p-link-muted p-link-btn">
+                      {% if row.rule.is_active and not row.rule.is_dismissed %}Pausar{% else %}Reativar{% endif %}
+                    </button>
+                  </form>
+                  <form method="post" action="{% url 'planner:card_recurring_delete' rule_id=row.rule.pk %}" style="display:inline;" onsubmit="return confirm('Excluir {{ row.rule.name|escapejs }} das projeções?');">
+                    {% csrf_token %}
+                    <input type="hidden" name="mes" value="{{ month_key }}">
+                    {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
+                    <button type="submit" class="p-link-danger p-link-btn">Excluir</button>
+                  </form>
+                </div>
               </td>
             </tr>
           {% endfor %}

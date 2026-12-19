@@ -5,8 +5,9 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.db import transaction
 from django.http import JsonResponse
-from django.shortcuts import get_object_or_404, redirect
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views import View
@@ -181,149 +182,189 @@ class PlannerCardExpensesView(PlannerBaseMixin, TemplateView):
         return context
 
 
+def _parse_card_recurring_post(request, *, household, target_month):
+    """Validate POST payload for creating or updating a CardRecurringRule."""
+    raw_card_id = (request.POST.get('item_id') or '').strip()
+    try:
+        card_pk = int(raw_card_id)
+    except ValueError:
+        return None, 'Selecione um cartão válido.'
+
+    card_item = get_object_or_404(
+        MonthlyPlanItem,
+        pk=card_pk,
+        household=household,
+        debt_type=MonthlyPlanItem.CARD,
+        is_active=True,
+    )
+
+    name = (request.POST.get('name') or '').strip()[:120]
+    if not name:
+        return None, 'Informe o nome da assinatura ou gasto recorrente.'
+
+    try:
+        amount = parse_ptbr_decimal(request.POST.get('expected_amount'))
+    except ValueError as exc:
+        return None, str(exc)
+    if amount <= Decimal('0.00'):
+        return None, 'Informe um valor mensal maior que zero.'
+
+    raw_installments = (request.POST.get('total_installments') or '').strip()
+    total_installments = None
+    if raw_installments:
+        try:
+            total_installments = int(raw_installments)
+        except ValueError:
+            return None, 'Número de parcelas inválido.'
+        if not (1 <= total_installments <= 60):
+            return None, 'Número de parcelas deve ficar entre 1 e 60.'
+
+    amount_mode = (request.POST.get('amount_mode') or 'installment').strip().lower()
+    if amount_mode == 'total' and total_installments and total_installments > 1:
+        amount = (amount / Decimal(total_installments)).quantize(
+            Decimal('0.01'), rounding=ROUND_HALF_UP
+        )
+
+    raw_purchase_date = (request.POST.get('purchase_date') or '').strip()
+    purchase_date = None
+    if raw_purchase_date:
+        try:
+            purchase_date = date_cls.fromisoformat(raw_purchase_date)
+        except ValueError:
+            return None, 'Data da compra inválida.'
+
+    raw_start_month = (request.POST.get('start_month') or '').strip()
+    explicit_start_month = None
+    if raw_start_month:
+        parsed_sm = parse_month_param(raw_start_month, fallback=None)
+        if re.match(r'^\d{4}-\d{2}$', raw_start_month):
+            explicit_start_month = parsed_sm
+
+    if explicit_start_month is not None:
+        resolved_start_month = explicit_start_month
+    elif purchase_date is not None:
+        resolved_start_month = first_bill_month_for_purchase(
+            purchase_date=purchase_date,
+            closing_day=card_item.closing_day,
+            due_day=card_item.due_day,
+        )
+    elif total_installments is not None:
+        resolved_start_month = target_month
+    else:
+        resolved_start_month = None
+
+    raw_expected_day = (request.POST.get('expected_day') or '').strip()
+    if purchase_date is not None and not raw_expected_day:
+        expected_day = purchase_date.day
+    else:
+        try:
+            expected_day = int(raw_expected_day or '10')
+        except ValueError:
+            expected_day = 10
+    if not (1 <= expected_day <= 31):
+        return None, 'Dia previsto deve ficar entre 1 e 31.'
+
+    raw_pattern = (request.POST.get('match_pattern') or '').strip()
+    pattern = normalize_merchant_key(raw_pattern or name)
+    if len(pattern) < 3:
+        return None, 'Informe pelo menos 3 caracteres para reconhecer a compra na fatura.'
+
+    currency_code = (request.POST.get('currency_code') or 'BRL').strip().upper()
+    if currency_code not in {'BRL', 'USD'}:
+        currency_code = 'BRL'
+    if currency_code == 'USD':
+        foreign_amount = amount
+        expected_brl = (amount * USD_FORECAST_RATE).quantize(Decimal('0.01'))
+    else:
+        foreign_amount = None
+        expected_brl = amount
+
+    return {
+        'card_item': card_item,
+        'name': name,
+        'pattern': pattern,
+        'currency_code': currency_code,
+        'foreign_amount': foreign_amount,
+        'expected_brl': expected_brl,
+        'expected_day': expected_day,
+        'purchase_date': purchase_date,
+        'start_month': resolved_start_month,
+        'total_installments': total_installments,
+    }, None
+
+
+def _card_recurring_query(month_key: str, card_param: str) -> str:
+    suffix = f'&cartao={card_param}' if card_param else ''
+    return f'?mes={month_key}{suffix}'
+
+
+def _card_recurring_saved_message(rule: CardRecurringRule, *, verb: str) -> str:
+    if rule.total_installments and rule.start_month:
+        first_label = (
+            f'{format_month_short(rule.start_month)}/'
+            f'{str(rule.start_month.year)[2:]}'
+        )
+        return (
+            f'"{rule.name}" {verb} ({rule.total_installments}x de R$ '
+            f'{format_brl_number(rule.expected_amount)}, 1ª fatura em {first_label}).'
+        )
+    return (
+        f'Recorrência "{rule.name}" {verb}. Ela entra como prevista e sai sozinha '
+        'quando a fatura debitar.'
+    )
+
+
 class CardRecurringCreateView(PlannerBaseMixin, View):
     def post(self, request):
         month_key = (request.POST.get('mes') or '').strip()
         target_month = parse_month_param(month_key)
-        raw_card_id = (request.POST.get('item_id') or '').strip()
         redirect_url = f"{reverse('planner:card_expenses')}?mes={target_month:%Y-%m}"
+        raw_card_id = (request.POST.get('item_id') or '').strip()
         try:
             card_pk = int(raw_card_id)
         except ValueError:
             messages.error(request, 'Selecione um cartão válido.')
             return redirect(redirect_url)
 
-        card_item = get_object_or_404(
-            MonthlyPlanItem,
-            pk=card_pk,
-            household=self.household,
-            debt_type=MonthlyPlanItem.CARD,
-            is_active=True,
-        )
         redirect_url = (
-            f"{reverse('planner:card_expenses')}?mes={target_month:%Y-%m}&cartao={card_item.pk}"
+            f"{reverse('planner:card_expenses')}?mes={target_month:%Y-%m}&cartao={card_pk}"
         )
-
-        name = (request.POST.get('name') or '').strip()[:120]
-        if not name:
-            messages.error(request, 'Informe o nome da assinatura ou gasto recorrente.')
-            return redirect(redirect_url)
-
-        try:
-            amount = parse_ptbr_decimal(request.POST.get('expected_amount'))
-        except ValueError as exc:
-            messages.error(request, str(exc))
-            return redirect(redirect_url)
-        if amount <= Decimal('0.00'):
-            messages.error(request, 'Informe um valor mensal maior que zero.')
-            return redirect(redirect_url)
-
-        raw_installments = (request.POST.get('total_installments') or '').strip()
-        total_installments = None
-        if raw_installments:
-            try:
-                total_installments = int(raw_installments)
-            except ValueError:
-                messages.error(request, 'Número de parcelas inválido.')
-                return redirect(redirect_url)
-            if not (1 <= total_installments <= 60):
-                messages.error(request, 'Número de parcelas deve ficar entre 1 e 60.')
-                return redirect(redirect_url)
-
-        amount_mode = (request.POST.get('amount_mode') or 'installment').strip().lower()
-        if amount_mode == 'total' and total_installments and total_installments > 1:
-            amount = (amount / Decimal(total_installments)).quantize(
-                Decimal('0.01'), rounding=ROUND_HALF_UP
-            )
-
-        raw_purchase_date = (request.POST.get('purchase_date') or '').strip()
-        purchase_date = None
-        if raw_purchase_date:
-            try:
-                purchase_date = date_cls.fromisoformat(raw_purchase_date)
-            except ValueError:
-                messages.error(request, 'Data da compra inválida.')
-                return redirect(redirect_url)
-
-        raw_start_month = (request.POST.get('start_month') or '').strip()
-        explicit_start_month = None
-        if raw_start_month:
-            parsed_sm = parse_month_param(raw_start_month, fallback=None)
-            if re.match(r'^\d{4}-\d{2}$', raw_start_month):
-                explicit_start_month = parsed_sm
-
-        if explicit_start_month is not None:
-            resolved_start_month = explicit_start_month
-        elif purchase_date is not None:
-            resolved_start_month = first_bill_month_for_purchase(
-                purchase_date=purchase_date,
-                closing_day=card_item.closing_day,
-                due_day=card_item.due_day,
-            )
-        elif total_installments is not None:
-            resolved_start_month = target_month
-        else:
-            resolved_start_month = None
-
-        raw_expected_day = (request.POST.get('expected_day') or '').strip()
-        if purchase_date is not None and not raw_expected_day:
-            expected_day = purchase_date.day
-        else:
-            try:
-                expected_day = int(raw_expected_day or '10')
-            except ValueError:
-                expected_day = 10
-        if not (1 <= expected_day <= 31):
-            messages.error(request, 'Dia previsto deve ficar entre 1 e 31.')
-            return redirect(redirect_url)
-
-        raw_pattern = (request.POST.get('match_pattern') or '').strip()
-        pattern = normalize_merchant_key(raw_pattern or name)
-        if len(pattern) < 3:
-            messages.error(
-                request,
-                'Informe pelo menos 3 caracteres para reconhecer a compra na fatura.',
-            )
-            return redirect(redirect_url)
-
-        currency_code = (
-            (request.POST.get('currency_code') or 'BRL').strip().upper()
+        data, error = _parse_card_recurring_post(
+            request,
+            household=self.household,
+            target_month=target_month,
         )
-        if currency_code not in {'BRL', 'USD'}:
-            currency_code = 'BRL'
-        if currency_code == 'USD':
-            foreign_amount = amount
-            expected_brl = (amount * USD_FORECAST_RATE).quantize(Decimal('0.01'))
-        else:
-            foreign_amount = None
-            expected_brl = amount
+        if error:
+            messages.error(request, error)
+            return redirect(redirect_url)
 
+        card_item = data['card_item']
         rule, _ = CardRecurringRule.objects.get_or_create(
             household=self.household,
             item=card_item,
-            match_pattern=pattern,
+            match_pattern=data['pattern'],
             defaults={
-                'name': name,
-                'currency_code': currency_code,
-                'foreign_amount': foreign_amount,
-                'expected_amount': expected_brl,
-                'expected_day': expected_day,
-                'purchase_date': purchase_date,
-                'start_month': resolved_start_month,
-                'total_installments': total_installments,
+                'name': data['name'],
+                'currency_code': data['currency_code'],
+                'foreign_amount': data['foreign_amount'],
+                'expected_amount': data['expected_brl'],
+                'expected_day': data['expected_day'],
+                'purchase_date': data['purchase_date'],
+                'start_month': data['start_month'],
+                'total_installments': data['total_installments'],
                 'auto_detected': False,
                 'is_active': True,
                 'is_dismissed': False,
             },
         )
-        rule.name = name
-        rule.currency_code = currency_code
-        rule.foreign_amount = foreign_amount
-        rule.expected_amount = expected_brl
-        rule.expected_day = expected_day
-        rule.purchase_date = purchase_date
-        rule.start_month = resolved_start_month
-        rule.total_installments = total_installments
+        rule.name = data['name']
+        rule.currency_code = data['currency_code']
+        rule.foreign_amount = data['foreign_amount']
+        rule.expected_amount = data['expected_brl']
+        rule.expected_day = data['expected_day']
+        rule.purchase_date = data['purchase_date']
+        rule.start_month = data['start_month']
+        rule.total_installments = data['total_installments']
         rule.auto_detected = False
         rule.is_active = True
         rule.is_dismissed = False
@@ -337,22 +378,162 @@ class CardRecurringCreateView(PlannerBaseMixin, View):
             months_ahead=12,
             sync_entry_totals=True,
         )
-        if rule.total_installments and rule.start_month:
-            first_label = (
-                f'{format_month_short(rule.start_month)}/'
-                f'{str(rule.start_month.year)[2:]}'
+        messages.success(request, _card_recurring_saved_message(rule, verb='salva'))
+        return redirect(redirect_url)
+
+
+class CardRecurringUpdateView(PlannerBaseMixin, View):
+    active_tab = 'card_expenses'
+
+    def get(self, request, rule_id):
+        rule = get_object_or_404(
+            CardRecurringRule.objects.select_related('item'),
+            pk=rule_id,
+            household=self.household,
+        )
+        target_month = parse_month_param(request.GET.get('mes'))
+        month_key = f'{target_month:%Y-%m}'
+        raw_card_param = (request.GET.get('cartao') or '').strip()
+        selected_card_id = raw_card_param if raw_card_param.isdigit() else ''
+        card_items = list(
+            MonthlyPlanItem.objects.filter(
+                household=self.household,
+                debt_type=MonthlyPlanItem.CARD,
+                is_active=True,
+            ).order_by('sort_order', 'name')
+        )
+        display_amount = (
+            rule.foreign_amount
+            if (rule.currency_code == 'USD' and rule.foreign_amount)
+            else rule.expected_amount
+        )
+        context = self.get_shared_context()
+        context.update(
+            {
+                'rule': rule,
+                'card_items': card_items,
+                'month_key': month_key,
+                'selected_card_id': selected_card_id,
+                'display_amount': display_amount,
+            }
+        )
+        return render(request, 'planner/card_recurring_edit.html', context)
+
+    def post(self, request, rule_id):
+        rule = get_object_or_404(
+            CardRecurringRule.objects.select_related('item'),
+            pk=rule_id,
+            household=self.household,
+        )
+        target_month = parse_month_param(request.POST.get('mes'))
+        month_key = f'{target_month:%Y-%m}'
+        card_param = (request.POST.get('cartao') or '').strip()
+        query = _card_recurring_query(month_key, card_param)
+        edit_url = f"{reverse('planner:card_recurring_edit', kwargs={'rule_id': rule.pk})}{query}"
+        list_url = f"{reverse('planner:card_expenses')}{query}#novo-previsto"
+
+        data, error = _parse_card_recurring_post(
+            request,
+            household=self.household,
+            target_month=target_month,
+        )
+        if error:
+            messages.error(request, error)
+            return redirect(edit_url)
+
+        new_card = data['card_item']
+        collision = (
+            CardRecurringRule.objects.filter(
+                household=self.household,
+                item=new_card,
+                match_pattern=data['pattern'],
             )
+            .exclude(pk=rule.pk)
+            .exists()
+        )
+        if collision:
+            messages.error(
+                request,
+                'Já existe outra regra com esse mesmo texto de reconhecimento neste cartão.',
+            )
+            return redirect(edit_url)
+
+        with transaction.atomic():
+            old_item = rule.item
+            rule.item = new_card
+            rule.name = data['name']
+            rule.match_pattern = data['pattern']
+            rule.currency_code = data['currency_code']
+            rule.foreign_amount = data['foreign_amount']
+            rule.expected_amount = data['expected_brl']
+            rule.expected_day = data['expected_day']
+            rule.purchase_date = data['purchase_date']
+            rule.start_month = data['start_month']
+            rule.total_installments = data['total_installments']
+            rule.auto_detected = False
+            rule.full_clean()
+            rule.save()
+
+            CardStatementCharge.objects.filter(
+                household=self.household,
+                recurring_rule=rule,
+            ).delete()
+
+            reconcile_card_recurring_forecasts(
+                household=self.household,
+                plan_item=new_card,
+                open_cycle_month=determine_open_cycle_month(new_card),
+                months_ahead=12,
+                sync_entry_totals=True,
+            )
+            if old_item.pk != new_card.pk:
+                reconcile_card_recurring_forecasts(
+                    household=self.household,
+                    plan_item=old_item,
+                    open_cycle_month=determine_open_cycle_month(old_item),
+                    months_ahead=12,
+                    sync_entry_totals=True,
+                )
+
+        messages.success(request, _card_recurring_saved_message(rule, verb='atualizada'))
+        return redirect(list_url)
+
+
+class CardRecurringDeleteView(PlannerBaseMixin, View):
+    def post(self, request, rule_id):
+        rule = get_object_or_404(
+            CardRecurringRule.objects.select_related('item'),
+            pk=rule_id,
+            household=self.household,
+        )
+        target_month = parse_month_param(request.POST.get('mes'))
+        month_key = f'{target_month:%Y-%m}'
+        card_param = (request.POST.get('cartao') or '').strip()
+        query = _card_recurring_query(month_key, card_param)
+
+        rule_name = rule.name
+        rule_item = rule.item
+        was_auto = rule.auto_detected
+
+        with transaction.atomic():
+            rule.delete()
+            reconcile_card_recurring_forecasts(
+                household=self.household,
+                plan_item=rule_item,
+                open_cycle_month=determine_open_cycle_month(rule_item),
+                months_ahead=12,
+                sync_entry_totals=True,
+            )
+
+        if was_auto:
             messages.success(
                 request,
-                f'"{rule.name}" salva ({rule.total_installments}x de R$ '
-                f'{format_brl_number(rule.expected_amount)}, 1ª fatura em {first_label}).',
+                f'"{rule_name}" excluída das projeções. Como ela foi detectada '
+                'automaticamente, use "Pausar" se quiser impedir que volte na próxima sincronização.',
             )
         else:
-            messages.success(
-                request,
-                f'Recorrência "{rule.name}" salva. Ela entra como prevista e sai sozinha quando a fatura debitar.',
-            )
-        return redirect(redirect_url)
+            messages.success(request, f'"{rule_name}" excluída das projeções.')
+        return redirect(f"{reverse('planner:card_expenses')}{query}#novo-previsto")
 
 
 class CardRecurringToggleView(PlannerBaseMixin, View):
