@@ -7,62 +7,140 @@
 <section class="p-context">
   <div class="p-context-left">
     <h1 class="p-page-title">Cartões e dívidas</h1>
-    <span style="font-size:13px; color:var(--p-ink-muted);">{{ month_label }}</span>
+    <span class="px-span-pill num">{{ month_label }}</span>
   </div>
   <div class="p-context-right">
-    <nav class="p-seg" aria-label="Filtrar por titular">
+    <nav class="fx-seg" aria-label="Filtrar por titular">
       <a href="?mes={{ month_key }}&owner=all" class="{% if owner_filter == 'all' %}is-on{% endif %}">Todos</a>
       <a href="?mes={{ month_key }}&owner=self" class="{% if owner_filter == 'self' %}is-on{% endif %}">Eu</a>
       <a href="?mes={{ month_key }}&owner=spouse" class="{% if owner_filter == 'spouse' %}is-on{% endif %}">Esposa</a>
       <a href="?mes={{ month_key }}&owner=shared" class="{% if owner_filter == 'shared' %}is-on{% endif %}">Casa</a>
     </nav>
-    <a href="{% url 'planner:card_expenses' %}?mes={{ month_key }}" class="p-btn-ghost">Ver gastos detalhados</a>
-    <a href="{% url 'planner:connections' %}" class="p-btn-ghost">Gerenciar Open Finance</a>
+    <a href="{% url 'planner:card_expenses' %}?mes={{ month_key }}" class="fx-btn-soft">Ver gastos detalhados</a>
+    <a href="{% url 'planner:connections' %}" class="fx-btn-soft">Gerenciar Open Finance</a>
   </div>
 </section>
 
-<section class="p-verdict" style="grid-template-columns: repeat(3, 1fr);">
-  <div class="p-vcell p-vcell-dark">
-    <div class="p-vhead">
-      <span>Cartões em aberto</span>
-      <span class="p-pill-ok">{{ cards_count }} ativo{{ cards_count|pluralize:"s" }}</span>
-    </div>
-    <div class="p-vval num"><span class="rs">R$</span>{{ cards_current_open_total|brl }}</div>
-    <div class="p-vfoot">
-      {% if cards_current_paid_total > 0 %}
-        <span>Pago em {{ month_label|lower }}: R$ {{ cards_current_paid_total|brl }}</span>
+<!-- Obsidian Graphite Hero Command Strip -->
+<section class="mx-command cx-command" aria-label="Resumo de cartões e dívidas">
+  <!-- Zone 1: Cartões em aberto -->
+  <div class="mx-cmd-zone fx-pop-anchor">
+    <div class="fx-cmd-eyebrow">
+      <span class="fx-eyebrow-inline">
+        <span>Cartões em aberto</span>
+        <button type="button" class="fx-info-btn fx-info-btn-dark" data-popover-target="pop-c-open" aria-expanded="false" aria-controls="pop-c-open" aria-label="Como os cartões em aberto são calculados">?</button>
+      </span>
+      {% if cards_current_open_total == 0 and cards_current_paid_total > 0 %}
+        <span class="p-pill-ok">Tudo pago</span>
       {% else %}
-        <span>Vencimentos em {{ month_label|lower }}</span>
+        <span class="p-pill-ok">{{ cards_count }} ativo{{ cards_count|pluralize:"s" }}</span>
       {% endif %}
     </div>
+    <div id="pop-c-open" class="fx-popover fx-popover-left" role="dialog" aria-label="Como calculamos cartões em aberto" hidden>
+      <div class="fx-popover-head">
+        <strong>Cartões em aberto</strong>
+        <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+      </div>
+      <div class="fx-popover-formula num">
+        <div><span>Total das faturas</span><strong>R$ {{ cards_current_total|brl }}</strong></div>
+        <div><span>− Já pago</span><strong>R$ {{ cards_current_paid_total|brl }}</strong></div>
+        <div class="fx-formula-total"><span>Em aberto</span><strong>R$ {{ cards_current_open_total|brl }}</strong></div>
+      </div>
+      <p class="fx-popover-note">Reflete apenas as faturas sincronizadas/lançadas no mês selecionado. Clique em qualquer status nos cartões abaixo para marcar como pago ou reabrir.</p>
+    </div>
+    <div class="mx-cmd-value num"><span class="rs">R$</span>{{ cards_current_open_total|brl }}</div>
+    <div>
+      <div class="mx-paid-bar"><i style="width:{{ cards_paid_pct }}%;"></i></div>
+      <div class="mx-cmd-foot num">
+        {% if cards_current_paid_total > 0 %}
+          <span>Pago em {{ month_label|lower }}: <strong class="mx-txt-sage">R$ {{ cards_current_paid_total|brl }}</strong></span>
+        {% else %}
+          <span>Vencimentos em {{ month_label|lower }}</span>
+        {% endif %}
+        <span>Total: <strong>R$ {{ cards_current_total|brl }}</strong></span>
+      </div>
+    </div>
   </div>
-  <div class="p-vcell">
-    <div class="p-vhead"><span>Faturas futuras já lançadas</span><span>Próx. 5 meses</span></div>
-    <div class="p-vval num"><span class="rs">R$</span>{{ cards_future_total|brl }}</div>
-    <div class="p-vfoot"><span>Soma das parcelas futuras dos cartões</span></div>
+
+  <!-- Zone 2: Faturas futuras -->
+  <div class="mx-cmd-zone mx-cmd-div fx-pop-anchor">
+    <div class="fx-cmd-eyebrow">
+      <span class="fx-eyebrow-inline">
+        <span>Faturas futuras já lançadas</span>
+        <button type="button" class="fx-info-btn fx-info-btn-dark" data-popover-target="pop-c-future" aria-expanded="false" aria-controls="pop-c-future" aria-label="Como as faturas futuras são calculadas">?</button>
+      </span>
+      <span class="mx-cmd-subtle">Próx. 5 meses</span>
+    </div>
+    <div id="pop-c-future" class="fx-popover fx-popover-center" role="dialog" aria-label="Como calculamos faturas futuras" hidden>
+      <div class="fx-popover-head">
+        <strong>Faturas futuras</strong>
+        <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+      </div>
+      <p class="fx-popover-note">Soma todas as parcelas futuras já registradas em aberto nos próximos 5 meses após {{ month_label|lower }}.</p>
+      <p class="fx-popover-note">Não inclui novas compras que ainda serão feitas nem assinaturas recorrentes pendentes.</p>
+    </div>
+    <div class="mx-cmd-value num"><span class="rs">R$</span>{{ cards_future_total|brl }}</div>
+    <div class="mx-cmd-foot">
+      <span>Parcelas futuras em aberto</span>
+      <span>Clique nas barras abaixo</span>
+    </div>
   </div>
-  <div class="p-vcell">
-    <div class="p-vhead"><span>Empréstimos e parcelamentos</span><span>{{ other_debts|length }} ativo{{ other_debts|length|pluralize:"s" }}</span></div>
-    <div class="p-vval num"><span class="rs">R$</span>{{ other_debts_monthly|brl }}</div>
-    <div class="p-vfoot"><span>Comprometido fora dos cartões</span></div>
+
+  <!-- Zone 3: Empréstimos e parcelamentos -->
+  <div class="mx-cmd-zone mx-cmd-div fx-pop-anchor">
+    <div class="fx-cmd-eyebrow">
+      <span class="fx-eyebrow-inline">
+        <span>Empréstimos e parcelamentos</span>
+        <button type="button" class="fx-info-btn fx-info-btn-dark" data-popover-target="pop-c-debts" aria-expanded="false" aria-controls="pop-c-debts" aria-label="Como os empréstimos e parcelamentos são calculados">?</button>
+      </span>
+      <span class="mx-cmd-pct num">{{ other_debts|length }} ativo{{ other_debts|length|pluralize:"s" }}</span>
+    </div>
+    <div id="pop-c-debts" class="fx-popover fx-popover-right" role="dialog" aria-label="Empréstimos e parcelamentos fora do cartão" hidden>
+      <div class="fx-popover-head">
+        <strong>Compromissos fora do cartão</strong>
+        <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+      </div>
+      <p class="fx-popover-note">Soma mensal dos empréstimos e parcelamentos que não passam pela fatura do cartão de crédito no mês selecionado.</p>
+    </div>
+    <div class="mx-cmd-value num"><span class="rs">R$</span>{{ other_debts_monthly|brl }}<span class="px-cmd-unit">/mês</span></div>
+    <div class="mx-cmd-foot">
+      <span>Comprometido fora dos cartões</span>
+      <a href="{% url 'planner:projection' %}?mes={{ month_key }}&owner={{ owner_filter }}" class="cx-cmd-link">Ver na Projeção &rarr;</a>
+    </div>
   </div>
 </section>
 
 {% if limits_summary.by_owner %}
-  <section class="p-panel" aria-label="Limites de crédito">
-    <div class="p-phead">
+  <section class="cx-canvas-section fx-pop-anchor" aria-label="Limites de crédito">
+    <header class="cx-sec-head">
       <div>
-        <h2 class="p-ptitle">Limites de crédito</h2>
-        <p class="p-psub">Atualizado automaticamente pelo Open Finance; gastos previstos são descontados do limite livre sem duplicar</p>
+        <h2 class="fx-panel-title">
+          <span>Limites de crédito</span>
+          <button type="button" class="fx-info-btn" data-popover-target="pop-c-limits" aria-expanded="false" aria-controls="pop-c-limits" aria-label="Como os limites livres são calculados">?</button>
+        </h2>
+        <p class="fx-panel-sub">Atualizado automaticamente pelo Open Finance; gastos previstos são descontados do limite livre sem duplicar</p>
       </div>
       <div class="p-leg-row">
-        <span><i style="background:var(--p-steel);"></i>Usado no banco</span>
-        <span><i style="background:var(--p-bronze);"></i>Previsto a debitar</span>
-        <span><i style="background:var(--p-sage);"></i>Livre real</span>
+        <span><i class="cx-leg-steel"></i>Usado no banco</span>
+        <span><i class="cx-leg-bronze"></i>Previsto a debitar</span>
+        <span><i class="cx-leg-sage"></i>Livre real</span>
       </div>
+    </header>
+    <div id="pop-c-limits" class="fx-popover fx-popover-left fx-popover-light" role="dialog" aria-label="Como calculamos limites de crédito" hidden>
+      <div class="fx-popover-head">
+        <strong>Limite livre real</strong>
+        <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+      </div>
+      <div class="fx-popover-formula num">
+        <div><span>Limite total informado</span><strong>R$ {{ limits_summary.total.credit_limit|brl }}</strong></div>
+        <div><span>− Usado no banco</span><strong>R$ {{ limits_summary.total.used_amount|brl }}</strong></div>
+        <div><span>− Previsto a debitar</span><strong>R$ {{ limits_summary.total.pending_forecast|brl }}</strong></div>
+        <div class="fx-formula-total"><span>Livre após previstos</span><strong>R$ {{ limits_summary.total.free_after_forecast|brl }}</strong></div>
+      </div>
+      <p class="fx-popover-note">Clique em qualquer cartão de resumo para filtrar a página pelo titular.</p>
     </div>
 
-    <div class="p-limits-grid">
+    <div class="cx-limits-grid">
       <a href="?mes={{ month_key }}&owner=all" class="p-limit-box p-limit-box-dark {% if owner_filter == 'all' %}is-active{% endif %}">
         <div class="p-limit-top">
           <span class="p-limit-who">Geral (Casal)</span>
@@ -110,134 +188,180 @@
   </section>
 {% endif %}
 
-{% if cards_by_owner %}
-  {% for owner_name, card_list in cards_by_owner.items %}
-    <section>
-      <h2 class="p-ptitle" style="margin-bottom:10px;">
-        {% if owner_name == 'Eu' %}Meus cartões{% elif owner_name == 'Esposa' %}Cartões da Esposa{% elif owner_name == 'Conjunto' %}Cartões da Casa{% else %}Cartões de {{ owner_name }}{% endif %}
-      </h2>
-      <div class="p-cards-grid">
-        {% for card in card_list %}
-          <div class="p-card-tile">
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
-              <div style="display:flex; align-items:center; gap:10px;">
-                <span class="p-dk-mono" style="background:var(--p-titanium); color:var(--p-titanium-text);">{{ card.abbr }}</span>
-                <div>
-                  <div style="font-size:14px; font-weight:700;">{{ card.item.name }}</div>
-                  <div style="font-size:11.5px; color:var(--p-ink-muted);">
-                    {% if card.item.closing_day %}Fecha dia {{ card.item.closing_day|stringformat:"02d" }} · {% endif %}{% if card.item.due_day %}Vence dia {{ card.item.due_day|stringformat:"02d" }}{% else %}Sem dia fixo{% endif %}{% if card.item.best_purchase_day %} · Melhor dia {{ card.item.best_purchase_day|stringformat:"02d" }}{% endif %}{% if card.is_auto %}, Open Finance{% endif %}
+{% if owner_card_vaults %}
+  <section class="cx-vaults-layout {% if owner_card_vaults|length == 1 %}is-single{% elif owner_card_vaults.0.is_wide and not owner_card_vaults.1.is_wide %}is-weighted{% endif %}" aria-label="Cartões por titular">
+    {% for vault in owner_card_vaults %}
+      <div class="cx-owner-col" aria-label="{{ vault.title }}">
+        <header class="cx-owner-col-head">
+          <div class="cx-vault-title-group">
+            <span class="nx-avatar{% if vault.owner_param != 'self' %} nx-avatar-soft{% endif %}">{{ vault.abbr }}</span>
+            <div>
+              <div class="cx-vault-title-row">
+                <h2 class="cx-vault-title">{{ vault.title }}</h2>
+                <span class="fx-count-pill num">{{ vault.cards|length }}</span>
+                {% if vault.has_auto %}
+                  <span class="cx-vault-sync is-auto"><i class="p-dot-live" aria-hidden="true"></i>Open Finance</span>
+                {% else %}
+                  <span class="cx-vault-sync is-manual">Manual</span>
+                {% endif %}
+              </div>
+              <p class="cx-vault-sub num">
+                Faturas: <strong>R$ {{ vault.open_total|brl }}</strong>{% if vault.limit and vault.limit.has_limit %} · Livre: <strong class="cx-txt-sage">R$ {{ vault.limit.free_after_forecast|brl }}</strong>{% endif %}{% if vault.future_total > 0 %} · Futuro: R$ {{ vault.future_total|brl }}{% endif %}
+              </p>
+            </div>
+          </div>
+          {% if not vault.has_auto %}
+            <a href="{% url 'planner:connections' %}" class="cx-vault-cta-link">Conectar &rarr;</a>
+          {% endif %}
+        </header>
+
+        <div class="cx-vault-cards{% if vault.is_wide %} is-wide{% endif %}">
+          {% for card in vault.cards %}
+            <article class="cx-wallet-card">
+              <div class="cx-card-face{% if card.current.is_paid or card.current.amount == 0 %} is-clear{% endif %}">
+                <div class="cx-face-top">
+                  <div class="cx-card-id">
+                    <span class="cx-face-mono">{{ card.abbr }}</span>
+                    <strong class="cx-face-name" title="{{ card.item.name }}">{{ card.item.name }}</strong>
+                    {% if card.is_auto %}
+                      <span class="cx-face-live" title="Sincronizado via Open Finance" aria-hidden="true"></span>
+                    {% endif %}
+                  </div>
+                  <button type="button"
+                          data-toggle-paid-url="{% url 'planner:entry_toggle_paid' item_id=card.item.pk month_key=month_key %}?owner={{ owner_filter }}"
+                          data-reload-on-toggle="1"
+                          class="cx-face-status {% if card.current.is_paid %}is-paid{% elif card.current.amount == 0 %}is-zero{% else %}is-open{% endif %}"
+                          title="Clique para marcar como pago ou em aberto">
+                    {% if card.current.is_paid %}Pago{% elif card.current.amount == 0 %}Zerado{% else %}Em aberto{% endif %}
+                  </button>
+                </div>
+
+                <div class="cx-face-mid">
+                  <button type="button"
+                          class="cx-face-amt num"
+                          data-edit-amount-url="{% url 'planner:entry_update_amount' item_id=card.item.pk month_key=month_key %}"
+                          data-current-amount="{{ card.current.amount|brl }}"
+                          data-item-name="{{ card.item.name }}">
+                    <span class="rs">R$</span>{{ card.current.open_amount|brl }}
+                  </button>
+                  <div class="cx-face-meta">
+                    {% if card.current.is_paid and card.current.amount > 0 %}
+                      <span class="cx-face-paid num">Quitada: R$ {{ card.current.amount|brl }}</span>
+                    {% else %}
+                      <span>{% if card.item.closing_day %}Fecha dia {{ card.item.closing_day|stringformat:"02d" }} · {% endif %}{% if card.item.due_day %}Vence dia {{ card.item.due_day|stringformat:"02d" }}{% else %}Sem dia fixo{% endif %}{% if card.item.best_purchase_day %} · Melhor dia {{ card.item.best_purchase_day|stringformat:"02d" }}{% endif %}</span>
+                    {% endif %}
                   </div>
                 </div>
               </div>
-              <button type="button"
-                      data-toggle-paid-url="{% url 'planner:entry_toggle_paid' item_id=card.item.pk month_key=month_key %}?owner={{ owner_filter }}"
-                      data-reload-on-toggle="1"
-                      class="p-status-btn {% if card.current.is_paid %}p-status-paid{% else %}p-status-open{% endif %}"
-                      title="Clique para marcar como pago ou em aberto">
-                {% if card.current.is_paid %}Pago{% elif card.current.amount == 0 %}Zerado{% else %}Em aberto{% endif %}
-              </button>
-            </div>
 
-            <div style="display:flex; align-items:baseline; justify-content:space-between; gap:8px;">
-              <button type="button"
-                      class="p-amount-btn num"
-                      style="font-size:22px; padding:2px 4px;"
-                      data-edit-amount-url="{% url 'planner:entry_update_amount' item_id=card.item.pk month_key=month_key %}"
-                      data-current-amount="{{ card.current.amount|brl }}"
-                      data-item-name="{{ card.item.name }}">
-                <span class="rs">R$</span>{{ card.current.open_amount|brl }}
-              </button>
-              <div style="display:inline-flex; align-items:center; gap:10px;">
-                <button type="button"
-                        class="p-link-muted p-link-btn"
-                        data-open-statement-url="{% url 'planner:card_statement' item_id=card.item.pk month_key=month_key %}">
-                  Ver fatura
-                </button>
-                <a href="{% url 'planner:item_edit' item_id=card.item.pk %}" class="p-link-muted">Editar</a>
-              </div>
-            </div>
-            {% if card.current.is_paid and card.current.amount > 0 %}
-              <div class="num" style="font-size:11.5px; color:var(--p-ink-muted); margin-top:-6px;">
-                Quitada: R$ {{ card.current.amount|brl }}
-              </div>
-            {% endif %}
+              <div class="cx-card-body">
+                {% if card.limit and card.limit.has_limit %}
+                  <div class="cx-card-limit">
+                    <div class="p-card-limit-row num">
+                      <span class="cx-txt-sage">Livre R$ {{ card.limit.free_after_forecast|brl }}</span>
+                      <span>Limite R$ {{ card.limit.credit_limit|brl }}</span>
+                    </div>
+                    <div class="p-limit-bar">
+                      <span class="p-lb-used" style="width:{{ card.limit.used_pct }}%;"></span>
+                      <span class="p-lb-forecast" style="width:{{ card.limit.forecast_pct }}%;"></span>
+                    </div>
+                    <div class="p-card-limit-foot num">
+                      <span>Usado R$ {{ card.limit.used_amount|brl }}</span>
+                      {% if card.limit.pending_forecast > 0 %}
+                        <span class="mx-txt-bronze">Previsto R$ {{ card.limit.pending_forecast|brl }}</span>
+                      {% else %}
+                        <span>{{ card.limit.utilization_pct }}% usado</span>
+                      {% endif %}
+                    </div>
+                  </div>
+                {% else %}
+                  <div class="cx-card-limit-empty">
+                    <a href="{% url 'planner:item_edit' item_id=card.item.pk %}" class="p-link-muted">Informar limite do cartão &rarr;</a>
+                  </div>
+                {% endif %}
 
-            {% if card.limit and card.limit.has_limit %}
-              <div class="p-card-limit">
-                <div class="p-card-limit-row num">
-                  <span style="font-weight:600; color:var(--p-sage);">Livre R$ {{ card.limit.free_after_forecast|brl }}</span>
-                  <span style="color:var(--p-ink-muted);">Limite R$ {{ card.limit.credit_limit|brl }}</span>
-                </div>
-                <div class="p-limit-bar">
-                  <span class="p-lb-used" style="width:{{ card.limit.used_pct }}%;"></span>
-                  <span class="p-lb-forecast" style="width:{{ card.limit.forecast_pct }}%;"></span>
-                </div>
-                <div class="p-card-limit-foot num">
-                  <span>Usado R$ {{ card.limit.used_amount|brl }}</span>
-                  {% if card.limit.pending_forecast > 0 %}
-                    <span style="color:var(--p-bronze-ink); font-weight:600;">Previsto R$ {{ card.limit.pending_forecast|brl }}</span>
-                  {% else %}
-                    <span>{{ card.limit.utilization_pct }}% usado</span>
-                  {% endif %}
+                <div class="cx-card-foot">
+                  <div class="cx-mini-cols" aria-label="Próximas faturas de {{ card.item.name }}">
+                    {% for pt in card.series %}
+                      <button type="button"
+                              class="cx-mc"
+                              data-open-statement-url="{% url 'planner:card_statement' item_id=card.item.pk month_key=pt.key %}"
+                              title="{{ pt.label }}: R$ {{ pt.open_amount|brl }}{% if pt.is_paid %} (pago){% endif %} — clique para ver compras">
+                        <span class="cx-mc-track">
+                          <i class="{% if forloop.first %}is-now{% else %}is-next{% endif %}" style="height:{{ pt.height_pct }}%;"></i>
+                        </span>
+                        <span class="cx-mc-lbl">{{ pt.label }}</span>
+                      </button>
+                    {% endfor %}
+                  </div>
+                  <div class="cx-card-actions">
+                    <button type="button"
+                            class="fx-btn-soft cx-btn-xs"
+                            data-open-statement-url="{% url 'planner:card_statement' item_id=card.item.pk month_key=month_key %}">
+                      Ver fatura
+                    </button>
+                    <a href="{% url 'planner:item_edit' item_id=card.item.pk %}" class="fx-icon-btn" title="Editar cartão">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                      <span class="sr-only">Editar</span>
+                    </a>
+                  </div>
                 </div>
               </div>
-            {% else %}
-              <div class="p-card-limit-empty">
-                <a href="{% url 'planner:item_edit' item_id=card.item.pk %}" class="p-link-muted">Informar limite do cartão</a>
-              </div>
-            {% endif %}
-
-            <div class="p-mini-cols" style="margin-top:0;">
-              {% for pt in card.series %}
-                <button type="button"
-                        class="p-mc p-mc-btn"
-                        data-open-statement-url="{% url 'planner:card_statement' item_id=card.item.pk month_key=pt.key %}"
-                        title="{{ pt.label }}: R$ {{ pt.open_amount|brl }}{% if pt.is_paid %} (pago){% endif %} — clique para ver compras">
-                  <i style="height:{{ pt.height_pct }}%; background:{% if forloop.first %}var(--p-bronze){% else %}var(--p-steel){% endif %};"></i>
-                  <span>{{ pt.label }}</span>
-                </button>
-              {% endfor %}
-            </div>
-          </div>
-        {% endfor %}
+            </article>
+          {% endfor %}
+        </div>
       </div>
-    </section>
-  {% endfor %}
+    {% endfor %}
+  </section>
 {% else %}
-  <section class="p-panel">
-    <div class="chart-empty">
+  <section class="fx-panel">
+    <div class="fx-panel-empty">
       Nenhum cartão cadastrado ainda. Clique em <strong>Novo lançamento</strong> e escolha o tipo <strong>Cartão de crédito</strong>.
     </div>
   </section>
 {% endif %}
 
-<section class="p-panel">
-  <div class="p-phead">
+<!-- Empréstimos e parcelamentos fora do cartão -->
+<section class="fx-panel fx-ledger cx-debts-panel fx-pop-anchor" aria-label="Empréstimos e parcelamentos fora do cartão">
+  <header class="fx-panel-head">
     <div>
-      <h2 class="p-ptitle">Empréstimos e parcelamentos fora do cartão</h2>
-      <p class="p-psub">Acompanhe o progresso e em qual mês cada compromisso encerra</p>
+      <h2 class="fx-panel-title">
+        <span>Empréstimos e parcelamentos fora do cartão</span>
+        <button type="button" class="fx-info-btn" data-popover-target="pop-c-debts-table" aria-expanded="false" aria-controls="pop-c-debts-table" aria-label="Como acompanhar o progresso dos parcelamentos">?</button>
+      </h2>
+      <p class="fx-panel-sub">Acompanhe o progresso e em qual mês cada compromisso encerra</p>
     </div>
+    <button type="button" class="fx-btn-soft" data-open-modal="new-item-modal" data-preset-direction="expense">+ Novo lançamento</button>
+  </header>
+  <div id="pop-c-debts-table" class="fx-popover fx-popover-left fx-popover-light" role="dialog" aria-label="Empréstimos e parcelamentos" hidden>
+    <div class="fx-popover-head">
+      <strong>Progresso dos compromissos</strong>
+      <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
+    </div>
+    <p class="fx-popover-note">Lista empréstimos e parcelamentos ativos em {{ month_label|lower }} fora da fatura do cartão. Clique no nome ou ícone de lápis para editar parcelas, datas ou valor.</p>
   </div>
+
   {% if other_debts %}
-    <div class="p-table-wrap">
-      <table class="p-table">
+    <div class="fx-table-wrap">
+      <table class="fx-table">
         <thead>
           <tr>
             <th>Compromisso</th>
-            <th>Tipo</th>
-            <th>Parcela</th>
-            <th style="width:180px;">Progresso</th>
-            <th>Previsão de término</th>
-            <th style="text-align:right;">Valor mensal</th>
+            <th style="width:130px;">Tipo</th>
+            <th style="width:120px;">Parcela</th>
+            <th style="width:210px;">Progresso</th>
+            <th style="width:160px;">Previsão de término</th>
+            <th style="width:130px; text-align:right;">Valor mensal</th>
+            <th style="width:48px; text-align:right;"></th>
           </tr>
         </thead>
         <tbody>
           {% for d in other_debts %}
             <tr>
-              <td>
-                <a href="{% url 'planner:item_edit' item_id=d.item.pk %}" style="font-weight:600;">{{ d.item.name }}</a>
+              <td class="fx-td-desc">
+                <a href="{% url 'planner:item_edit' item_id=d.item.pk %}" class="px-item-link">{{ d.item.name }}</a>
                 {% if d.item.notes %}
-                  <div style="font-size:11.5px; color:var(--p-ink-muted);">{{ d.item.notes }}</div>
+                  <span class="fx-desc-sub">{{ d.item.notes }}</span>
                 {% endif %}
               </td>
               <td><span class="p-kind p-kind-{{ d.item.debt_type }}">{{ d.item.get_debt_type_display }}</span></td>
@@ -250,21 +374,66 @@
               </td>
               <td>
                 {% if d.installment_total %}
-                  <div class="p-bar-thin" style="margin-top:0;"><i style="width:{{ d.progress_pct }}%;"></i></div>
-                  <div style="font-size:11px; color:var(--p-ink-muted); margin-top:3px;">{{ d.progress_pct }}% concluído</div>
+                  <div class="p-bar-thin cx-bar-inline"><i style="width:{{ d.progress_pct }}%;"></i></div>
+                  <div class="cx-progress-lbl num">{{ d.progress_pct }}% concluído</div>
                 {% else %}
-                  <span style="font-size:12px; color:var(--p-ink-muted);">Sem total fixo</span>
+                  <span class="cx-progress-lbl">Sem total fixo</span>
                 {% endif %}
               </td>
-              <td style="color:var(--p-ink-muted);">{{ d.end_label }}</td>
-              <td class="num" style="text-align:right; font-weight:700;"><span class="rs">R$</span>{{ d.amount|brl }}</td>
+              <td>
+                <span class="cx-end-pill num">{{ d.end_label }}</span>
+              </td>
+              <td class="num cx-debt-amt"><span class="rs">R$</span>{{ d.amount|brl }}</td>
+              <td style="text-align:right;">
+                <a href="{% url 'planner:item_edit' item_id=d.item.pk %}" class="fx-icon-btn" title="Editar">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                  <span class="sr-only">Editar</span>
+                </a>
+              </td>
             </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
   {% else %}
-    <div class="chart-empty">Nenhum empréstimo ou parcelamento ativo em {{ month_label }}.</div>
+    <div class="fx-panel-empty">Nenhum empréstimo ou parcelamento ativo em {{ month_label }}.</div>
   {% endif %}
 </section>
+
+<script>
+  (function () {
+    function closeAllPopovers() {
+      document.querySelectorAll('.fx-popover').forEach(function (pop) { pop.hidden = true; });
+      document.querySelectorAll('[data-popover-target]').forEach(function (btn) {
+        btn.setAttribute('aria-expanded', 'false');
+      });
+    }
+    document.addEventListener('click', function (ev) {
+      var trigger = ev.target.closest('[data-popover-target]');
+      if (trigger) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var pop = document.getElementById(trigger.getAttribute('data-popover-target'));
+        if (!pop) return;
+        var willOpen = pop.hidden;
+        closeAllPopovers();
+        if (willOpen) {
+          pop.hidden = false;
+          trigger.setAttribute('aria-expanded', 'true');
+        }
+        return;
+      }
+      if (ev.target.closest('[data-popover-close]')) {
+        closeAllPopovers();
+        return;
+      }
+      if (!ev.target.closest('.fx-popover')) {
+        closeAllPopovers();
+      }
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') closeAllPopovers();
+    });
+  })();
+</script>
 {% endblock %}

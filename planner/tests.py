@@ -2193,3 +2193,39 @@ class CardRecurringAndExpensesDetailTest(TestCase):
                 recurring_rule=monthly_sub, bill_month=date(2027, 1, 1)
             ).exists()
         )
+
+    def test_cards_and_connections_cockpits_and_header_bell(self):
+        self.client.force_login(self.user)
+
+        cards_resp = self.client.get(reverse('planner:cards'), {'mes': '2027-01'})
+        self.assertEqual(cards_resp.status_code, 200)
+        cards_html = cards_resp.content.decode('utf-8')
+        self.assertIn('id="lar-sync-bell"', cards_html)
+        self.assertIn('id="lar-sync-dropdown"', cards_html)
+        self.assertIn('cx-command', cards_html)
+        for pop_id in (
+            'pop-c-open',
+            'pop-c-future',
+            'pop-c-debts',
+            'pop-c-debts-table',
+        ):
+            self.assertIn(f'id="{pop_id}"', cards_html)
+            self.assertIn(f'data-popover-target="{pop_id}"', cards_html)
+        self.assertNotRegex(cards_html, r'(?i)\b(?:purple|violet)\b')
+
+        conn_resp = self.client.get(reverse('planner:connections'))
+        self.assertEqual(conn_resp.status_code, 200)
+        conn_html = conn_resp.content.decode('utf-8')
+        self.assertIn('id="lar-sync-bell"', conn_html)
+        self.assertIn('nx-command', conn_html)
+        self.assertIn('data-sync-form', conn_html)
+        for pop_id in (
+            'pop-n-openfinance',
+            'pop-n-webhook',
+            'pop-n-channels',
+            'pop-n-self',
+            'pop-n-spouse',
+        ):
+            self.assertIn(f'id="{pop_id}"', conn_html)
+            self.assertIn(f'data-popover-target="{pop_id}"', conn_html)
+        self.assertNotRegex(conn_html, r'(?i)\b(?:purple|violet)\b')

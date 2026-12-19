@@ -670,6 +670,16 @@ class PlannerConnectionsView(PlannerBaseMixin, TemplateView):
         pluggy_spouse_list = [
             i for i in items if i.owner_profile == PluggyItem.PROFILE_SPOUSE
         ]
+        has_gemini_key = bool(os.environ.get('GEMINI_API_KEY', '').strip())
+        has_telegram_token = bool(os.environ.get('TELEGRAM_BOT_TOKEN', '').strip())
+        has_whatsapp_config = bool(
+            os.environ.get('WHATSAPP_VERIFY_TOKEN', '').strip()
+            or os.environ.get('WHATSAPP_WEBHOOK_SECRET', '').strip()
+        )
+        has_mcp_token = bool(os.environ.get('LAR_FINANCE_API_TOKEN', '').strip())
+        active_channels_count = sum(
+            (has_gemini_key, has_telegram_token, has_whatsapp_config, has_mcp_token)
+        )
         context.update(
             {
                 'pluggy_items': items,
@@ -684,17 +694,11 @@ class PlannerConnectionsView(PlannerBaseMixin, TemplateView):
                 'has_pluggy_webhook_secret': bool(
                     os.environ.get('PLUGGY_WEBHOOK_SECRET', '').strip()
                 ),
-                'has_gemini_key': bool(os.environ.get('GEMINI_API_KEY', '').strip()),
-                'has_telegram_token': bool(
-                    os.environ.get('TELEGRAM_BOT_TOKEN', '').strip()
-                ),
-                'has_whatsapp_config': bool(
-                    os.environ.get('WHATSAPP_VERIFY_TOKEN', '').strip()
-                    or os.environ.get('WHATSAPP_WEBHOOK_SECRET', '').strip()
-                ),
-                'has_mcp_token': bool(
-                    os.environ.get('LAR_FINANCE_API_TOKEN', '').strip()
-                ),
+                'has_gemini_key': has_gemini_key,
+                'has_telegram_token': has_telegram_token,
+                'has_whatsapp_config': has_whatsapp_config,
+                'has_mcp_token': has_mcp_token,
+                'active_channels_count': active_channels_count,
             }
         )
         return context

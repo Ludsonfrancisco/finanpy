@@ -541,12 +541,17 @@
   var syncAlertText = document.getElementById('lar-sync-alert-text');
   var syncReloadBtn = document.getElementById('lar-sync-alert-reload');
   var syncCloseBtn = document.getElementById('lar-sync-alert-close');
+  var bellBtn = document.getElementById('lar-sync-bell');
+  var bellDropdown = document.getElementById('lar-sync-dropdown');
+  var bellCloseBtn = document.getElementById('lar-bell-close');
+  var bellReloadBtn = document.getElementById('lar-bell-reload');
+  var bellLastSync = document.getElementById('lar-bell-last-sync');
   var SYNC_SEEN_KEY = 'lar_finance_last_seen_sync_iso';
 
-  if (syncAlert) {
-    var statusUrl = syncAlert.getAttribute('data-sync-status-url') || '';
-    var initialIso = syncAlert.getAttribute('data-initial-sync-iso') || '';
-    var initialLabel = syncAlert.getAttribute('data-initial-sync-label') || '';
+  if (syncAlert || bellBtn) {
+    var statusUrl = syncAlert ? (syncAlert.getAttribute('data-sync-status-url') || '') : '';
+    var initialIso = syncAlert ? (syncAlert.getAttribute('data-initial-sync-iso') || '') : '';
+    var initialLabel = syncAlert ? (syncAlert.getAttribute('data-initial-sync-label') || '') : '';
     var pendingIso = initialIso;
 
     function readSeenIso() {
@@ -558,6 +563,18 @@
       try { window.localStorage.setItem(SYNC_SEEN_KEY, val); } catch (e) { /* noop */ }
     }
 
+    function closeBellDropdown() {
+      if (!bellDropdown) return;
+      bellDropdown.hidden = true;
+      if (bellBtn) bellBtn.setAttribute('aria-expanded', 'false');
+    }
+
+    function markSyncSeen() {
+      if (pendingIso) writeSeenIso(pendingIso);
+      if (syncAlert) syncAlert.hidden = true;
+      if (bellBtn) bellBtn.classList.remove('has-unread');
+    }
+
     function showSyncAlert(iso, label) {
       pendingIso = iso || pendingIso;
       if (syncAlertText) {
@@ -565,7 +582,11 @@
           ? 'Cartões atualizados · ' + label
           : 'Cartões atualizados';
       }
-      syncAlert.hidden = false;
+      if (bellLastSync && label) {
+        bellLastSync.textContent = 'Última atualização: ' + label;
+      }
+      if (syncAlert) syncAlert.hidden = false;
+      if (bellBtn) bellBtn.classList.add('has-unread');
     }
 
     var seenIso = readSeenIso();
@@ -576,17 +597,46 @@
       showSyncAlert(initialIso, initialLabel);
     }
 
+    if (bellBtn && bellDropdown) {
+      bellBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var willOpen = bellDropdown.hidden;
+        bellDropdown.hidden = !willOpen;
+        bellBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      });
+      document.addEventListener('click', function (ev) {
+        if (!ev.target.closest('#lar-sync-bell-wrap')) {
+          closeBellDropdown();
+        }
+      });
+      document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape') closeBellDropdown();
+      });
+    }
+
+    if (bellCloseBtn) {
+      bellCloseBtn.addEventListener('click', function () {
+        closeBellDropdown();
+      });
+    }
+
+    if (bellReloadBtn) {
+      bellReloadBtn.addEventListener('click', function () {
+        markSyncSeen();
+        window.location.reload();
+      });
+    }
+
     if (syncReloadBtn) {
       syncReloadBtn.addEventListener('click', function () {
-        if (pendingIso) writeSeenIso(pendingIso);
+        markSyncSeen();
         window.location.reload();
       });
     }
 
     if (syncCloseBtn) {
       syncCloseBtn.addEventListener('click', function () {
-        if (pendingIso) writeSeenIso(pendingIso);
-        syncAlert.hidden = true;
+        markSyncSeen();
       });
     }
 

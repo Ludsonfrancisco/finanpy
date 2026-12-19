@@ -1285,6 +1285,53 @@ def build_cards_and_debts(
             }
         )
 
+    owner_order = {'Eu': 0, 'Esposa': 1, 'Conjunto': 2}
+    ordered_cards_by_owner: dict[str, list[dict]] = {}
+    for owner_name in sorted(
+        cards_by_owner.keys(), key=lambda n: (owner_order.get(n, 9), n)
+    ):
+        ordered_list = sorted(
+            cards_by_owner[owner_name],
+            key=lambda c: (
+                -c['current']['open_amount'],
+                -c['future_total'],
+                c['item'].name.lower(),
+            ),
+        )
+        ordered_cards_by_owner[owner_name] = ordered_list
+    cards_by_owner = ordered_cards_by_owner
+
+    limit_by_owner_name = {
+        grp['owner_name']: grp for grp in limits_summary.get('by_owner', [])
+    }
+    owner_param_map = {'Eu': 'self', 'Esposa': 'spouse', 'Conjunto': 'shared'}
+    owner_title_map = {
+        'Eu': 'Meus cartões',
+        'Esposa': 'Cartões da Esposa',
+        'Conjunto': 'Cartões da Casa',
+    }
+    owner_abbr_map = {'Eu': 'EU', 'Esposa': 'ES', 'Conjunto': 'CA'}
+    owner_card_vaults = []
+    for owner_name, card_list in cards_by_owner.items():
+        owner_card_vaults.append(
+            {
+                'owner_name': owner_name,
+                'owner_param': owner_param_map.get(owner_name, 'all'),
+                'title': owner_title_map.get(owner_name, f'Cartões de {owner_name}'),
+                'abbr': owner_abbr_map.get(owner_name, owner_name[:2].upper()),
+                'cards': card_list,
+                'open_total': quantize_money(
+                    sum((c['current']['open_amount'] for c in card_list), ZERO)
+                ),
+                'future_total': quantize_money(
+                    sum((c['future_total'] for c in card_list), ZERO)
+                ),
+                'limit': limit_by_owner_name.get(owner_name),
+                'has_auto': any(c['is_auto'] for c in card_list),
+                'is_wide': len(card_list) >= 3,
+            }
+        )
+
     other_debts = []
     other_debts_monthly = ZERO
     for item in items:
@@ -1322,17 +1369,29 @@ def build_cards_and_debts(
             }
         )
 
+    cards_count = sum(len(v) for v in cards_by_owner.values())
+    if cards_current_total > ZERO:
+        cards_paid_pct = int(
+            (cards_current_paid_total / cards_current_total * 100).quantize(
+                Decimal('1'), rounding=ROUND_HALF_UP
+            )
+        )
+    else:
+        cards_paid_pct = 100 if cards_count > 0 else 0
+
     return {
         'month': target,
         'month_key': f'{target:%Y-%m}',
         'month_label': format_month_label(target),
         'owner_filter': owner_param or 'all',
         'cards_by_owner': cards_by_owner,
+        'owner_card_vaults': owner_card_vaults,
         'cards_current_total': cards_current_total,
         'cards_current_open_total': cards_current_open_total,
         'cards_current_paid_total': cards_current_paid_total,
+        'cards_paid_pct': cards_paid_pct,
         'cards_future_total': cards_future_total,
-        'cards_count': sum(len(v) for v in cards_by_owner.values()),
+        'cards_count': cards_count,
         'limits_summary': limits_summary,
         'other_debts': other_debts,
         'other_debts_monthly': other_debts_monthly,
