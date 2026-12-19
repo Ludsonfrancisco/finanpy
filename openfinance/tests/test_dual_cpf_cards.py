@@ -1780,3 +1780,195 @@ class PluggyCardMonthlyScheduleAndRecoveryTests(TestCase):
             self.assertEqual(tx_resp.json()['status'], 'synced')
             plan_item.refresh_from_db()
             self.assertEqual(plan_item.available_credit_limit, Decimal('2350.00'))
+
+    def test_sync_adopts_unlinked_manual_card_and_preserves_custom_name(self):
+        spouse_owner = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SPOUSE
+        )
+        manual_card = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=spouse_owner,
+            name='Cartão Ericka Nubank',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=10,
+            default_amount=Decimal('500.00'),
+            start_month=datetime.date(2026, 9, 1),
+        )
+        paid_time = timezone.now()
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=manual_card,
+            month=datetime.date(2026, 12, 1),
+            amount=Decimal('1900.00'),
+            is_paid=True,
+            paid_at=paid_time,
+        )
+
+        client = FakeCardClient(
+            accounts=[
+                checking_account('nu-spouse-chk', name='Nu Pagamentos S.A.'),
+                card_account(
+                    'nu-spouse-card',
+                    name='gold',
+                    balance=1200.00,
+                    balance_due_date='2027-01-10T00:00:00.000Z',
+                    credit_limit=8000.00,
+                    available_credit_limit=6800.00,
+                ),
+            ],
+            bills_by_account={
+                'nu-spouse-card': [
+                    {
+                        'id': 'nu-spouse-dec',
+                        'dueDate': '2026-12-10T00:00:00.000Z',
+                        'totalAmount': 1900.00,
+                        'payments': [],
+                    }
+                ]
+            },
+        )
+
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=client,
+            item_id='spouse-nu-adopt-1',
+            owner_profile=PluggyItem.PROFILE_SPOUSE,
+            reference_month=datetime.date(2026, 12, 19),
+        )
+        # Second sync must also keep the custom name intact
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=client,
+            item_id='spouse-nu-adopt-1',
+            owner_profile=PluggyItem.PROFILE_SPOUSE,
+            reference_month=datetime.date(2026, 12, 19),
+        )
+
+        self.assertEqual(
+            MonthlyPlanItem.objects.filter(
+                household=self.household,
+                financial_owner=spouse_owner,
+                debt_type=MonthlyPlanItem.CARD,
+            ).count(),
+            1,
+        )
+        manual_card.refresh_from_db()
+        self.assertIsNotNone(manual_card.pluggy_account_link_id)
+        self.assertEqual(manual_card.name, 'Cartão Ericka Nubank')
+        self.assertEqual(manual_card.default_amount, Decimal('0.00'))
+        self.assertEqual(manual_card.credit_limit, Decimal('8000.00'))
+        self.assertEqual(manual_card.available_credit_limit, Decimal('6800.00'))
+        dec_entry = MonthlyEntry.objects.get(
+            household=self.household,
+            item=manual_card,
+            month=datetime.date(2026, 12, 1),
+        )
+        self.assertTrue(dec_entry.is_paid)
+
+    def test_sync_does_not_adopt_ambiguous_or_other_owner_or_household_cards(self):
+        spouse_owner = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SPOUSE
+        )
+        self_owner = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SELF
+        )
+        # Two unlinked Nubank cards for spouse -> ambiguous, adopt neither
+        MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=spouse_owner,
+            name='Cartão Ericka Nubank 1',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=10,
+            default_amount=Decimal('100.00'),
+            start_month=datetime.date(2026, 9, 1),
+        )
+        MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=spouse_owner,
+            name='Cartão Ericka Nubank 2',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=10,
+            default_amount=Decimal('200.00'),
+            start_month=datetime.date(2026, 9, 1),
+        )
+        # Single unlinked Inter card for SELF -> must NOT be adopted by SPOUSE sync
+        self_inter = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=self_owner,
+            name='Cartão Meu Inter',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=12,
+            default_amount=Decimal('300.00'),
+            start_month=datetime.date(2026, 9, 1),
+        )
+        # Single unlinked Inter card in OTHER household -> must NOT be adopted
+        other_user = User.objects.create_user(
+            email='other-adopt@example.com', password='strong-password-123'
+        )
+        other_household = ensure_household_for_user(other_user)
+        other_spouse = FinancialOwner.objects.get(
+            household=other_household, type=FinancialOwner.SPOUSE
+        )
+        other_inter = MonthlyPlanItem.objects.create(
+            household=other_household,
+            created_by=other_user,
+            financial_owner=other_spouse,
+            name='Cartão Outro Inter',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=10,
+            default_amount=Decimal('400.00'),
+            start_month=datetime.date(2026, 9, 1),
+        )
+
+        nu_client = FakeCardClient(
+            accounts=[
+                checking_account('nu-amb-chk', name='Nu Pagamentos S.A.'),
+                card_account('nu-amb-card', name='gold', balance=150.00),
+            ]
+        )
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=nu_client,
+            item_id='spouse-nu-ambig',
+            owner_profile=PluggyItem.PROFILE_SPOUSE,
+            reference_month=datetime.date(2026, 12, 19),
+        )
+        self.assertEqual(
+            MonthlyPlanItem.objects.filter(
+                household=self.household,
+                financial_owner=spouse_owner,
+                debt_type=MonthlyPlanItem.CARD,
+            ).count(),
+            3,
+        )
+
+        inter_client = FakeCardClient(
+            accounts=[
+                checking_account('inter-iso-chk', name='BANCO INTER'),
+                card_account('inter-iso-card', name='GOLD', balance=250.00),
+            ]
+        )
+        sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=inter_client,
+            item_id='spouse-inter-iso',
+            owner_profile=PluggyItem.PROFILE_SPOUSE,
+            reference_month=datetime.date(2026, 12, 19),
+        )
+        self_inter.refresh_from_db()
+        other_inter.refresh_from_db()
+        self.assertIsNone(self_inter.pluggy_account_link_id)
+        self.assertIsNone(other_inter.pluggy_account_link_id)

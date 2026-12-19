@@ -227,6 +227,7 @@ def _write_item_cards_to_planner(
             target_month=target_month,
             credit_limit=credit_limit,
             available_credit_limit=available_credit_limit,
+            bank_label=bank_label,
         )
 
         payment_amounts = _collect_bill_payment_amounts(bills)
@@ -459,6 +460,41 @@ def sync_household_cards(
     }
 
 
+def _bank_token(text: str) -> str | None:
+    lowered = (text or '').strip().lower()
+    if not lowered:
+        return None
+    for needle, label in KNOWN_BANKS:
+        if needle in lowered:
+            return label
+    return None
+
+
+def _match_unlinked_manual_card(
+    *,
+    household,
+    financial_owner,
+    bank_label,
+    card_name,
+):
+    """Adopt an unlinked manual card only when the bank match is unambiguous."""
+    target_bank = _bank_token(bank_label or '') or _bank_token(card_name or '')
+    if not target_bank:
+        return None
+
+    candidates = MonthlyPlanItem.objects.filter(
+        household=household,
+        financial_owner=financial_owner,
+        debt_type=MonthlyPlanItem.CARD,
+        pluggy_account_link__isnull=True,
+        is_active=True,
+    )
+    matches = [item for item in candidates if _bank_token(item.name) == target_bank]
+    if len(matches) == 1:
+        return matches[0]
+    return None
+
+
 def _upsert_card_plan_item(
     *,
     household,
@@ -470,11 +506,19 @@ def _upsert_card_plan_item(
     target_month,
     credit_limit=None,
     available_credit_limit=None,
+    bank_label=None,
 ):
     plan_item = MonthlyPlanItem.objects.filter(
         household=household,
         pluggy_account_link=link,
     ).first()
+    if plan_item is None:
+        plan_item = _match_unlinked_manual_card(
+            household=household,
+            financial_owner=link.account.financial_owner,
+            bank_label=bank_label,
+            card_name=name,
+        )
     now = timezone.now()
     has_limit_payload = (
         credit_limit is not None or available_credit_limit is not None
@@ -499,7 +543,9 @@ def _upsert_card_plan_item(
         )
     else:
         plan_item.financial_owner = link.account.financial_owner
-        plan_item.name = name
+        plan_item.pluggy_account_link = link
+        if not (plan_item.name or '').strip():
+            plan_item.name = name
         plan_item.direction = MonthlyPlanItem.EXPENSE
         plan_item.debt_type = MonthlyPlanItem.CARD
         plan_item.default_amount = Decimal('0.00')
