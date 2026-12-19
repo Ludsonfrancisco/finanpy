@@ -14,8 +14,11 @@
       {% endfor %}
     </nav>
   </div>
-  <div class="p-context-right">
+  <div class="p-context-right" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
     <a href="{% url 'planner:cards' %}?mes={{ month_key }}" class="p-btn-ghost">Resumo dos cartões</a>
+    {% if card_items %}
+      <button type="button" class="p-btn-primary" data-open-modal="new-recurring-modal">+ Novo previsto</button>
+    {% endif %}
   </div>
 </section>
 
@@ -73,7 +76,7 @@
   </div>
 </section>
 
-<section class="p-mid-split">
+<section class="p-faturas-split">
   <div class="p-panel">
     <div class="p-phead">
       <div>
@@ -87,10 +90,10 @@
 
     {% if charges %}
       <div class="p-table-wrap">
-        <table class="p-table">
+        <table class="p-table p-table-compact">
           <thead>
             <tr>
-              <th style="width:94px;">Data</th>
+              <th style="width:62px;">Data</th>
               <th>Estabelecimento / Descrição</th>
               <th>Cartão</th>
               <th>Status</th>
@@ -99,8 +102,8 @@
           </thead>
           <tbody>
             {% for ch in charges %}
-              <tr>
-                <td class="num" style="color:var(--p-ink-muted);">{{ ch.transaction_date|date:"d/m/Y" }}</td>
+              <tr{% if forloop.counter > 12 %} data-extra-charge hidden{% endif %}>
+                <td class="num" style="color:var(--p-ink-muted);" title="{{ ch.transaction_date|date:'d/m/Y' }}">{{ ch.transaction_date|date:"d/m" }}</td>
                 <td>
                   <strong>{{ ch.description }}</strong>
                   <div style="font-size:11.5px; color:var(--p-ink-muted);">
@@ -131,6 +134,15 @@
           </tbody>
         </table>
       </div>
+      {% if charges_count > 12 %}
+        <div class="p-table-more" id="charges-more-bar">
+          <span>Mostrando <strong id="charges-shown-count">12</strong> de {{ charges_count }} despesas</span>
+          <div style="display:flex; align-items:center; gap:12px;">
+            <button type="button" class="p-btn-ghost" id="charges-show-more">Mostrar mais</button>
+            <button type="button" class="p-link-muted p-link-btn" id="charges-show-all">Ver todas ({{ charges_count }})</button>
+          </div>
+        </div>
+      {% endif %}
     {% else %}
       <div class="chart-empty">
         Nenhuma despesa encontrada para este filtro em {{ month_label|lower }}.
@@ -138,93 +150,57 @@
     {% endif %}
   </div>
 
-  <div class="p-panel">
-    <div class="p-phead">
-      <div>
-        <h2 class="p-ptitle">Categorias no mês</h2>
-        <p class="p-psub">Inclui compras reais e previstas de {{ month_label|lower }}</p>
+  <aside class="p-faturas-aside">
+    <section class="p-panel" id="novo-previsto">
+      <div class="p-phead">
+        <div>
+          <h2 class="p-ptitle">Assinaturas e previstos ({{ recurring_rules|length }})</h2>
+          <p class="p-psub">Entram na projeção e conciliam sozinhas</p>
+        </div>
+        {% if card_items %}
+          <button type="button" class="p-btn-ghost" data-open-modal="new-recurring-modal">+ Adicionar</button>
+        {% endif %}
       </div>
-    </div>
-    {% if top_categories %}
-      <div style="display:flex; flex-direction:column; gap:10px;">
-        {% for cat in top_categories %}
-          <div>
-            <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">
-              <span><strong>{{ cat.name }}</strong> <span style="color:var(--p-ink-muted);">({{ cat.pct }}%)</span></span>
-              <span class="num"><strong>R$ {{ cat.amount|brl }}</strong></span>
-            </div>
-            <div class="p-bar-thin" style="margin-top:0;"><i style="width:{{ cat.bar_pct }}%;"></i></div>
-          </div>
-        {% endfor %}
-      </div>
-    {% else %}
-      <p style="font-size:12.5px; color:var(--p-ink-muted);">Sem compras lançadas neste mês.</p>
-    {% endif %}
-  </div>
-</section>
 
-<section class="p-panel" id="novo-previsto">
-  <div class="p-phead">
-    <div>
-      <h2 class="p-ptitle">Assinaturas e compras previstas no cartão</h2>
-      <p class="p-psub">Cadastre assinaturas recorrentes (ex.: ChatGPT) ou compras futuras parceladas (ex.: 10x a partir de Fev). Tudo entra na projeção e sai sozinho quando debitar no banco.</p>
-    </div>
-  </div>
-
-  {% if recurring_rules %}
-    <div class="p-table-wrap">
-      <table class="p-table">
-        <thead>
-          <tr>
-            <th>Descrição</th>
-            <th>Cartão</th>
-            <th>Texto de reconhecimento</th>
-            <th style="width:82px;">Dia</th>
-            <th>Situação em {{ month_label|lower }}</th>
-            <th style="text-align:right;">Valor previsto</th>
-            <th style="width:210px; text-align:right;">Ações</th>
-          </tr>
-        </thead>
-        <tbody>
+      {% if recurring_rules %}
+        <div class="p-rec-list">
           {% for row in recurring_rules %}
-            <tr>
-              <td>
-                <strong>{{ row.rule.name }}</strong>
-                {% if row.rule.total_installments %}
-                  <span class="p-stmt-proj" style="margin-left:6px;">{{ row.rule.total_installments }}x</span>
-                  {% if row.rule.start_month %}
-                    <span style="font-size:11px; color:var(--p-ink-muted); margin-left:4px;">Início {{ row.rule.start_month|date:"m/Y" }}</span>
+            <div class="p-rec-row{% if row.month_status == 'paused' %} is-paused{% endif %}"{% if forloop.counter > 6 %} data-extra-rule hidden{% endif %}>
+              <div class="p-rec-row-top">
+                <div style="min-width:0;">
+                  <strong>{{ row.rule.name }}</strong>
+                  {% if row.rule.total_installments %}
+                    <span class="p-stmt-proj" style="margin-left:5px;">{{ row.rule.total_installments }}x</span>
                   {% endif %}
-                {% endif %}
-                {% if row.rule.auto_detected %}
-                  <span class="p-kind p-kind-fixed" style="margin-left:6px;">Auto</span>
-                {% else %}
-                  <span class="p-kind p-kind-auto_percent" style="margin-left:6px;">Manual</span>
-                {% endif %}
-              </td>
-              <td style="color:var(--p-ink-muted);">{{ row.rule.item.name }}</td>
-              <td><code style="font-size:11.5px; color:var(--p-ink-muted);">{{ row.rule.match_pattern }}</code></td>
-              <td class="num">Dia {{ row.rule.expected_day|stringformat:"02d" }}</td>
-              <td>
-                {% if row.month_status == 'posted' %}
-                  <span class="p-status-paid">{{ row.month_status_label }}</span>
-                {% elif row.month_status == 'paused' or row.month_status == 'scheduled' or row.month_status == 'finished' %}
-                  <span style="color:var(--p-ink-muted); font-size:12px;">{{ row.month_status_label }}</span>
-                {% elif row.month_status == 'paid' %}
-                  <span class="p-status-paid">{{ row.month_status_label }}</span>
-                {% else %}
-                  <span class="p-stmt-rec">{{ row.month_status_label }}</span>
-                {% endif %}
-              </td>
-              <td style="text-align:right;" class="num">
-                <strong>R$ {{ row.rule.expected_amount|brl }}</strong>
-                {% if row.rule.currency_code == 'USD' and row.rule.foreign_amount %}
-                  <div style="font-size:11px; color:var(--p-ink-muted);">
-                    US$ {{ row.rule.foreign_amount|brl }} &times; R$ 6,00
-                  </div>
-                {% endif %}
-              </td>
-              <td style="text-align:right;">
+                  {% if row.rule.auto_detected %}
+                    <span class="p-kind p-kind-fixed" style="margin-left:4px;">Auto</span>
+                  {% else %}
+                    <span class="p-kind p-kind-auto_percent" style="margin-left:4px;">Manual</span>
+                  {% endif %}
+                </div>
+                <div class="num" style="text-align:right; white-space:nowrap;">
+                  <strong>R$ {{ row.rule.expected_amount|brl }}</strong>
+                  {% if row.rule.currency_code == 'USD' and row.rule.foreign_amount %}
+                    <div style="font-size:10.5px; color:var(--p-ink-muted);">US$ {{ row.rule.foreign_amount|brl }} &times; 6</div>
+                  {% endif %}
+                </div>
+              </div>
+              <div class="p-rec-row-meta">
+                <div style="font-size:11.5px; color:var(--p-ink-muted); display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <span>{{ row.rule.item.name }} · Dia {{ row.rule.expected_day|stringformat:"02d" }}</span>
+                  {% if row.rule.start_month and row.rule.total_installments %}
+                    <span>· Início {{ row.rule.start_month|date:"m/Y" }}</span>
+                  {% endif %}
+                  {% if row.month_status == 'posted' %}
+                    <span class="p-status-paid">{{ row.month_status_label }}</span>
+                  {% elif row.month_status == 'paused' or row.month_status == 'scheduled' or row.month_status == 'finished' %}
+                    <span>{{ row.month_status_label }}</span>
+                  {% elif row.month_status == 'paid' %}
+                    <span class="p-status-paid">{{ row.month_status_label }}</span>
+                  {% else %}
+                    <span class="p-stmt-rec">{{ row.month_status_label }}</span>
+                  {% endif %}
+                </div>
                 <div class="p-rec-actions">
                   <a href="{% url 'planner:card_recurring_edit' rule_id=row.rule.pk %}?mes={{ month_key }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}" class="p-link-muted">Editar</a>
                   <form method="post" action="{% url 'planner:card_recurring_toggle' rule_id=row.rule.pk %}" style="display:inline;">
@@ -242,192 +218,353 @@
                     <button type="submit" class="p-link-danger p-link-btn">Excluir</button>
                   </form>
                 </div>
-              </td>
-            </tr>
+              </div>
+            </div>
           {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  {% else %}
-    <p style="font-size:12.5px; color:var(--p-ink-muted);">
-      Nenhuma assinatura recorrente cadastrada ainda. Sincronize seus cartões ou adicione abaixo (ex.: ChatGPT).
-    </p>
-  {% endif %}
+        </div>
+        {% if recurring_rules|length > 6 %}
+          <div style="margin-top:10px; text-align:center;">
+            <button type="button" class="p-link-muted p-link-btn" id="rules-toggle-more">Ver todas ({{ recurring_rules|length }})</button>
+          </div>
+        {% endif %}
+      {% else %}
+        <p style="font-size:12.5px; color:var(--p-ink-muted); margin-bottom:10px;">
+          Nenhuma assinatura ou compra prevista cadastrada ainda.
+        </p>
+        {% if card_items %}
+          <button type="button" class="p-btn-ghost" data-open-modal="new-recurring-modal">+ Adicionar previsto</button>
+        {% endif %}
+      {% endif %}
+    </section>
 
-  {% if card_items %}
-    <form method="post" action="{% url 'planner:card_recurring_create' %}" class="p-rec-form-grid" id="rec-create-form">
-      {% csrf_token %}
-      <input type="hidden" name="mes" value="{{ month_key }}">
-      <div class="p-field" style="margin-bottom:0;">
-        <label for="rec-card">Cartão</label>
-        <select id="rec-card" name="item_id" required>
-          {% for card in card_items %}
-            <option value="{{ card.pk }}"
-                    data-closing-day="{{ card.closing_day|default:'' }}"
-                    data-due-day="{{ card.due_day|default:'' }}"
-                    {% if selected_card_id == card.pk %}selected{% endif %}>{{ card.name }}</option>
+    <section class="p-panel">
+      <div class="p-phead">
+        <div>
+          <h2 class="p-ptitle">Categorias no mês</h2>
+          <p class="p-psub">Top 5 em {{ month_label|lower }}</p>
+        </div>
+        {% if extra_categories %}
+          <button type="button" class="p-link-muted p-link-btn" id="cats-toggle-all">Ver todas (+{{ extra_categories|length }})</button>
+        {% endif %}
+      </div>
+      {% if top_categories %}
+        <div class="p-cat-list">
+          {% for cat in top_categories %}
+            <div>
+              <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">
+                <span><strong>{{ cat.name }}</strong> <span style="color:var(--p-ink-muted);">({{ cat.pct }}%)</span></span>
+                <span class="num"><strong>R$ {{ cat.amount|brl }}</strong></span>
+              </div>
+              <div class="p-bar-thin" style="margin-top:0;"><i style="width:{{ cat.bar_pct }}%;"></i></div>
+            </div>
           {% endfor %}
-        </select>
-      </div>
-      <div class="p-field" style="margin-bottom:0;">
-        <label for="rec-name">Descrição</label>
-        <input type="text" id="rec-name" name="name" required maxlength="120" placeholder="Ex.: ChatGPT Plus ou Compra prevista">
-      </div>
-      <div class="p-field" style="margin-bottom:0;">
-        <label for="rec-currency">Moeda</label>
-        <select id="rec-currency" name="currency_code">
-          <option value="BRL">BRL (R$)</option>
-          <option value="USD">USD (&times; R$ 6,00)</option>
-        </select>
-      </div>
-      <div class="p-field" style="margin-bottom:0;">
-        <label for="rec-amount">Valor</label>
-        <input type="text" id="rec-amount" name="expected_amount" required inputmode="decimal" placeholder="240,00">
-      </div>
-      <div class="p-field" style="margin-bottom:0;">
-        <label for="rec-amount-mode">Tipo do valor</label>
-        <select id="rec-amount-mode" name="amount_mode">
-          <option value="installment">Por parcela / mês</option>
-          <option value="total">Total (divide nas parcelas)</option>
-        </select>
-      </div>
-      <div class="p-field" style="margin-bottom:0;">
-        <label for="rec-installments">Parcelas (opcional)</label>
-        <input type="number" id="rec-installments" name="total_installments" min="1" max="60" placeholder="Contínua">
-      </div>
-      <div class="p-field" style="margin-bottom:0;">
-        <label for="rec-purchase-date">Data da compra (opcional)</label>
-        <input type="date" id="rec-purchase-date" name="purchase_date">
-      </div>
-      <div class="p-field" style="margin-bottom:0;">
-        <label for="rec-start-month">1ª fatura (automático)</label>
-        <input type="month" id="rec-start-month" name="start_month">
-      </div>
-      <div class="p-field" style="margin-bottom:0;">
-        <label for="rec-day">Dia na fatura</label>
-        <input type="number" id="rec-day" name="expected_day" min="1" max="31" placeholder="Auto">
-      </div>
-      <div class="p-field" style="margin-bottom:0;">
-        <label for="rec-pattern">Texto na fatura (opcional)</label>
-        <input type="text" id="rec-pattern" name="match_pattern" maxlength="120" placeholder="Ex.: openai chatgpt">
-      </div>
-      <div style="display:flex; align-items:flex-end;">
-        <button type="submit" class="p-btn-primary" style="width:100%; justify-content:center;">Adicionar previsto</button>
-      </div>
-    </form>
-    <div id="rec-calc-preview" class="p-rec-preview num" hidden></div>
-    <script>
-      (function () {
-        var cardSel = document.getElementById('rec-card');
-        var curSel = document.getElementById('rec-currency');
-        var amtInp = document.getElementById('rec-amount');
-        var modeSel = document.getElementById('rec-amount-mode');
-        var instInp = document.getElementById('rec-installments');
-        var dateInp = document.getElementById('rec-purchase-date');
-        var startInp = document.getElementById('rec-start-month');
-        var preview = document.getElementById('rec-calc-preview');
-        if (!cardSel || !preview) return;
 
-        var startTouched = false;
-        var MONTHS_PT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
-        if (startInp) {
-          startInp.addEventListener('input', function () {
-            startTouched = Boolean(startInp.value);
-          });
-        }
-
-        function parseMoney(raw) {
-          var s = String(raw || '').trim().replace(/R\$/g, '').replace(/\s+/g, '');
-          if (!s) return NaN;
-          if (s.indexOf(',') !== -1 && s.indexOf('.') !== -1) {
-            s = s.replace(/\./g, '').replace(',', '.');
-          } else if (s.indexOf(',') !== -1) {
-            s = s.replace(',', '.');
-          }
-          var v = parseFloat(s);
-          return isFinite(v) && v > 0 ? v : NaN;
-        }
-
-        function fmtBrl(n) {
-          return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        }
-
-        function addMonth(y, m, offset) {
-          var total = y * 12 + (m - 1) + offset;
-          return [Math.floor(total / 12), (total % 12) + 1];
-        }
-
-        function firstBill(dateStr, closingDay, dueDay) {
-          var parts = (dateStr || '').split('-');
-          if (parts.length !== 3) return null;
-          var y = parseInt(parts[0], 10);
-          var m = parseInt(parts[1], 10);
-          var d = parseInt(parts[2], 10);
-          if (!y || !m || !d) return null;
-          if (closingDay > 0) {
-            var cm = d > closingDay ? addMonth(y, m, 1) : [y, m];
-            if (dueDay > 0 && dueDay < closingDay) {
-              return addMonth(cm[0], cm[1], 1);
-            }
-            return cm;
-          }
-          if (dueDay > 0 && d > dueDay) {
-            return addMonth(y, m, 1);
-          }
-          return [y, m];
-        }
-
-        function updatePreview() {
-          var opt = cardSel.options[cardSel.selectedIndex];
-          var closingDay = opt ? parseInt(opt.getAttribute('data-closing-day') || '0', 10) : 0;
-          var dueDay = opt ? parseInt(opt.getAttribute('data-due-day') || '0', 10) : 0;
-          var rawAmt = parseMoney(amtInp.value);
-          var inst = parseInt(instInp.value || '0', 10);
-          var hasInst = isFinite(inst) && inst >= 1 && inst <= 60;
-          var isUsd = curSel.value === 'USD';
-          var rate = isUsd ? 6.0 : 1.0;
-          var msgs = [];
-
-          if (!isNaN(rawAmt)) {
-            var per = (modeSel.value === 'total' && hasInst) ? (rawAmt / inst) : rawAmt;
-            var perBrl = Math.round(per * rate * 100) / 100;
-            if (hasInst) {
-              var totalBrl = Math.round(perBrl * inst * 100) / 100;
-              msgs.push(inst + 'x de R$ ' + fmtBrl(perBrl) + ' (total R$ ' + fmtBrl(totalBrl) + ')');
-            } else {
-              msgs.push('R$ ' + fmtBrl(perBrl) + ' / mês (contínua)');
-            }
-          }
-
-          var computedBill = dateInp.value ? firstBill(dateInp.value, closingDay, dueDay) : null;
-          if (computedBill) {
-            var ym = computedBill[0] + '-' + String(computedBill[1]).padStart(2, '0');
-            if (!startTouched && startInp) startInp.value = ym;
-            var label = MONTHS_PT[computedBill[1] - 1] + '/' + String(computedBill[0]).slice(2);
-            var reason = closingDay > 0 ? 'fecha dia ' + String(closingDay).padStart(2, '0') : 'pela data informada';
-            msgs.push('1ª fatura prevista: ' + label + ' (' + reason + ')');
-          } else if (startInp && startInp.value) {
-            var sp = startInp.value.split('-');
-            if (sp.length === 2) {
-              msgs.push('1ª fatura: ' + MONTHS_PT[parseInt(sp[1], 10) - 1] + '/' + sp[0].slice(2));
-            }
-          }
-
-          if (msgs.length) {
-            preview.textContent = msgs.join(' · ');
-            preview.hidden = false;
-          } else {
-            preview.hidden = true;
-          }
-        }
-
-        [cardSel, curSel, amtInp, modeSel, instInp, dateInp, startInp].forEach(function (el) {
-          if (!el) return;
-          el.addEventListener('input', updatePreview);
-          el.addEventListener('change', updatePreview);
-        });
-      })();
-    </script>
-  {% endif %}
+          {% if extra_categories %}
+            <div id="cats-others-row">
+              <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px; color:var(--p-ink-muted);">
+                <span><strong>Outras ({{ extra_categories|length }})</strong> ({{ extra_categories_pct }}%)</span>
+                <span class="num"><strong>R$ {{ extra_categories_total|brl }}</strong></span>
+              </div>
+              <div class="p-bar-thin" style="margin-top:0;"><i style="width:{{ extra_categories_bar_pct }}%; opacity:0.55;"></i></div>
+            </div>
+            <div id="cats-extra-list" class="p-cat-list" hidden>
+              {% for cat in extra_categories %}
+                <div>
+                  <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px;">
+                    <span><strong>{{ cat.name }}</strong> <span style="color:var(--p-ink-muted);">({{ cat.pct }}%)</span></span>
+                    <span class="num"><strong>R$ {{ cat.amount|brl }}</strong></span>
+                  </div>
+                  <div class="p-bar-thin" style="margin-top:0;"><i style="width:{{ cat.bar_pct }}%;"></i></div>
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        </div>
+      {% else %}
+        <p style="font-size:12.5px; color:var(--p-ink-muted);">Sem compras lançadas neste mês.</p>
+      {% endif %}
+    </section>
+  </aside>
 </section>
+
+{% if card_items %}
+  <div id="new-recurring-modal" class="p-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="new-recurring-title">
+    <div class="p-modal p-modal-wide">
+      <div class="p-modal-head">
+        <h2 id="new-recurring-title" class="p-modal-title">Nova assinatura ou compra prevista</h2>
+        <button type="button" class="p-modal-close" data-close-modal aria-label="Fechar">&times;</button>
+      </div>
+      <form method="post" action="{% url 'planner:card_recurring_create' %}" id="rec-create-form">
+        {% csrf_token %}
+        <input type="hidden" name="mes" value="{{ month_key }}">
+
+        <div class="p-form-grid">
+          <div class="p-field">
+            <label for="rec-card">Cartão</label>
+            <select id="rec-card" name="item_id" required>
+              {% for card in card_items %}
+                <option value="{{ card.pk }}"
+                        data-closing-day="{{ card.closing_day|default:'' }}"
+                        data-due-day="{{ card.due_day|default:'' }}"
+                        {% if selected_card_id == card.pk %}selected{% endif %}>{{ card.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="p-field">
+            <label for="rec-name">Descrição</label>
+            <input type="text" id="rec-name" name="name" required maxlength="120" placeholder="Ex.: ChatGPT Plus ou Compra prevista">
+          </div>
+        </div>
+
+        <div class="p-form-grid">
+          <div class="p-field">
+            <label for="rec-currency">Moeda</label>
+            <select id="rec-currency" name="currency_code">
+              <option value="BRL">BRL (R$)</option>
+              <option value="USD">USD (&times; R$ 6,00)</option>
+            </select>
+          </div>
+          <div class="p-field">
+            <label for="rec-amount">Valor</label>
+            <input type="text" id="rec-amount" name="expected_amount" required inputmode="decimal" placeholder="240,00">
+          </div>
+        </div>
+
+        <div class="p-form-grid">
+          <div class="p-field">
+            <label for="rec-amount-mode">Tipo do valor</label>
+            <select id="rec-amount-mode" name="amount_mode">
+              <option value="installment">Por parcela / mês</option>
+              <option value="total">Total (divide nas parcelas)</option>
+            </select>
+          </div>
+          <div class="p-field">
+            <label for="rec-installments">Parcelas (opcional)</label>
+            <input type="number" id="rec-installments" name="total_installments" min="1" max="60" placeholder="Contínua">
+          </div>
+        </div>
+
+        <div class="p-form-grid">
+          <div class="p-field">
+            <label for="rec-purchase-date">Data da compra (opcional)</label>
+            <input type="date" id="rec-purchase-date" name="purchase_date">
+          </div>
+          <div class="p-field">
+            <label for="rec-start-month">1ª fatura (automático)</label>
+            <input type="month" id="rec-start-month" name="start_month">
+          </div>
+        </div>
+
+        <div class="p-form-grid">
+          <div class="p-field">
+            <label for="rec-day">Dia na fatura</label>
+            <input type="number" id="rec-day" name="expected_day" min="1" max="31" placeholder="Auto">
+          </div>
+          <div class="p-field">
+            <label for="rec-pattern">Texto na fatura (opcional)</label>
+            <input type="text" id="rec-pattern" name="match_pattern" maxlength="120" placeholder="Ex.: openai chatgpt">
+          </div>
+        </div>
+
+        <div id="rec-calc-preview" class="p-rec-preview num" hidden></div>
+
+        <div class="p-modal-foot">
+          <button type="button" class="p-btn-ghost" data-close-modal>Cancelar</button>
+          <button type="submit" class="p-btn-primary">Adicionar previsto</button>
+        </div>
+      </form>
+    </div>
+  </div>
+{% endif %}
+
+<script>
+  (function () {
+    // Progressive reveal for monthly expenses table
+    var extraCharges = Array.prototype.slice.call(document.querySelectorAll('[data-extra-charge]'));
+    var shownCountEl = document.getElementById('charges-shown-count');
+    var showMoreBtn = document.getElementById('charges-show-more');
+    var showAllBtn = document.getElementById('charges-show-all');
+    var moreBar = document.getElementById('charges-more-bar');
+
+    function updateChargesBar() {
+      var remaining = extraCharges.filter(function (row) { return row.hidden; }).length;
+      var shown = 12 + (extraCharges.length - remaining);
+      if (shownCountEl) shownCountEl.textContent = String(shown);
+      if (remaining === 0 && moreBar) {
+        moreBar.hidden = true;
+      } else if (showMoreBtn) {
+        var step = Math.min(20, remaining);
+        showMoreBtn.textContent = 'Mostrar mais (+' + step + ')';
+      }
+    }
+
+    if (showMoreBtn) {
+      showMoreBtn.addEventListener('click', function () {
+        var revealed = 0;
+        extraCharges.forEach(function (row) {
+          if (row.hidden && revealed < 20) {
+            row.hidden = false;
+            revealed += 1;
+          }
+        });
+        updateChargesBar();
+      });
+    }
+    if (showAllBtn) {
+      showAllBtn.addEventListener('click', function () {
+        extraCharges.forEach(function (row) { row.hidden = false; });
+        updateChargesBar();
+      });
+    }
+    if (extraCharges.length) updateChargesBar();
+
+    // Expand/collapse extra recurring rules (> 6)
+    var rulesBtn = document.getElementById('rules-toggle-more');
+    var extraRules = Array.prototype.slice.call(document.querySelectorAll('[data-extra-rule]'));
+    if (rulesBtn && extraRules.length) {
+      var rulesExpanded = false;
+      var totalRules = 6 + extraRules.length;
+      rulesBtn.addEventListener('click', function () {
+        rulesExpanded = !rulesExpanded;
+        extraRules.forEach(function (el) { el.hidden = !rulesExpanded; });
+        rulesBtn.textContent = rulesExpanded ? 'Mostrar menos' : 'Ver todas (' + totalRules + ')';
+      });
+    }
+
+    // Expand/collapse categories beyond Top 5
+    var catsBtn = document.getElementById('cats-toggle-all');
+    var catsOthers = document.getElementById('cats-others-row');
+    var catsExtra = document.getElementById('cats-extra-list');
+    if (catsBtn && catsOthers && catsExtra) {
+      var extraCountLabel = catsBtn.textContent;
+      var catsExpanded = false;
+      catsBtn.addEventListener('click', function () {
+        catsExpanded = !catsExpanded;
+        catsOthers.hidden = catsExpanded;
+        catsExtra.hidden = !catsExpanded;
+        catsBtn.textContent = catsExpanded ? 'Mostrar Top 5' : extraCountLabel;
+      });
+    }
+
+    // Auto-open modal when arriving via #abrir-previsto
+    if (window.location.hash === '#abrir-previsto') {
+      var modalEl = document.getElementById('new-recurring-modal');
+      if (modalEl) {
+        modalEl.classList.add('is-open');
+        var firstInput = modalEl.querySelector('input[name="name"]');
+        if (firstInput) firstInput.focus();
+      }
+    }
+
+    // Live installment & closing-day preview inside creation modal
+    var cardSel = document.getElementById('rec-card');
+    var curSel = document.getElementById('rec-currency');
+    var amtInp = document.getElementById('rec-amount');
+    var modeSel = document.getElementById('rec-amount-mode');
+    var instInp = document.getElementById('rec-installments');
+    var dateInp = document.getElementById('rec-purchase-date');
+    var startInp = document.getElementById('rec-start-month');
+    var preview = document.getElementById('rec-calc-preview');
+    if (!cardSel || !preview) return;
+
+    var startTouched = false;
+    var MONTHS_PT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    if (startInp) {
+      startInp.addEventListener('input', function () {
+        startTouched = Boolean(startInp.value);
+      });
+    }
+
+    function parseMoney(raw) {
+      var s = String(raw || '').trim().replace(/R\$/g, '').replace(/\s+/g, '');
+      if (!s) return NaN;
+      if (s.indexOf(',') !== -1 && s.indexOf('.') !== -1) {
+        s = s.replace(/\./g, '').replace(',', '.');
+      } else if (s.indexOf(',') !== -1) {
+        s = s.replace(',', '.');
+      }
+      var v = parseFloat(s);
+      return isFinite(v) && v > 0 ? v : NaN;
+    }
+
+    function fmtBrl(n) {
+      return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function addMonth(y, m, offset) {
+      var total = y * 12 + (m - 1) + offset;
+      return [Math.floor(total / 12), (total % 12) + 1];
+    }
+
+    function firstBill(dateStr, closingDay, dueDay) {
+      var parts = (dateStr || '').split('-');
+      if (parts.length !== 3) return null;
+      var y = parseInt(parts[0], 10);
+      var m = parseInt(parts[1], 10);
+      var d = parseInt(parts[2], 10);
+      if (!y || !m || !d) return null;
+      if (closingDay > 0) {
+        var cm = d > closingDay ? addMonth(y, m, 1) : [y, m];
+        if (dueDay > 0 && dueDay < closingDay) {
+          return addMonth(cm[0], cm[1], 1);
+        }
+        return cm;
+      }
+      if (dueDay > 0 && d > dueDay) {
+        return addMonth(y, m, 1);
+      }
+      return [y, m];
+    }
+
+    function updatePreview() {
+      var opt = cardSel.options[cardSel.selectedIndex];
+      var closingDay = opt ? parseInt(opt.getAttribute('data-closing-day') || '0', 10) : 0;
+      var dueDay = opt ? parseInt(opt.getAttribute('data-due-day') || '0', 10) : 0;
+      var rawAmt = parseMoney(amtInp.value);
+      var inst = parseInt(instInp.value || '0', 10);
+      var hasInst = isFinite(inst) && inst >= 1 && inst <= 60;
+      var isUsd = curSel.value === 'USD';
+      var rate = isUsd ? 6.0 : 1.0;
+      var msgs = [];
+
+      if (!isNaN(rawAmt)) {
+        var per = (modeSel.value === 'total' && hasInst) ? (rawAmt / inst) : rawAmt;
+        var perBrl = Math.round(per * rate * 100) / 100;
+        if (hasInst) {
+          var totalBrl = Math.round(perBrl * inst * 100) / 100;
+          msgs.push(inst + 'x de R$ ' + fmtBrl(perBrl) + ' (total R$ ' + fmtBrl(totalBrl) + ')');
+        } else {
+          msgs.push('R$ ' + fmtBrl(perBrl) + ' / mês (contínua)');
+        }
+      }
+
+      var computedBill = dateInp.value ? firstBill(dateInp.value, closingDay, dueDay) : null;
+      if (computedBill) {
+        var ym = computedBill[0] + '-' + String(computedBill[1]).padStart(2, '0');
+        if (!startTouched && startInp) startInp.value = ym;
+        var label = MONTHS_PT[computedBill[1] - 1] + '/' + String(computedBill[0]).slice(2);
+        var reason = closingDay > 0 ? 'fecha dia ' + String(closingDay).padStart(2, '0') : 'pela data informada';
+        msgs.push('1ª fatura prevista: ' + label + ' (' + reason + ')');
+      } else if (startInp && startInp.value) {
+        var sp = startInp.value.split('-');
+        if (sp.length === 2) {
+          msgs.push('1ª fatura: ' + MONTHS_PT[parseInt(sp[1], 10) - 1] + '/' + sp[0].slice(2));
+        }
+      }
+
+      if (msgs.length) {
+        preview.textContent = msgs.join(' · ');
+        preview.hidden = false;
+      } else {
+        preview.hidden = true;
+      }
+    }
+
+    [cardSel, curSel, amtInp, modeSel, instInp, dateInp, startInp].forEach(function (el) {
+      if (!el) return;
+      el.addEventListener('input', updatePreview);
+      el.addEventListener('change', updatePreview);
+    });
+  })();
+</script>
 {% endblock %}

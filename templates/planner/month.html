@@ -251,7 +251,7 @@
         {% else %}
           <span class="p-forecast-chip-ok">Previsto pendente: R$ 0,00</span>
         {% endif %}
-        <a href="{% url 'planner:card_expenses' %}?mes={{ month_key }}&tipo=recurring#novo-previsto" class="p-btn-ghost">Adicionar previsto</a>
+        <a href="{% url 'planner:card_expenses' %}?mes={{ month_key }}&tipo=recurring#abrir-previsto" class="p-btn-ghost">Adicionar previsto</a>
         <a href="{% url 'planner:card_expenses' %}?mes={{ month_key }}&tipo=recurring" class="p-btn-ghost">Gerenciar em Faturas</a>
       </div>
     </div>

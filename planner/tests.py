@@ -23,6 +23,7 @@ from planner.models import (
     first_bill_month_for_purchase,
 )
 from planner.services import (
+    build_card_expenses_detail,
     build_cards_and_debts,
     build_month_snapshot,
     build_projection_matrix,
@@ -1785,3 +1786,67 @@ class CardRecurringAndExpensesDetailTest(TestCase):
             0,
         )
         self.assertTrue(CardStatementCharge.objects.filter(pk=real_charge.pk).exists())
+
+    def test_card_expenses_option1_layout_pagination_top5_and_modal(self):
+        categories = [
+            ('Supermercado', Decimal('500.00')),
+            ('Restaurante', Decimal('400.00')),
+            ('Transporte', Decimal('300.00')),
+            ('Saúde', Decimal('250.00')),
+            ('Lazer', Decimal('200.00')),
+            ('Educação', Decimal('150.00')),
+            ('Pets', Decimal('100.00')),
+        ]
+        # 15 charges spread across 7 categories (first 7 with distinct amounts, rest in Supermercado)
+        for idx in range(15):
+            if idx < len(categories):
+                cat_name, amt = categories[idx]
+            else:
+                cat_name, amt = ('Supermercado', Decimal('20.00'))
+            CardStatementCharge.objects.create(
+                household=self.household,
+                item=self.card,
+                external_id=f'opt1-charge-{idx}',
+                bill_month=date(2027, 1, 1),
+                transaction_date=date(2026, 12, 10 + (idx % 15)),
+                description=f'Compra {idx + 1}',
+                category=cat_name,
+                amount=amt,
+            )
+
+        for name, amt in (('ChatGPT Plus', Decimal('105.00')), ('Spotify', Decimal('21.90'))):
+            CardRecurringRule.objects.create(
+                household=self.household,
+                item=self.card,
+                name=name,
+                match_pattern=name.lower(),
+                expected_amount=amt,
+                expected_day=15,
+            )
+
+        detail = build_card_expenses_detail(
+            household=self.household,
+            month=date(2027, 1, 1),
+        )
+        self.assertEqual(len(detail['top_categories']), 5)
+        self.assertEqual(len(detail['extra_categories']), 2)
+        self.assertEqual(detail['extra_categories_total'], Decimal('250.00'))
+        self.assertEqual(detail['recurring_rules_active_count'], 2)
+
+        self.client.force_login(self.user)
+        resp = self.client.get(reverse('planner:card_expenses'), {'mes': '2027-01'})
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode('utf-8')
+        self.assertIn('id="new-recurring-modal"', html)
+        self.assertIn('data-open-modal="new-recurring-modal"', html)
+        self.assertIn('+ Novo previsto', html)
+        self.assertIn('Mostrar mais', html)
+        self.assertIn('Ver todas (15)', html)
+        self.assertEqual(html.count('data-extra-charge hidden'), 3)
+        self.assertIn('Ver todas (+2)', html)
+        self.assertIn('Outras (2)', html)
+        self.assertIn('Assinaturas e previstos', html)
+        self.assertIn('Editar', html)
+        self.assertIn('Pausar', html)
+        self.assertIn('Excluir', html)
+        self.assertNotRegex(html, r'(?i)\b(?:purple|violet)\b')

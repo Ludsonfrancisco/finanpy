@@ -1252,10 +1252,10 @@ def build_card_expenses_detail(
 
     positive_cat_sum = sum(cat_totals.values(), ZERO)
     max_cat = max(cat_totals.values(), default=ZERO)
-    top_categories = []
+    all_categories = []
     for cat_name, cat_amt in sorted(
         cat_totals.items(), key=lambda kv: kv[1], reverse=True
-    )[:6]:
+    ):
         pct = (
             int((cat_amt / positive_cat_sum * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
             if positive_cat_sum > ZERO
@@ -1266,7 +1266,7 @@ def build_card_expenses_detail(
             if max_cat > ZERO
             else 8
         )
-        top_categories.append(
+        all_categories.append(
             {
                 'name': cat_name,
                 'amount': quantize_money(cat_amt),
@@ -1274,6 +1274,25 @@ def build_card_expenses_detail(
                 'bar_pct': bar_pct,
             }
         )
+    top_categories = all_categories[:5]
+    extra_categories = all_categories[5:]
+    extra_categories_total = quantize_money(
+        sum((c['amount'] for c in extra_categories), ZERO)
+    )
+    extra_categories_pct = (
+        int(
+            (extra_categories_total / positive_cat_sum * 100).quantize(
+                Decimal('1'), rounding=ROUND_HALF_UP
+            )
+        )
+        if (positive_cat_sum > ZERO and extra_categories_total > ZERO)
+        else 0
+    )
+    extra_categories_bar_pct = (
+        max(8, int((extra_categories_total / max_cat) * 100))
+        if (max_cat > ZERO and extra_categories_total > ZERO)
+        else 8
+    )
 
     paid_card_ids = set(
         MonthlyEntry.objects.filter(
@@ -1362,7 +1381,14 @@ def build_card_expenses_detail(
         'forecast_total': forecast_total,
         'projected_month_total': projected_month_total,
         'top_categories': top_categories,
+        'extra_categories': extra_categories,
+        'extra_categories_total': extra_categories_total,
+        'extra_categories_pct': extra_categories_pct,
+        'extra_categories_bar_pct': extra_categories_bar_pct,
         'recurring_rules': recurring_rules,
+        'recurring_rules_active_count': sum(
+            1 for r in recurring_rules if r['rule'].is_active and not r['rule'].is_dismissed
+        ),
     }
 
 
