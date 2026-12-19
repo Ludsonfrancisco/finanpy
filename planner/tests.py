@@ -1877,3 +1877,44 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         self.assertIn('data-amount="500.00"', html)
         self.assertIn('Transformar em assinatura prevista', html)
         self.assertNotRegex(html, r'(?i)\b(?:purple|violet)\b')
+
+    def test_month_cockpit_renders_popovers_interactive_chart_and_donut(self):
+        MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=self.owner_self,
+            name='Salário Mensal',
+            direction=MonthlyPlanItem.INCOME,
+            debt_type=MonthlyPlanItem.FIXED,
+            due_day=5,
+            default_amount=Decimal('8000.00'),
+            start_month=date(2026, 9, 1),
+        )
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=self.card,
+            month=date(2027, 1, 1),
+            amount=Decimal('1500.00'),
+            is_paid=False,
+        )
+        self.client.force_login(self.user)
+        resp = self.client.get(reverse('planner:month'), {'mes': '2027-01'})
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode('utf-8')
+        self.assertIn('mx-command', html)
+        self.assertIn('mx-workspace', html)
+        self.assertIn('mx-chart-col', html)
+        self.assertIn('data-debt-key=', html)
+        for pop_id in (
+            'pop-m-surplus',
+            'pop-m-remaining',
+            'pop-m-cards',
+            'pop-m-chart',
+            'pop-m-breakdown',
+            'pop-m-card-list',
+            'pop-m-commitments',
+            'pop-m-incomes',
+        ):
+            self.assertIn(f'id="{pop_id}"', html)
+            self.assertIn(f'data-popover-target="{pop_id}"', html)
+        self.assertNotRegex(html, r'(?i)\b(?:purple|violet)\b')

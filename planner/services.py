@@ -360,6 +360,17 @@ def build_month_snapshot(
         if expenses_total > ZERO
         else 0
     )
+    if income_total > ZERO:
+        expense_of_income_pct = min(
+            100,
+            int((expenses_total / income_total * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)),
+        )
+        surplus_of_income_pct = (
+            max(0, 100 - expense_of_income_pct) if surplus > ZERO else 0
+        )
+    else:
+        expense_of_income_pct = 100 if expenses_total > ZERO else 0
+        surplus_of_income_pct = 0
 
     # Debt-type breakdown for the donut widget (includes pending card forecasts under Cartões)
     totals_by_type: dict[str, Decimal] = {}
@@ -373,7 +384,9 @@ def build_month_snapshot(
 
     breakdown = []
     donut_offset = 0.0
+    donut_offset_lg = 0.0
     circumference = 163.36  # 2 * pi * 26
+    circumference_lg = 263.89  # 2 * pi * 42
     type_palette = {
         MonthlyPlanItem.CARD: ('Cartões', '#B68130'),
         MonthlyPlanItem.INSTALLMENT: ('Parcelas', '#2B6B8E'),
@@ -388,19 +401,27 @@ def build_month_snapshot(
         label, color = type_palette.get(dtype, (dtype, '#6E6A62'))
         pct = float((total / expenses_total) * 100) if expenses_total > ZERO else 0.0
         dash = (pct / 100.0) * circumference
+        dash_lg = (pct / 100.0) * circumference_lg
         breakdown.append(
             {
                 'code': dtype,
                 'label': label,
                 'color': color,
+                'seg_class': f'mx-debt-{dtype}',
                 'total': total,
                 'pct': round(pct),
                 'dash': round(dash, 2),
                 'gap': round(circumference, 2),
                 'offset': round(-donut_offset, 2),
+                'dash_lg': round(dash_lg, 2),
+                'gap_lg': round(circumference_lg, 2),
+                'offset_lg': round(-donut_offset_lg, 2),
+                'dasharray_lg': f'{dash_lg:.2f} {circumference_lg:.2f}',
+                'dashoffset_lg': f'{-donut_offset_lg:.2f}',
             }
         )
         donut_offset += dash
+        donut_offset_lg += dash_lg
 
     top_debt_pct = breakdown[0]['pct'] if breakdown else 0
 
@@ -478,6 +499,7 @@ def build_month_snapshot(
             {
                 'row': r,
                 'abbr': _bank_abbr(r.item.name),
+                'short_name': _short_card_name(r.item.name),
                 'bar_pct': max(bar_pct, 8),
                 'owner_label': r.item.financial_owner.name,
                 'is_auto': r.item.pluggy_account_link_id is not None,
@@ -496,7 +518,14 @@ def build_month_snapshot(
             household_income_total=household_incomes[m],
         )
         m_total = sum((r.amount for r in m_exp if not r.is_paid), ZERO)
-        card_future_series.append({'month': m, 'label': format_month_short(m), 'total': m_total})
+        card_future_series.append(
+            {
+                'month': m,
+                'key': f'{m:%Y-%m}',
+                'label': format_month_short(m),
+                'total': m_total,
+            }
+        )
     max_future_card = max((p['total'] for p in card_future_series), default=ZERO)
     for pt in card_future_series:
         pt['height_pct'] = (
@@ -575,6 +604,8 @@ def build_month_snapshot(
         'paid_count': paid_count,
         'open_count': open_count,
         'paid_pct': paid_pct,
+        'expense_of_income_pct': expense_of_income_pct,
+        'surplus_of_income_pct': surplus_of_income_pct,
         'breakdown': breakdown,
         'top_debt_pct': top_debt_pct,
         'cards_total': cards_total,
