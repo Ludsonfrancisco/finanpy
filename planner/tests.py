@@ -2229,3 +2229,89 @@ class CardRecurringAndExpensesDetailTest(TestCase):
             self.assertIn(f'id="{pop_id}"', conn_html)
             self.assertIn(f'data-popover-target="{pop_id}"', conn_html)
         self.assertNotRegex(conn_html, r'(?i)\b(?:purple|violet)\b')
+
+    def test_wallet_decks_two_column_cockpit_and_month_tiles(self):
+        owner_spouse = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SPOUSE
+        )
+        spouse_card = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=owner_spouse,
+            name='Cartão Ericka Nubank',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=10,
+            default_amount=Decimal('500.00'),
+            start_month=date(2026, 9, 1),
+        )
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='deck-top-charge-1',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 18),
+            description='Supermercado Exemplo',
+            category='Groceries',
+            amount=Decimal('248.95'),
+        )
+        self.card.credit_limit = Decimal('5000.00')
+        self.card.available_credit_limit = Decimal('3000.00')
+        self.card.save(update_fields=['credit_limit', 'available_credit_limit'])
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=self.card,
+            month=date(2027, 1, 1),
+            amount=Decimal('248.95'),
+            is_paid=False,
+        )
+
+        cards_ctx = build_cards_and_debts(
+            household=self.household, month=date(2027, 1, 1)
+        )
+        self.assertEqual(cards_ctx['month_short_label'], 'Jan/27')
+        self.assertTrue(cards_ctx['owner_share_rows'])
+        self.assertTrue(cards_ctx['card_calendar_events'])
+        # Only Eu has limits -> duplicate Eu card omitted when viewing all owners
+        self.assertEqual(
+            [g['owner_param'] for g in cards_ctx['limits_display_owners']], ['spouse']
+        )
+        self.assertEqual(cards_ctx['limits_single_owner_note'], 'Limite de Eu')
+
+        self_cards = cards_ctx['cards_by_owner']['Eu']
+        self.assertTrue(all('skin' in c and 'top_charges' in c for c in self_cards))
+        self.assertEqual(
+            self_cards[0]['top_charges'][0]['description'], 'Supermercado Exemplo'
+        )
+        self.assertTrue(
+            any(c['item'].pk == spouse_card.pk for c in cards_ctx['cards_by_owner']['Esposa'])
+        )
+
+        month_ctx = build_month_snapshot(
+            household=self.household, month=date(2027, 1, 1)
+        )
+        self.assertEqual(month_ctx['month_short_label'], 'Jan/27')
+        deck_owners = [d['owner_name'] for d in month_ctx['month_card_decks']]
+        self.assertEqual(deck_owners, ['Eu', 'Esposa'])
+
+        self.client.force_login(self.user)
+        cards_html = self.client.get(
+            reverse('planner:cards'), {'mes': '2027-01'}
+        ).content.decode('utf-8')
+        for marker in (
+            'cx-workspace',
+            'cx-lux-split',
+            'cx-lux-detail',
+            'Supermercado Exemplo',
+            'Peso por titular',
+            'Agenda dos cartões',
+        ):
+            self.assertIn(marker, cards_html)
+        self.assertNotRegex(cards_html, r'(?i)\b(?:purple|violet)\b')
+
+        month_html = self.client.get(
+            reverse('planner:month'), {'mes': '2027-01'}
+        ).content.decode('utf-8')
+        for marker in ('mx-card-deck', 'mx-debt-grid', 'mx-debt-tile'):
+            self.assertIn(marker, month_html)
+        self.assertNotRegex(month_html, r'(?i)\b(?:purple|violet)\b')

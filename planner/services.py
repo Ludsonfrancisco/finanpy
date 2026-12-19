@@ -272,6 +272,29 @@ def resolve_month_rows(
     return income_rows, regular_expenses, local_income_total
 
 
+def _short_card_name(name: str) -> str:
+    cleaned = (name or '').strip()
+    for prefix in ('Cartão ', 'Cartao ', 'CARTÃO ', 'CARTAO '):
+        if cleaned.startswith(prefix):
+            cleaned = cleaned[len(prefix) :].strip()
+            break
+    return cleaned or name
+
+
+def _card_skin(name: str) -> str:
+    """Return a refined metallic card skin token (zero purple/violet)."""
+    lowered = (name or '').lower()
+    if 'nubank' in lowered:
+        return 'skin-champagne'
+    if 'inter' in lowered:
+        return 'skin-copper'
+    if 'mercado' in lowered:
+        return 'skin-steel'
+    if 'ita' in lowered:
+        return 'skin-brass'
+    return 'skin-obsidian'
+
+
 def build_month_snapshot(
     *,
     household: Household,
@@ -500,6 +523,7 @@ def build_month_snapshot(
                 'row': r,
                 'abbr': _bank_abbr(r.item.name),
                 'short_name': _short_card_name(r.item.name),
+                'skin': _card_skin(r.item.name),
                 'bar_pct': max(bar_pct, 8),
                 'owner_label': r.item.financial_owner.name,
                 'is_auto': r.item.pluggy_account_link_id is not None,
@@ -588,10 +612,47 @@ def build_month_snapshot(
         entries=entries,
     )
 
+    month_short_label = f'{format_month_short(target)}/{str(target.year)[2:]}'
+
+    # Group open cards into interactive decks separated by owner (Eu -> Esposa -> Conjunto)
+    deck_owner_order = {'Eu': 0, 'Esposa': 1, 'Conjunto': 2}
+    deck_owner_param = {'Eu': 'self', 'Esposa': 'spouse', 'Conjunto': 'shared'}
+    deck_owner_abbr = {'Eu': 'EU', 'Esposa': 'ES', 'Conjunto': 'CA'}
+    deck_groups: dict[str, list[dict]] = {}
+    for oc in open_cards:
+        item = oc['row'].item
+        o_name = oc['owner_label']
+        enriched = dict(oc)
+        enriched['limit'] = card_limits['by_item'].get(item.pk)
+        enriched['open_amount'] = oc['row'].amount
+        enriched['due_day'] = item.due_day
+        enriched['closing_day'] = item.closing_day
+        enriched['best_purchase_day'] = item.best_purchase_day
+        deck_groups.setdefault(o_name, []).append(enriched)
+
+    month_card_decks = []
+    for o_name in sorted(
+        deck_groups.keys(), key=lambda n: (deck_owner_order.get(n, 9), n)
+    ):
+        cards_in_deck = deck_groups[o_name]
+        month_card_decks.append(
+            {
+                'owner_name': o_name,
+                'owner_param': deck_owner_param.get(o_name, 'all'),
+                'abbr': deck_owner_abbr.get(o_name, o_name[:2].upper()),
+                'cards': cards_in_deck,
+                'cards_count': len(cards_in_deck),
+                'open_total': quantize_money(
+                    sum((c['open_amount'] for c in cards_in_deck), ZERO)
+                ),
+            }
+        )
+
     return {
         'month': target,
         'month_key': f'{target:%Y-%m}',
         'month_label': format_month_label(target),
+        'month_short_label': month_short_label,
         'month_pills': month_pills,
         'owner_filter': owner_param or 'all',
         'income_rows': income_rows,
@@ -615,6 +676,7 @@ def build_month_snapshot(
         'cards_open_with_forecast_total': cards_open_with_forecast_total,
         'cards_count': len(card_items),
         'open_cards': open_cards,
+        'month_card_decks': month_card_decks,
         'card_recurring_forecasts': card_recurring_forecasts,
         'card_recurring_forecast_total': card_recurring_forecast_total,
         'card_recurring_forecast_count': card_recurring_forecast_count,
@@ -1215,6 +1277,38 @@ def build_cards_and_debts(
         if card_item_ids
         else {}
     )
+    top_charges_by_item: dict[int, list[dict]] = {}
+    if card_item_ids:
+        pos_charges = (
+            CardStatementCharge.objects.filter(
+                household=household,
+                item_id__in=card_item_ids,
+                bill_month=target,
+                amount__gt=ZERO,
+            )
+            .order_by('-amount', '-transaction_date')
+            .only(
+                'item_id',
+                'description',
+                'amount',
+                'transaction_date',
+                'installment_number',
+                'total_installments',
+                'is_projected',
+            )
+        )
+        for ch in pos_charges:
+            bucket = top_charges_by_item.setdefault(ch.item_id, [])
+            if len(bucket) < 3:
+                bucket.append(
+                    {
+                        'description': ch.description,
+                        'amount': quantize_money(ch.amount),
+                        'date_label': f'{ch.transaction_date:%d/%m}',
+                        'installment_short': ch.installment_short,
+                        'is_projected': ch.is_projected,
+                    }
+                )
 
     cards_by_owner: dict[str, list[dict]] = {}
     cards_current_total = ZERO
@@ -1272,8 +1366,12 @@ def build_cards_and_debts(
             {
                 'item': item,
                 'abbr': _bank_abbr(item.name),
+                'short_name': _short_card_name(item.name),
+                'skin': _card_skin(item.name),
                 'current': series[0],
                 'series': series[:5],
+                'future_nonzero': [s for s in series[1:] if s['open_amount'] > ZERO][:3],
+                'top_charges': top_charges_by_item.get(item.pk, []),
                 'future_total': sum((s['amount'] for s in series[1:]), ZERO),
                 'is_auto': item.pluggy_account_link_id is not None,
                 'charges_count': charges_count_by_item.get(item.pk, 0),
@@ -1379,13 +1477,95 @@ def build_cards_and_debts(
     else:
         cards_paid_pct = 100 if cards_count > 0 else 0
 
+    month_short_label = f'{format_month_short(target)}/{str(target.year)[2:]}'
+    owners_with_limit = [g for g in limits_summary['by_owner'] if g['has_limit']]
+    limits_single_owner_note = ''
+    if (
+        owner_param in (None, '', 'all')
+        and len(owners_with_limit) == 1
+        and owners_with_limit[0]['credit_limit']
+        == limits_summary['total']['credit_limit']
+        and owners_with_limit[0]['free_after_forecast']
+        == limits_summary['total']['free_after_forecast']
+    ):
+        limits_display_owners = [
+            g for g in limits_summary['by_owner'] if g is not owners_with_limit[0]
+        ]
+        limits_single_owner_note = f'Limite de {owners_with_limit[0]["owner_name"]}'
+    else:
+        limits_display_owners = limits_summary['by_owner']
+
+    share_base = (
+        cards_current_open_total
+        if cards_current_open_total > ZERO
+        else cards_future_total
+    )
+    owner_share_rows = []
+    for vault in owner_card_vaults:
+        share_val = (
+            vault['open_total']
+            if cards_current_open_total > ZERO
+            else vault['future_total']
+        )
+        pct = (
+            int(
+                (share_val / share_base * 100).quantize(
+                    Decimal('1'), rounding=ROUND_HALF_UP
+                )
+            )
+            if share_base > ZERO and share_val > ZERO
+            else 0
+        )
+        owner_share_rows.append(
+            {
+                'owner_name': vault['owner_name'],
+                'owner_param': vault['owner_param'],
+                'abbr': vault['abbr'],
+                'cards_count': len(vault['cards']),
+                'open_total': vault['open_total'],
+                'future_total': vault['future_total'],
+                'pct': pct,
+                'has_auto': vault['has_auto'],
+            }
+        )
+
+    cal_groups: dict[tuple[int, int, str, str], list[str]] = {}
+    for item in items:
+        if item.debt_type != MonthlyPlanItem.CARD:
+            continue
+        short_lbl = _short_card_name(item.name)
+        for day_val, k_order, k_label, k_code in (
+            (item.closing_day, 0, 'Fecha', 'closing'),
+            (item.best_purchase_day, 1, 'Melhor dia', 'best'),
+            (item.due_day, 2, 'Vence', 'due'),
+        ):
+            if day_val:
+                names = cal_groups.setdefault((day_val, k_order, k_label, k_code), [])
+                if short_lbl not in names:
+                    names.append(short_lbl)
+
+    card_calendar_events = []
+    for (day_val, _k_order, k_label, k_code), names in sorted(cal_groups.items())[:8]:
+        card_calendar_events.append(
+            {
+                'day': day_val,
+                'day_label': f'Dia {day_val:02d}',
+                'kind_label': k_label,
+                'kind_code': k_code,
+                'cards_label': ', '.join(names),
+            }
+        )
+
     return {
         'month': target,
         'month_key': f'{target:%Y-%m}',
         'month_label': format_month_label(target),
+        'month_short_label': month_short_label,
         'owner_filter': owner_param or 'all',
         'cards_by_owner': cards_by_owner,
         'owner_card_vaults': owner_card_vaults,
+        'owner_share_rows': owner_share_rows,
+        'card_calendar_events': card_calendar_events,
         'cards_current_total': cards_current_total,
         'cards_current_open_total': cards_current_open_total,
         'cards_current_paid_total': cards_current_paid_total,
@@ -1393,18 +1573,11 @@ def build_cards_and_debts(
         'cards_future_total': cards_future_total,
         'cards_count': cards_count,
         'limits_summary': limits_summary,
+        'limits_display_owners': limits_display_owners,
+        'limits_single_owner_note': limits_single_owner_note,
         'other_debts': other_debts,
         'other_debts_monthly': other_debts_monthly,
     }
-
-
-def _short_card_name(name: str) -> str:
-    cleaned = (name or '').strip()
-    for prefix in ('Cartão ', 'Cartao ', 'CARTÃO ', 'CARTAO '):
-        if cleaned.startswith(prefix):
-            cleaned = cleaned[len(prefix) :].strip()
-            break
-    return cleaned or name
 
 
 def build_card_expenses_detail(

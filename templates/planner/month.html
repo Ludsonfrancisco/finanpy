@@ -354,7 +354,7 @@
             <span>Faturas de cartão no mês</span>
             <button type="button" class="fx-info-btn" data-popover-target="pop-m-card-list" aria-expanded="false" aria-controls="pop-m-card-list" aria-label="Como as faturas e o limite são calculados">?</button>
           </h2>
-          <p class="fx-panel-sub">Clique em um cartão para abrir a fatura</p>
+          <p class="fx-panel-sub">Troque o titular ou cartão para abrir a fatura</p>
         </div>
         <a href="{% url 'planner:cards' %}?mes={{ month_key }}" class="fx-btn-soft">Ver cartões</a>
       </header>
@@ -366,24 +366,113 @@
         <p class="fx-popover-note">Mostra as faturas em aberto sincronizadas do banco. O <strong>limite livre após previstos</strong> desconta o limite usado atual e as assinaturas/compras previstas futuras.</p>
       </div>
 
-      {% if open_cards %}
-        <div class="mx-card-list">
-          {% for card in open_cards|slice:":5" %}
-            <button type="button"
-                    class="mx-card-row"
-                    data-open-statement-url="{% url 'planner:card_statement' item_id=card.row.item.pk month_key=month_key %}">
-              <div class="mx-card-row-top">
-                <span class="fx-sub-badge">{{ card.abbr }}</span>
-                <div class="mx-card-info">
-                  <strong>{{ card.short_name }} <span class="mx-card-owner">{{ card.owner_label }}</span></strong>
-                  <span class="mx-card-meta">
-                    {{ card.row.due_label }}{% if card.is_auto %} · sincronizado{% endif %}{% if card.forecast_amount > 0 %} · +R$ {{ card.forecast_amount|brl }} prev.{% endif %}
-                  </span>
+      {% if month_card_decks %}
+        <div class="mx-card-deck" data-mx-owner-deck>
+          {% if month_card_decks|length > 1 %}
+            <div class="mx-owner-switch" role="tablist" aria-label="Filtrar baralho por titular">
+              {% for deck in month_card_decks %}
+                <button type="button"
+                        role="tab"
+                        class="mx-owner-btn{% if forloop.first %} is-active{% endif %}"
+                        data-mx-owner-tab="{{ forloop.counter0 }}"
+                        aria-selected="{% if forloop.first %}true{% else %}false{% endif %}">
+                  <span>{{ deck.owner_name }}</span>
+                  <span class="mx-owner-count num">{{ deck.cards_count }}</span>
+                </button>
+              {% endfor %}
+            </div>
+          {% endif %}
+
+          {% for deck in month_card_decks %}
+            <div class="mx-owner-pane{% if forloop.first %} is-active{% endif %}" data-mx-owner-pane="{{ forloop.counter0 }}" data-card-deck tabindex="0">
+              <div class="cx-deck-stage is-compact{% if deck.cards_count > 1 %} has-stack{% endif %}" data-deck-stage>
+                {% if deck.cards_count > 1 %}
+                  <div class="cx-deck-ghost cx-deck-ghost-1" aria-hidden="true"></div>
+                {% endif %}
+                <div class="cx-deck-slides" data-deck-slides>
+                  {% for card in deck.cards %}
+                    <article class="cx-deck-slide{% if forloop.first %} is-active{% endif %}" data-deck-slide="{{ forloop.counter0 }}">
+                      <div class="cx-lux-face is-compact {{ card.skin }}">
+                        <div class="cx-lux-sheen" aria-hidden="true"></div>
+                        <div class="cx-lux-top">
+                          <div class="cx-lux-brand">
+                            <span class="cx-face-mono">{{ card.abbr }}</span>
+                            <strong class="cx-lux-name" title="{{ card.row.item.name }}">{{ card.short_name }}</strong>
+                            {% if card.is_auto %}
+                              <span class="cx-face-live" title="Sincronizado via Open Finance" aria-hidden="true"></span>
+                            {% endif %}
+                          </div>
+                          <span class="mx-deck-owner-tag">{{ deck.owner_name }}</span>
+                        </div>
+
+                        <div class="cx-lux-hardware is-compact" aria-hidden="true">
+                          <svg class="cx-emv-chip" viewBox="0 0 42 30" width="32" height="23">
+                            <rect x="0.75" y="0.75" width="40.5" height="28.5" rx="5.5" class="cx-chip-body"/>
+                            <path d="M14 1v28M28 1v28M1 10.5h13M1 19.5h13M28 10.5h13M28 19.5h13M14 15h14" class="cx-chip-lines" fill="none" stroke-width="1.2"/>
+                          </svg>
+                          <svg class="cx-nfc-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                            <path d="M7.5 16.5a7.5 7.5 0 0 0 0-9"/>
+                            <path d="M11 19a11 11 0 0 0 0-14"/>
+                            <path d="M14.5 21.2a14.5 14.5 0 0 0 0-18.4"/>
+                          </svg>
+                        </div>
+
+                        <div class="cx-lux-bottom">
+                          <div class="cx-lux-amt-block">
+                            <span class="cx-lux-eyebrow">Fatura {{ month_short_label }}{% if card.forecast_amount > 0 %} · +R$ {{ card.forecast_amount|brl }} prev.{% endif %}</span>
+                            <div class="cx-lux-amt is-static num"><span class="rs">R$</span>{{ card.open_amount|brl }}</div>
+                          </div>
+                          <button type="button"
+                                  class="mx-face-cta cx-btn-ctx"
+                                  data-open-statement-url="{% url 'planner:card_statement' item_id=card.row.item.pk month_key=month_key %}">
+                            <span class="cx-lbl-default">Ver fatura</span>
+                            <span class="cx-lbl-hover">Fatura {{ month_short_label }}</span>
+                          </button>
+                        </div>
+
+                        <div class="mx-deck-foot num">
+                          <span>{{ card.row.due_label }}{% if card.is_auto %} · sincronizado{% endif %}</span>
+                          {% if card.limit and card.limit.has_limit %}
+                            <span class="mx-deck-free">Livre R$ {{ card.limit.free_after_forecast|brl }}</span>
+                          {% endif %}
+                        </div>
+                        {% if card.limit and card.limit.has_limit %}
+                          <div class="mx-deck-bar" role="img" aria-label="{{ card.limit.utilization_pct }}% do limite usado">
+                            <span class="p-lb-used" style="width:{{ card.limit.used_pct }}%;"></span>
+                            <span class="p-lb-forecast" style="width:{{ card.limit.forecast_pct }}%;"></span>
+                          </div>
+                        {% endif %}
+                      </div>
+                    </article>
+                  {% endfor %}
                 </div>
-                <strong class="mx-card-val num">R$ {{ card.row.amount|brl }}</strong>
               </div>
-              <div class="mx-card-bar"><i style="width:{{ card.bar_pct }}%;"></i></div>
-            </button>
+
+              {% if deck.cards_count > 1 %}
+                <div class="cx-deck-controls is-compact" data-deck-controls>
+                  <div class="cx-deck-tabs" role="tablist" aria-label="Cartões de {{ deck.owner_name }}">
+                    {% for card in deck.cards %}
+                      <button type="button"
+                              role="tab"
+                              class="cx-deck-tab{% if forloop.first %} is-active{% endif %}"
+                              data-deck-select="{{ forloop.counter0 }}"
+                              aria-selected="{% if forloop.first %}true{% else %}false{% endif %}">
+                        <span>{{ card.abbr }}</span>
+                      </button>
+                    {% endfor %}
+                  </div>
+                  <div class="cx-deck-nav">
+                    <button type="button" class="cx-deck-arrow" data-deck-prev aria-label="Cartão anterior">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+                    </button>
+                    <span class="cx-deck-counter num" data-deck-counter>1/{{ deck.cards_count }}</span>
+                    <button type="button" class="cx-deck-arrow" data-deck-next aria-label="Próximo cartão">
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                    </button>
+                  </div>
+                </div>
+              {% endif %}
+            </div>
           {% endfor %}
         </div>
       {% else %}
@@ -418,7 +507,7 @@
       {% endif %}
     </section>
 
-    <!-- Debt-type SVG Donut -->
+    <!-- Debt-type Interactive 2x2 Tile Grid -->
     <section class="fx-panel fx-cat-panel fx-pop-anchor" aria-label="Divisão por tipo de dívida">
       <header class="fx-panel-head">
         <div>
@@ -435,53 +524,33 @@
           <button type="button" class="fx-popover-close" data-popover-close aria-label="Fechar">&times;</button>
         </div>
         <p class="fx-popover-note">Soma todos os compromissos de {{ month_label|lower }} separados por natureza. Os previstos de cartão entram dentro de <strong>Cartões</strong>.</p>
-        <p class="fx-popover-note">Clique em qualquer fatia ou item da legenda para filtrar a tabela de compromissos.</p>
+        <p class="fx-popover-note">Clique em qualquer cartão abaixo para filtrar a tabela de compromissos.</p>
       </div>
 
       {% if breakdown %}
-        <div class="fx-cat-grid">
-          <div class="fx-donut-wrap">
-            <svg class="fx-donut" viewBox="0 0 112 112" width="112" height="112" role="img" aria-label="Distribuição das dívidas do mês">
-              <circle class="fx-donut-track" cx="56" cy="56" r="42"/>
-              {% for slice in breakdown %}
-                <circle class="fx-donut-seg {{ slice.seg_class }}" cx="56" cy="56" r="42"
-                        stroke-dasharray="{{ slice.dasharray_lg }}"
-                        stroke-dashoffset="{{ slice.dashoffset_lg }}"
-                        data-debt-key="{{ slice.code }}"
-                        data-debt-label="{{ slice.label }}"
-                        data-debt-pct="{{ slice.pct }}%"
-                        data-debt-val="R$ {{ slice.total|brl }}"
-                        role="button"
-                        tabindex="0"
-                        aria-label="Filtrar por {{ slice.label }}"/>
-              {% endfor %}
-            </svg>
-            <div class="fx-donut-center" id="mx-donut-center" data-default-top="{{ top_debt_pct }}%" data-default-sub="maior">
-              <strong class="num" id="mx-donut-center-top">{{ top_debt_pct }}%</strong>
-              <span id="mx-donut-center-sub">maior</span>
-            </div>
-          </div>
-
-          <div class="fx-cat-legend">
-            {% for slice in breakdown %}
-              <div class="fx-legend-row"
-                   data-debt-key="{{ slice.code }}"
-                   data-debt-label="{{ slice.label }}"
-                   data-debt-pct="{{ slice.pct }}%"
-                   data-debt-val="R$ {{ slice.total|brl }}"
-                   role="button"
-                   tabindex="0">
-                <span class="fx-legend-name">
+        <div class="mx-debt-grid">
+          {% for slice in breakdown %}
+            <div class="mx-debt-tile"
+                 data-debt-key="{{ slice.code }}"
+                 data-debt-label="{{ slice.label }}"
+                 data-debt-pct="{{ slice.pct }}%"
+                 data-debt-val="R$ {{ slice.total|brl }}"
+                 role="button"
+                 tabindex="0"
+                 aria-label="Filtrar por {{ slice.label }}">
+              <div class="mx-debt-tile-top">
+                <span class="mx-debt-name">
                   <i class="fx-dot {{ slice.seg_class }}"></i>
                   <span>{{ slice.label }}</span>
                 </span>
-                <span class="fx-legend-val num">
-                  <span class="fx-legend-pct">{{ slice.pct }}%</span>
-                  <strong>R$ {{ slice.total|brl }}</strong>
-                </span>
+                <span class="mx-debt-pct num">{{ slice.pct }}%</span>
               </div>
-            {% endfor %}
-          </div>
+              <strong class="mx-debt-val num">R$ {{ slice.total|brl }}</strong>
+              <div class="mx-debt-track">
+                <i class="mx-debt-fill {{ slice.seg_class }}" style="width:{{ slice.pct }}%;"></i>
+              </div>
+            </div>
+          {% endfor %}
         </div>
       {% else %}
         <div class="fx-panel-empty">Sem compromissos cadastrados neste mês.</div>
@@ -499,10 +568,11 @@
           <p class="fx-panel-sub num">Total: <strong class="mx-txt-sage-dark">R$ {{ income_total|brl }}</strong></p>
         </div>
         <button type="button"
-                class="p-btn-primary mx-btn-sm"
+                class="p-btn-primary mx-btn-sm cx-btn-ctx"
                 data-open-modal="new-item-modal"
                 data-preset-direction="income">
-          + Nova entrada
+          <span class="cx-lbl-default">+ Nova entrada</span>
+          <span class="cx-lbl-hover">Entrada em {{ month_short_label }}</span>
         </button>
       </header>
       <div id="pop-m-incomes" class="fx-popover fx-popover-right fx-popover-light" role="dialog" aria-label="Entradas do mês" hidden>
@@ -862,6 +932,60 @@
         applyCommitments();
       });
     }
+
+    // 4. Right-Rail Owner Switcher & Compact Metallic Card Decks
+    document.querySelectorAll('[data-mx-owner-deck]').forEach(function (wrapper) {
+      var ownerTabs = Array.prototype.slice.call(wrapper.querySelectorAll('[data-mx-owner-tab]'));
+      var ownerPanes = Array.prototype.slice.call(wrapper.querySelectorAll('[data-mx-owner-pane]'));
+      ownerTabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          var target = tab.getAttribute('data-mx-owner-tab');
+          ownerTabs.forEach(function (t) {
+            var on = t === tab;
+            t.classList.toggle('is-active', on);
+            t.setAttribute('aria-selected', on ? 'true' : 'false');
+          });
+          ownerPanes.forEach(function (p) {
+            p.classList.toggle('is-active', p.getAttribute('data-mx-owner-pane') === target);
+          });
+        });
+      });
+    });
+
+    document.querySelectorAll('[data-card-deck]').forEach(function (deck) {
+      var slides = Array.prototype.slice.call(deck.querySelectorAll('[data-deck-slide]'));
+      var tabs = Array.prototype.slice.call(deck.querySelectorAll('[data-deck-select]'));
+      var counter = deck.querySelector('[data-deck-counter]');
+      var prevBtn = deck.querySelector('[data-deck-prev]');
+      var nextBtn = deck.querySelector('[data-deck-next]');
+      var idx = 0;
+
+      if (slides.length <= 1) return;
+
+      function show(targetIdx) {
+        idx = (targetIdx + slides.length) % slides.length;
+        slides.forEach(function (el, i) { el.classList.toggle('is-active', i === idx); });
+        tabs.forEach(function (tab, i) {
+          var on = i === idx;
+          tab.classList.toggle('is-active', on);
+          tab.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        if (counter) counter.textContent = (idx + 1) + '/' + slides.length;
+      }
+
+      tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          show(parseInt(tab.getAttribute('data-deck-select') || '0', 10));
+        });
+      });
+      if (prevBtn) prevBtn.addEventListener('click', function () { show(idx - 1); });
+      if (nextBtn) nextBtn.addEventListener('click', function () { show(idx + 1); });
+      deck.addEventListener('keydown', function (ev) {
+        if (ev.target && /INPUT|TEXTAREA|SELECT/.test(ev.target.tagName)) return;
+        if (ev.key === 'ArrowLeft') { ev.preventDefault(); show(idx - 1); }
+        else if (ev.key === 'ArrowRight') { ev.preventDefault(); show(idx + 1); }
+      });
+    });
   })();
 </script>
 {% endblock %}
