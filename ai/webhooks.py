@@ -6,6 +6,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime
 
 from django.http import HttpResponse, JsonResponse
 from django.utils.decorators import method_decorator
@@ -16,10 +17,23 @@ from ai.channels import ChannelConfigurationError, handle_inbound_message
 from ai.models import ChannelConversationState
 
 logger = logging.getLogger(__name__)
+channel_logger = logging.getLogger('lar_finance.channels')
 
 _NON_DIGITS_RE = re.compile(r'\D+')
 _DEFAULT_HTTP_TIMEOUT = 10
-_META_GRAPH_API_VERSION = 'v20.0'
+_META_GRAPH_API_VERSION = 'v25.0'
+
+
+def _log_channel_event(event: str, *, channel: str, **fields) -> None:
+    """Emit structured JSON channel diagnostics without PII, text, or tokens."""
+    payload = {
+        'timestamp': datetime.now(tz=UTC).isoformat(),
+        'service': 'lar-finance-channels',
+        'event': event,
+        'channel': channel,
+    }
+    payload.update({k: v for k, v in fields.items() if v is not None})
+    channel_logger.info(json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
 
 
 def _parse_csv_set(raw_value: str) -> set[str]:
@@ -34,8 +48,14 @@ def _parse_allowed_phone_numbers(raw_value: str) -> set[str]:
     numbers = set()
     for item in (raw_value or '').split(','):
         digits = _normalize_phone_digits(item)
-        if digits:
-            numbers.add(digits)
+        if not digits:
+            continue
+        numbers.add(digits)
+        # Brazil mobile quirk: Meta webhooks may omit or include the 9th digit.
+        if len(digits) == 13 and digits.startswith('55') and digits[4] == '9':
+            numbers.add(digits[:4] + digits[5:])
+        elif len(digits) == 12 and digits.startswith('55'):
+            numbers.add(digits[:4] + '9' + digits[4:])
     return numbers
 
 
@@ -97,6 +117,13 @@ def send_whatsapp_message(
         else os.environ.get('WHATSAPP_PHONE_NUMBER_ID', '').strip()
     )
     if not token or not phone_id:
+        _log_channel_event(
+            'whatsapp_send_skipped',
+            channel='whatsapp',
+            outcome='missing_credentials',
+            has_token=bool(token),
+            has_phone_id=bool(phone_id),
+        )
         return False
 
     url = f'https://graph.facebook.com/{_META_GRAPH_API_VERSION}/{phone_id}/messages'
@@ -118,9 +145,41 @@ def send_whatsapp_message(
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as response:
-            return 200 <= getattr(response, 'status', 200) < 300
-    except (urllib.error.URLError, TimeoutError, OSError):
-        logger.warning('Falha ao enviar resposta via WhatsApp Cloud API.')
+            status = getattr(response, 'status', 200)
+            ok = 200 <= status < 300
+            _log_channel_event(
+                'whatsapp_send_ok' if ok else 'whatsapp_send_failed',
+                channel='whatsapp',
+                http_status=status,
+            )
+            return ok
+    except urllib.error.HTTPError as exc:
+        meta_error_code = None
+        meta_error_subcode = None
+        try:
+            err_body = json.loads(exc.read().decode('utf-8') or '{}')
+            err_obj = err_body.get('error') if isinstance(err_body, dict) else None
+            if isinstance(err_obj, dict):
+                if isinstance(err_obj.get('code'), int):
+                    meta_error_code = err_obj['code']
+                if isinstance(err_obj.get('error_subcode'), int):
+                    meta_error_subcode = err_obj['error_subcode']
+        except (ValueError, UnicodeDecodeError, OSError):
+            pass
+        _log_channel_event(
+            'whatsapp_send_failed',
+            channel='whatsapp',
+            http_status=exc.code,
+            meta_error_code=meta_error_code,
+            meta_error_subcode=meta_error_subcode,
+        )
+        return False
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        _log_channel_event(
+            'whatsapp_send_failed',
+            channel='whatsapp',
+            error_type=type(exc).__name__,
+        )
         return False
 
 
@@ -292,13 +351,23 @@ class WhatsAppWebhookView(View):
             and mode == 'subscribe'
             and hmac.compare_digest(verify_token, expected_token)
         ):
+            _log_channel_event('verify_ok', channel='whatsapp', http_status=200)
             return HttpResponse(challenge, content_type='text/plain', status=200)
 
+        _log_channel_event(
+            'verify_failed',
+            channel='whatsapp',
+            http_status=403,
+            has_expected_token=bool(expected_token),
+        )
         return HttpResponse('Forbidden', content_type='text/plain', status=403)
 
     def post(self, request, *args, **kwargs):
         payload = _parse_json_body(request)
         if payload is None:
+            _log_channel_event(
+                'invalid_json', channel='whatsapp', http_status=400
+            )
             return JsonResponse(
                 {'ok': False, 'error': 'Payload JSON inválido.'},
                 status=400,
@@ -312,6 +381,12 @@ class WhatsAppWebhookView(View):
             if app_secret:
                 signature = request.headers.get('X-Hub-Signature-256', '')
                 if not _verify_meta_signature(request.body, signature, app_secret):
+                    _log_channel_event(
+                        'invalid_signature',
+                        channel='whatsapp',
+                        provider='meta',
+                        http_status=403,
+                    )
                     return JsonResponse(
                         {'ok': False, 'error': 'Assinatura do webhook inválida.'},
                         status=403,
@@ -326,15 +401,27 @@ class WhatsAppWebhookView(View):
                 )
             provided_secret = request.headers.get('X-Webhook-Secret', '')
             if not hmac.compare_digest(provided_secret, expected_secret):
+                _log_channel_event(
+                    'invalid_signature',
+                    channel='whatsapp',
+                    provider='evolution',
+                    http_status=403,
+                )
                 return JsonResponse(
                     {'ok': False, 'error': 'Segredo do webhook inválido.'},
                     status=403,
                 )
             extracted = _extract_evolution_message(payload)
         else:
+            _log_channel_event(
+                'ignored', channel='whatsapp', outcome='unknown_payload'
+            )
             return JsonResponse({'ok': True, 'ignored': True}, status=200)
 
         if extracted is None:
+            _log_channel_event(
+                'ignored', channel='whatsapp', outcome='non_text_or_status'
+            )
             return JsonResponse({'ok': True, 'ignored': True}, status=200)
 
         sender_digits, text = extracted
@@ -342,6 +429,11 @@ class WhatsAppWebhookView(View):
             os.environ.get('WHATSAPP_ALLOWED_NUMBERS', '')
         )
         if not allowed_numbers or sender_digits not in allowed_numbers:
+            _log_channel_event(
+                'unauthorized',
+                channel='whatsapp',
+                has_allowlist=bool(allowed_numbers),
+            )
             return JsonResponse({'ok': True, 'ignored': 'unauthorized'}, status=200)
 
         try:
@@ -352,10 +444,19 @@ class WhatsAppWebhookView(View):
                 assistant_runner=self.assistant_runner,
             )
         except ChannelConfigurationError:
+            _log_channel_event(
+                'missing_household', channel='whatsapp', http_status=503
+            )
             return JsonResponse(
                 {'ok': False, 'error': 'Lar padrão não configurado.'},
                 status=503,
             )
 
-        self.dispatch_reply(to=sender_digits, text=outcome['reply'])
+        reply_sent = self.dispatch_reply(to=sender_digits, text=outcome['reply'])
+        _log_channel_event(
+            'processed',
+            channel='whatsapp',
+            http_status=200,
+            reply_sent=bool(reply_sent),
+        )
         return JsonResponse({'ok': True, 'reply': outcome['reply']}, status=200)

@@ -273,6 +273,11 @@ LOGGING = {
             'level': 'INFO',
             'propagate': False,
         },
+        'lar_finance.channels': {
+            'handlers': ['api_stdout'],
+            'level': 'INFO',
+            'propagate': False,
+        },
         'django': {
             'handlers': ['safe_django_stdout'],
             'level': 'WARNING',

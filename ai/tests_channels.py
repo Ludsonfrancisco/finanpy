@@ -551,3 +551,127 @@ class WhatsAppWebhookViewTests(TestCase):
             external_chat_id='5511988887777',
         )
         self.assertEqual(len(state.history), 2)
+
+    def test_whatsapp_brazil_ninth_digit_variants_in_allowlist(self):
+        from ai.webhooks import _parse_allowed_phone_numbers
+
+        with_nine = _parse_allowed_phone_numbers('5527992494417')
+        self.assertIn('5527992494417', with_nine)
+        self.assertIn('552792494417', with_nine)
+
+        without_nine = _parse_allowed_phone_numbers('552792494417')
+        self.assertIn('552792494417', without_nine)
+        self.assertIn('5527992494417', without_nine)
+
+    def test_send_whatsapp_message_uses_v25_and_logs_safe_meta_error(self):
+        import io
+        import urllib.error
+
+        from ai.webhooks import send_whatsapp_message
+
+        secret_token = 'synthetic-secret-token-xyz'
+        phone_number = '5527992494417'
+        message_text = 'Segredo financeiro confidencial'
+        error_payload = json.dumps(
+            {
+                'error': {
+                    'message': f'Refused for {phone_number} with {secret_token}',
+                    'type': 'OAuthException',
+                    'code': 131042,
+                    'error_subcode': 2388001,
+                }
+            }
+        ).encode('utf-8')
+        captured_urls = []
+
+        def fake_urlopen(req, timeout=10):
+            captured_urls.append(req.full_url)
+            raise urllib.error.HTTPError(
+                req.full_url,
+                400,
+                'Bad Request',
+                hdrs={},
+                fp=io.BytesIO(error_payload),
+            )
+
+        with (
+            patch('ai.webhooks.urllib.request.urlopen', side_effect=fake_urlopen),
+            self.assertLogs('lar_finance.channels', level='INFO') as cm,
+        ):
+            ok = send_whatsapp_message(
+                to=phone_number,
+                text=message_text,
+                access_token=secret_token,
+                phone_number_id='1517107971485722',
+            )
+
+        self.assertFalse(ok)
+        self.assertEqual(
+            captured_urls,
+            ['https://graph.facebook.com/v25.0/1517107971485722/messages'],
+        )
+        log_line = '\n'.join(cm.output)
+        self.assertIn('"event":"whatsapp_send_failed"', log_line)
+        self.assertIn('"http_status":400', log_line)
+        self.assertIn('"meta_error_code":131042', log_line)
+        self.assertIn('"meta_error_subcode":2388001', log_line)
+        self.assertNotIn(secret_token, log_line)
+        self.assertNotIn(phone_number, log_line)
+        self.assertNotIn(message_text, log_line)
+
+    def test_whatsapp_webhook_logs_structured_event_without_pii(self):
+        secret_text = 'Quanto falta pagar este mes?'
+        sender_digits = '5527992494417'
+        meta_payload = {
+            'object': 'whatsapp_business_account',
+            'entry': [
+                {
+                    'changes': [
+                        {
+                            'value': {
+                                'messages': [
+                                    {
+                                        'from': sender_digits,
+                                        'type': 'text',
+                                        'text': {'body': secret_text},
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ],
+        }
+        view = WhatsAppWebhookView.as_view(
+            assistant_runner=lambda **_kw: {
+                'answer': 'Resposta privada R$ 1.234,56',
+                'actions': [],
+                'tools_used': [],
+            },
+            message_sender=lambda **_kw: True,
+        )
+        env = {
+            'WHATSAPP_APP_SECRET': '',
+            'WHATSAPP_ALLOWED_NUMBERS': sender_digits,
+            'WHATSAPP_ACCESS_TOKEN': 'synthetic-tok',
+            'WHATSAPP_PHONE_NUMBER_ID': '1517107971485722',
+            'LAR_FINANCE_HOUSEHOLD_ID': str(self.household.pk),
+        }
+        with (
+            patch.dict(os.environ, env, clear=False),
+            self.assertLogs('lar_finance.channels', level='INFO') as cm,
+        ):
+            req = self.factory.post(
+                '/ai/webhooks/whatsapp/',
+                data=json.dumps(meta_payload),
+                content_type='application/json',
+            )
+            resp = view(req)
+
+        self.assertEqual(resp.status_code, 200)
+        log_line = '\n'.join(cm.output)
+        self.assertIn('"event":"processed"', log_line)
+        self.assertIn('"reply_sent":true', log_line)
+        self.assertNotIn(sender_digits, log_line)
+        self.assertNotIn(secret_text, log_line)
+        self.assertNotIn('1.234,56', log_line)
