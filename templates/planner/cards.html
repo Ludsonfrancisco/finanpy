@@ -110,14 +110,30 @@
   </div>
 </section>
 
+<!-- Mobile Segmented Sub-View Switcher (<= 899px) -->
+<nav class="mob-seg-bar" data-mob-tabs="cards" role="tablist" aria-label="Seções de cartões e dívidas">
+  <button type="button" class="mob-seg-btn is-active" data-mob-tab="wallets" role="tab" aria-selected="true">Cartões <span class="mob-seg-cnt num">{{ cards_count }}</span></button>
+  <button type="button" class="mob-seg-btn" data-mob-tab="limits" role="tab" aria-selected="false">Limites &amp; Agenda</button>
+  <button type="button" class="mob-seg-btn" data-mob-tab="debts" role="tab" aria-selected="false">Empréstimos <span class="mob-seg-cnt num">{{ other_debts|length }}</span></button>
+</nav>
+
 <!-- Balanced 2-Column Executive Cockpit -->
 <section class="cx-workspace" aria-label="Cartões, limites e compromissos">
   <!-- LEFT COLUMN: Owner Wallet Showcase Bands + Loans Table -->
   <div class="cx-col-main">
     {% if owner_card_vaults %}
-      <div class="cx-wallet-bands" aria-label="Cartões por titular">
+      <div class="cx-wallet-bands" data-mob-group="cards" data-mob-pane="wallets" aria-label="Cartões por titular">
+        {% if owner_card_vaults|length > 1 %}
+          <div class="mob-owner-switch" data-mob-tabs="card-owner" role="tablist" aria-label="Escolher titular dos cartões">
+            {% for vault in owner_card_vaults %}
+              <button type="button" class="mob-owner-pill{% if forloop.first %} is-active{% endif %}" data-mob-tab="vault-{{ forloop.counter0 }}" role="tab" aria-selected="{% if forloop.first %}true{% else %}false{% endif %}">
+                {{ vault.title }} <span class="mob-seg-cnt num">{{ vault.cards|length }}</span>
+              </button>
+            {% endfor %}
+          </div>
+        {% endif %}
         {% for vault in owner_card_vaults %}
-          <section class="cx-deck-band" data-card-deck tabindex="0" aria-label="{{ vault.title }}">
+          <section class="cx-deck-band" data-card-deck data-mob-group="card-owner" data-mob-pane="vault-{{ forloop.counter0 }}" tabindex="0" aria-label="{{ vault.title }}">
             <header class="cx-owner-col-head">
               <div class="cx-vault-title-group">
                 <span class="nx-avatar{% if vault.owner_param != 'self' %} nx-avatar-soft{% endif %}">{{ vault.abbr }}</span>
@@ -389,7 +405,7 @@
     {% endif %}
 
     <!-- Empréstimos e parcelamentos fora do cartão -->
-    <section class="fx-panel fx-ledger cx-debts-panel fx-pop-anchor" aria-label="Empréstimos e parcelamentos fora do cartão">
+    <section class="fx-panel fx-ledger cx-debts-panel fx-pop-anchor" data-mob-group="cards" data-mob-pane="debts" aria-label="Empréstimos e parcelamentos fora do cartão">
       <header class="fx-panel-head">
         <div>
           <h2 class="fx-panel-title">
@@ -413,7 +429,7 @@
 
       {% if other_debts %}
         <div class="fx-table-wrap">
-          <table class="fx-table">
+          <table class="fx-table cx-debts-table">
             <thead>
               <tr>
                 <th>Compromisso</th>
@@ -472,7 +488,7 @@
   </div>
 
   <!-- RIGHT TELEMETRY RAIL -->
-  <aside class="cx-col-side" aria-label="Resumo de limites, titulares e agenda">
+  <aside class="cx-col-side" data-mob-group="cards" data-mob-pane="limits" aria-label="Resumo de limites, titulares e agenda">
     {% if limits_summary.by_owner %}
       <section class="fx-panel cx-rail-limits fx-pop-anchor" aria-label="Limites de crédito">
         <header class="fx-panel-head">

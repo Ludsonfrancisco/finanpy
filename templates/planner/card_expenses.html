@@ -155,8 +155,15 @@
   </div>
 </section>
 
+<!-- Mobile Segmented Sub-View Switcher (<= 899px) -->
+<nav class="mob-seg-bar" data-mob-tabs="faturas" role="tablist" aria-label="Seções das faturas">
+  <button type="button" class="mob-seg-btn is-active" data-mob-tab="ledger" role="tab" aria-selected="true">Lançamentos <span class="mob-seg-cnt num">{{ charges_count }}</span></button>
+  <button type="button" class="mob-seg-btn" data-mob-tab="categories" role="tab" aria-selected="false">Categorias</button>
+  <button type="button" class="mob-seg-btn" data-mob-tab="subs" role="tab" aria-selected="false">Previstos <span class="mob-seg-cnt num">{{ recurring_rules|length }}</span></button>
+</nav>
+
 <section class="fx-bento">
-  <div class="fx-panel fx-ledger">
+  <div class="fx-panel fx-ledger" data-mob-group="faturas" data-mob-pane="ledger">
     <header class="fx-ledger-head fx-pop-anchor">
       <div class="fx-ledger-left-tools">
         <nav class="fx-seg" aria-label="Filtrar por situação">
@@ -273,9 +280,9 @@
       <div id="fx-no-matches" class="chart-empty fx-empty" hidden>
         Nenhuma despesa corresponde à busca ou categoria selecionada.
       </div>
-      {% if charges_count > 14 %}
+      {% if charges_count > 5 %}
         <footer class="fx-ledger-foot" id="charges-more-bar">
-          <span class="num">Mostrando <strong id="charges-shown-count">14</strong> de <span id="charges-total-count">{{ charges_count }}</span></span>
+          <span class="num">Mostrando <strong id="charges-shown-count">5</strong> de <span id="charges-total-count">{{ charges_count }}</span></span>
           <div class="fx-ledger-foot-actions">
             <button type="button" class="fx-btn-soft" id="charges-show-more">Mostrar mais</button>
             <button type="button" class="p-link-muted p-link-btn" id="charges-show-all">Ver todas ({{ charges_count }})</button>
@@ -290,7 +297,7 @@
   </div>
 
   <aside class="fx-rail">
-    <section class="fx-panel fx-cat-panel fx-pop-anchor" aria-label="Categorias no mês">
+    <section class="fx-panel fx-cat-panel fx-pop-anchor" data-mob-group="faturas" data-mob-pane="categories" aria-label="Categorias no mês">
       <header class="fx-panel-head">
         <div>
           <h2 class="fx-panel-title">
@@ -403,7 +410,7 @@
       {% endif %}
     </section>
 
-    <section class="fx-panel fx-sub-panel fx-pop-anchor" id="novo-previsto" aria-label="Assinaturas e previstos">
+    <section class="fx-panel fx-sub-panel fx-pop-anchor" id="novo-previsto" data-mob-group="faturas" data-mob-pane="subs" aria-label="Assinaturas e previstos">
       <header class="fx-panel-head">
         <div>
           <h2 class="fx-panel-title">
@@ -758,9 +765,12 @@
     });
 
     // 3. Interactive Statement Ledger (Live search, category filter, sort, pagination)
-    var PAGE_INITIAL = 14;
-    var PAGE_STEP = 25;
+    var fxMobMq = window.matchMedia ? window.matchMedia('(max-width: 899px)') : null;
+    var isFxMob = fxMobMq ? fxMobMq.matches : window.innerWidth <= 899;
+    var PAGE_INITIAL = isFxMob ? 5 : 14;
+    var PAGE_STEP = isFxMob ? 10 : 25;
     var tbody = document.getElementById('fx-charges-tbody');
+    var fxTableWrap = tbody ? tbody.closest('.fx-table-wrap') : null;
     var allRows = tbody ? Array.prototype.slice.call(tbody.querySelectorAll('[data-charge-row]')) : [];
     var searchInp = document.getElementById('fx-live-search');
     var sortSel = document.getElementById('fx-sort-select');
@@ -850,6 +860,7 @@
         if (shownCountEl) shownCountEl.textContent = String(shown);
         if (totalCountEl) totalCountEl.textContent = String(matched.length);
         moreBar.hidden = remaining === 0;
+        if (fxTableWrap) fxTableWrap.classList.toggle('has-mob-fade', (fxMobMq ? fxMobMq.matches : window.innerWidth <= 899) && remaining > 0);
         if (showMoreBtn) {
           showMoreBtn.textContent = 'Mostrar mais (+' + Math.min(PAGE_STEP, remaining) + ')';
         }
@@ -925,6 +936,9 @@
       });
       resetDonutCenter();
       applyLedgerView();
+      if (activeCatKey && fxMobMq && fxMobMq.matches && window.larSwitchMobTab) {
+        window.larSwitchMobTab('faturas', 'ledger');
+      }
     }
 
     catItems.forEach(function (el) {

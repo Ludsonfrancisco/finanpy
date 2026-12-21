@@ -104,14 +104,24 @@
   </div>
 </section>
 
+<!-- Mobile Segmented Sub-View Switcher (<= 899px) -->
+<nav class="mob-seg-bar" data-mob-tabs="connections" role="tablist" aria-label="Seções de conexões">
+  <button type="button" class="mob-seg-btn is-active" data-mob-tab="openfinance" role="tab" aria-selected="true">Open Finance</button>
+  <button type="button" class="mob-seg-btn" data-mob-tab="channels" role="tab" aria-selected="false">Canais &amp; Webhooks</button>
+</nav>
+
 <!-- 2-Column Dual-CPF Workspace -->
-<section class="nx-section" aria-label="Open Finance por titular">
+<section class="nx-section" data-mob-group="connections" data-mob-pane="openfinance" aria-label="Open Finance por titular">
   <div class="cx-owner-head">
     <h2 class="cx-owner-title">Open Finance gratuito via Meu Pluggy (2 CPFs)</h2>
   </div>
+  <div class="mob-owner-switch" data-mob-tabs="nx-cpf" role="tablist" aria-label="Escolher titular Open Finance">
+    <button type="button" class="mob-owner-pill is-active" data-mob-tab="cpf-self" role="tab" aria-selected="true">Eu (CPF 1)</button>
+    <button type="button" class="mob-owner-pill" data-mob-tab="cpf-spouse" role="tab" aria-selected="false">Esposa (CPF 2)</button>
+  </div>
   <div class="nx-cpf-grid">
     <!-- CPF 1: Eu -->
-    <article class="fx-panel nx-cpf-card fx-pop-anchor">
+    <article class="fx-panel nx-cpf-card fx-pop-anchor" data-mob-group="nx-cpf" data-mob-pane="cpf-self">
       <header class="fx-panel-head">
         <div>
           <h3 class="fx-panel-title">
@@ -171,7 +181,7 @@
     </article>
 
     <!-- CPF 2: Esposa -->
-    <article class="fx-panel nx-cpf-card fx-pop-anchor">
+    <article class="fx-panel nx-cpf-card fx-pop-anchor" data-mob-group="nx-cpf" data-mob-pane="cpf-spouse">
       <header class="fx-panel-head">
         <div>
           <h3 class="fx-panel-title">
@@ -233,90 +243,105 @@
 </section>
 
 <!-- Compact Integrations Grid -->
-<section class="nx-section" aria-label="Webhook, assistente e canais">
+<section class="nx-section" data-mob-group="connections" data-mob-pane="channels" aria-label="Webhook, assistente e canais">
   <div class="cx-owner-head">
     <h2 class="cx-owner-title">Webhook, assistente e canais</h2>
   </div>
   <div class="nx-int-grid">
-    <article class="fx-panel nx-int-card">
-      <header class="fx-panel-head">
+    <article class="fx-panel nx-int-card is-open" data-mob-accordion>
+      <header class="fx-panel-head" data-mob-acc-trigger role="button" tabindex="0">
         <div>
           <h3 class="fx-panel-title">Webhook automático do Pluggy (grátis)</h3>
           <p class="fx-panel-sub">Atualiza sozinho quando o banco sincronizar</p>
         </div>
-        {% if has_pluggy_webhook_secret %}
-          <span class="p-status-paid">Configurado</span>
-        {% else %}
-          <span class="p-status-open">Aguardando segredo</span>
-        {% endif %}
+        <div class="mob-acc-end">
+          {% if has_pluggy_webhook_secret %}
+            <span class="p-status-paid">Configurado</span>
+          {% else %}
+            <span class="p-status-open">Aguardando segredo</span>
+          {% endif %}
+          <svg class="mob-acc-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
       </header>
       <p class="nx-int-copy">
         No painel da Pluggy (<strong>Monitorar &rarr; Webhooks</strong>), aponte <code>item/updated</code> e <code>transactions/created</code> para <code>/openfinance/webhooks/pluggy/?secret=SEU_SEGREDO</code> usando <code>PLUGGY_WEBHOOK_SECRET</code>.
       </p>
     </article>
 
-    <article class="fx-panel nx-int-card">
-      <header class="fx-panel-head">
+    <article class="fx-panel nx-int-card" data-mob-accordion>
+      <header class="fx-panel-head" data-mob-acc-trigger role="button" tabindex="0">
         <div>
           <h3 class="fx-panel-title">Assistente na tela (⌘J)</h3>
           <p class="fx-panel-sub">Respostas e lançamentos rápidos</p>
         </div>
-        {% if has_gemini_key %}
-          <span class="p-status-paid">Gemini ativo</span>
-        {% else %}
-          <span class="p-status-open">Busca local ativa</span>
-        {% endif %}
+        <div class="mob-acc-end">
+          {% if has_gemini_key %}
+            <span class="p-status-paid">Gemini ativo</span>
+          {% else %}
+            <span class="p-status-open">Busca local ativa</span>
+          {% endif %}
+          <svg class="mob-acc-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
       </header>
       <p class="nx-int-copy">
         Usa a API gratuita do Google AI Studio com <code>GEMINI_API_KEY</code>. Sem a chave, responde por busca direta no banco, sem custo.
       </p>
     </article>
 
-    <article class="fx-panel nx-int-card">
-      <header class="fx-panel-head">
+    <article class="fx-panel nx-int-card" data-mob-accordion>
+      <header class="fx-panel-head" data-mob-acc-trigger role="button" tabindex="0">
         <div>
           <h3 class="fx-panel-title">Telegram</h3>
           <p class="fx-panel-sub">Consultas e lançamentos no celular</p>
         </div>
-        {% if has_telegram_token %}
-          <span class="p-status-paid">Token definido</span>
-        {% else %}
-          <span class="p-status-open">Aguardando token</span>
-        {% endif %}
+        <div class="mob-acc-end">
+          {% if has_telegram_token %}
+            <span class="p-status-paid">Token definido</span>
+          {% else %}
+            <span class="p-status-open">Aguardando token</span>
+          {% endif %}
+          <svg class="mob-acc-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
       </header>
       <p class="nx-int-copy">
         Webhook em <code>/ai/webhooks/telegram/</code>, restrito aos chats de <code>TELEGRAM_ALLOWED_CHAT_IDS</code>.
       </p>
     </article>
 
-    <article class="fx-panel nx-int-card">
-      <header class="fx-panel-head">
+    <article class="fx-panel nx-int-card" data-mob-accordion>
+      <header class="fx-panel-head" data-mob-acc-trigger role="button" tabindex="0">
         <div>
           <h3 class="fx-panel-title">WhatsApp</h3>
           <p class="fx-panel-sub">Meta Cloud API ou Evolution API</p>
         </div>
-        {% if has_whatsapp_config %}
-          <span class="p-status-paid">Segredo definido</span>
-        {% else %}
-          <span class="p-status-open">Aguardando segredo</span>
-        {% endif %}
+        <div class="mob-acc-end">
+          {% if has_whatsapp_config %}
+            <span class="p-status-paid">Segredo definido</span>
+          {% else %}
+            <span class="p-status-open">Aguardando segredo</span>
+          {% endif %}
+          <svg class="mob-acc-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
       </header>
       <p class="nx-int-copy">
         Webhook em <code>/ai/webhooks/whatsapp/</code>, restrito aos números em <code>WHATSAPP_ALLOWED_NUMBERS</code>.
       </p>
     </article>
 
-    <article class="fx-panel nx-int-card nx-int-wide">
-      <header class="fx-panel-head">
+    <article class="fx-panel nx-int-card nx-int-wide" data-mob-accordion>
+      <header class="fx-panel-head" data-mob-acc-trigger role="button" tabindex="0">
         <div>
           <h3 class="fx-panel-title">Servidor MCP local (Antigravity)</h3>
           <p class="fx-panel-sub">Integração direta para consulta e ajustes assistidos</p>
         </div>
-        {% if has_mcp_token %}
-          <span class="p-status-paid">Token definido</span>
-        {% else %}
-          <span class="p-status-open">Aguardando token</span>
-        {% endif %}
+        <div class="mob-acc-end">
+          {% if has_mcp_token %}
+            <span class="p-status-paid">Token definido</span>
+          {% else %}
+            <span class="p-status-open">Aguardando token</span>
+          {% endif %}
+          <svg class="mob-acc-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
       </header>
       <p class="nx-int-copy">
         Arquivo <code>mcp/lar-finance-mcp/server.py</code>, autenticado por <code>LAR_FINANCE_API_TOKEN</code> nos endpoints <code>/api/planner/</code>.

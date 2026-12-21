@@ -152,11 +152,18 @@
   </div>
 </section>
 
+<!-- Mobile Segmented Sub-View Switcher (<= 899px) -->
+<nav class="mob-seg-bar" data-mob-tabs="month" role="tablist" aria-label="Seções do mês">
+  <button type="button" class="mob-seg-btn is-active" data-mob-tab="overview" role="tab" aria-selected="true">Visão geral</button>
+  <button type="button" class="mob-seg-btn" data-mob-tab="commitments" role="tab" aria-selected="false">Compromissos <span class="mob-seg-cnt num">{{ expense_rows|length }}</span></button>
+  <button type="button" class="mob-seg-btn" data-mob-tab="incomes" role="tab" aria-selected="false">Entradas</button>
+</nav>
+
 <!-- Single Continuous 2-Column Workspace (zero dead vertical gaps) -->
 <section class="mx-workspace">
   <!-- LEFT COLUMN: Dual Area Chart + Commitments Ledger -->
   <div class="mx-col-main">
-    <section class="fx-panel mx-chart-panel fx-pop-anchor" aria-label="Projeção de entradas e saídas">
+    <section class="fx-panel mx-chart-panel fx-pop-anchor" data-mob-group="month" data-mob-pane="overview" aria-label="Projeção de entradas e saídas">
       <header class="fx-panel-head">
         <div>
           <h2 class="fx-panel-title">
@@ -215,7 +222,7 @@
     </section>
 
     <!-- Compromissos Ledger immediately below chart (16px uniform gap) -->
-    <section class="fx-panel fx-ledger" aria-label="Compromissos de {{ month_label|lower }}">
+    <section class="fx-panel fx-ledger" data-mob-group="month" data-mob-pane="commitments" aria-label="Compromissos de {{ month_label|lower }}">
       <header class="fx-ledger-head fx-pop-anchor">
         <div class="fx-ledger-left-tools">
           <nav class="fx-seg" aria-label="Filtrar situação dos compromissos" id="mx-status-tabs">
@@ -255,7 +262,7 @@
 
       {% if expense_rows %}
         <div class="fx-table-wrap">
-          <table class="fx-table">
+          <table class="fx-table mx-commitments-table">
             <thead>
               <tr>
                 <th style="width:42px;">Pago</th>
@@ -333,6 +340,13 @@
             </tbody>
           </table>
         </div>
+        <div id="mx-more-bar" class="mob-more-bar" hidden>
+          <span class="mob-more-info num">Mostrando <strong id="mx-shown-count">5</strong> de <strong id="mx-total-count">{{ expense_rows|length }}</strong></span>
+          <div class="mob-more-actions">
+            <button type="button" class="fx-btn-soft" id="mx-show-more">Mostrar mais</button>
+            <button type="button" class="p-link-muted p-link-btn" id="mx-show-all">Ver todos</button>
+          </div>
+        </div>
         <div id="mx-no-matches" class="chart-empty fx-empty" hidden>
           Nenhum compromisso corresponde ao filtro atual.
         </div>
@@ -347,7 +361,7 @@
   <!-- RIGHT COLUMN: Cards & Limits + Debt Donut + Incomes + Pending Forecasts -->
   <aside class="mx-col-side">
     <!-- Card Bills & Limits -->
-    <section class="fx-panel mx-cards-panel fx-pop-anchor" aria-label="Faturas de cartão no mês">
+    <section class="fx-panel mx-cards-panel fx-pop-anchor" data-mob-group="month" data-mob-pane="overview" aria-label="Faturas de cartão no mês">
       <header class="fx-panel-head">
         <div>
           <h2 class="fx-panel-title">
@@ -508,7 +522,7 @@
     </section>
 
     <!-- Debt-type Interactive 2x2 Tile Grid -->
-    <section class="fx-panel fx-cat-panel fx-pop-anchor" aria-label="Divisão por tipo de dívida">
+    <section class="fx-panel fx-cat-panel fx-pop-anchor" data-mob-group="month" data-mob-pane="overview" aria-label="Divisão por tipo de dívida">
       <header class="fx-panel-head">
         <div>
           <h2 class="fx-panel-title">
@@ -558,7 +572,7 @@
     </section>
 
     <!-- Entradas do mês -->
-    <section class="fx-panel fx-pop-anchor" aria-label="Entradas de {{ month_label|lower }}">
+    <section class="fx-panel fx-pop-anchor" data-mob-group="month" data-mob-pane="incomes" aria-label="Entradas de {{ month_label|lower }}">
       <header class="fx-panel-head">
         <div>
           <h2 class="fx-panel-title">
@@ -623,7 +637,7 @@
 
     <!-- Gastos previstos nos cartões -->
     {% if card_recurring_forecasts or card_recurring_reconciled_count > 0 and open_cards %}
-      <section class="fx-panel fx-pop-anchor" aria-label="Gastos previstos nos cartões">
+      <section class="fx-panel fx-pop-anchor" data-mob-group="month" data-mob-pane="incomes" aria-label="Gastos previstos nos cartões">
         <header class="fx-panel-head">
           <div>
             <h2 class="fx-panel-title">
@@ -790,6 +804,16 @@
     var activeStatus = 'all';
     var activeDebt = '';
     var activeDebtLabel = '';
+    var mxMobMq = window.matchMedia ? window.matchMedia('(max-width: 899px)') : null;
+    var mxTableWrap = tbody ? tbody.closest('.fx-table-wrap') : null;
+    var mxMoreBar = document.getElementById('mx-more-bar');
+    var mxShownEl = document.getElementById('mx-shown-count');
+    var mxTotalEl = document.getElementById('mx-total-count');
+    var mxShowMoreBtn = document.getElementById('mx-show-more');
+    var mxShowAllBtn = document.getElementById('mx-show-all');
+    var MX_PAGE_INITIAL = 5;
+    var MX_PAGE_STEP = 6;
+    var mxVisibleLimit = MX_PAGE_INITIAL;
 
     function fmtBrl(n) {
       return n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -804,6 +828,8 @@
       if (!tbody) return;
       var q = searchInp ? searchInp.value.trim().toLowerCase() : '';
       var sortMode = sortSel ? sortSel.value : 'due_asc';
+      var isMob = mxMobMq ? mxMobMq.matches : window.innerWidth <= 899;
+      var isFiltered = activeStatus !== 'all' || Boolean(activeDebt) || Boolean(q);
 
       var sorted = rows.slice().sort(function (a, b) {
         if (sortMode === 'amount_desc') return parseAttrAmount(b) - parseAttrAmount(a);
@@ -811,7 +837,7 @@
         return parseInt(a.getAttribute('data-due-day') || '99', 10) - parseInt(b.getAttribute('data-due-day') || '99', 10);
       });
 
-      var visible = 0;
+      var matched = [];
       var sumCents = 0;
       sorted.forEach(function (row) {
         tbody.appendChild(row);
@@ -828,15 +854,32 @@
         var qOk = !q || hay.indexOf(q) !== -1;
 
         var show = stOk && debtOk && qOk;
-        row.hidden = !show;
         if (show) {
-          visible += 1;
+          matched.push(row);
           sumCents += Math.round(parseAttrAmount(row) * 100);
+        } else {
+          row.hidden = true;
         }
       });
 
+      var useCap = isMob && !isFiltered;
+      matched.forEach(function (row, idx) {
+        row.hidden = useCap && idx >= mxVisibleLimit;
+      });
+
+      var visible = matched.length;
+      var remaining = useCap ? Math.max(0, visible - Math.min(mxVisibleLimit, visible)) : 0;
+      if (mxTableWrap) mxTableWrap.classList.toggle('has-mob-fade', remaining > 0);
+      if (mxMoreBar) {
+        mxMoreBar.hidden = !useCap || remaining === 0;
+        if (mxShownEl) mxShownEl.textContent = String(Math.min(mxVisibleLimit, visible));
+        if (mxTotalEl) mxTotalEl.textContent = String(visible);
+        if (mxShowMoreBtn) mxShowMoreBtn.textContent = 'Mostrar mais (+' + Math.min(MX_PAGE_STEP, remaining) + ')';
+        if (mxShowAllBtn) mxShowAllBtn.textContent = 'Ver todos (' + visible + ')';
+      }
+
       if (sumEl) {
-        if (activeStatus === 'all' && !activeDebt && !q) {
+        if (!isFiltered) {
           sumEl.textContent = 'R$ {{ expenses_total|brl }}';
         } else {
           sumEl.textContent = 'R$ ' + fmtBrl(sumCents / 100);
@@ -852,6 +895,20 @@
         }
       }
     }
+
+    if (mxShowMoreBtn) {
+      mxShowMoreBtn.addEventListener('click', function () {
+        mxVisibleLimit += MX_PAGE_STEP;
+        applyCommitments();
+      });
+    }
+    if (mxShowAllBtn) {
+      mxShowAllBtn.addEventListener('click', function () {
+        mxVisibleLimit = 99999;
+        applyCommitments();
+      });
+    }
+    applyCommitments();
 
     statusBtns.forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -894,6 +951,9 @@
       });
       resetDonutCenter();
       applyCommitments();
+      if (activeDebt && mxMobMq && mxMobMq.matches && window.larSwitchMobTab) {
+        window.larSwitchMobTab('month', 'commitments');
+      }
     }
 
     debtItems.forEach(function (el) {

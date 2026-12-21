@@ -3,7 +3,7 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="csrf-token" content="{{ csrf_token }}">
   <title>{% block title %}Lar Finance{% endblock %}</title>
   <link rel="icon" type="image/svg+xml" href="{% static 'img/favicon.svg' %}">
@@ -120,7 +120,8 @@
       </button>
       <button type="button" class="p-btn-primary" data-open-modal="new-item-modal">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-        <span>Novo lançamento</span>
+        <span class="p-btn-text-full">Novo lançamento</span>
+        <span class="p-btn-text-short" aria-hidden="true">Novo</span>
       </button>
       <form method="post" action="{% url 'users:logout' %}" style="display:inline;">
         {% csrf_token %}

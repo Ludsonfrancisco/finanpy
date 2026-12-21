@@ -657,3 +657,101 @@
     }
   }
 })();
+
+// ---- Mobile-First Sub-Views, Touch Swipe Card Decks & Accordions ----
+(function () {
+  var mobMq = window.matchMedia ? window.matchMedia('(max-width: 899px)') : null;
+
+  function isMobileViewport() {
+    return mobMq ? mobMq.matches : window.innerWidth <= 899;
+  }
+
+  function applyMobTab(group, paneKey) {
+    if (!group || !paneKey) return;
+    document.querySelectorAll('[data-mob-tabs="' + group + '"] [data-mob-tab]').forEach(function (btn) {
+      var active = btn.getAttribute('data-mob-tab') === paneKey;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    document.querySelectorAll('[data-mob-group="' + group + '"]').forEach(function (pane) {
+      var keys = (pane.getAttribute('data-mob-pane') || '').split(/\s+/);
+      pane.classList.toggle('mob-pane-active', keys.indexOf(paneKey) !== -1);
+    });
+  }
+
+  window.larSwitchMobTab = function (group, paneKey) {
+    applyMobTab(group, paneKey);
+    if (isMobileViewport()) {
+      var bar = document.querySelector('[data-mob-tabs="' + group + '"]');
+      if (bar) {
+        bar.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+  };
+
+  function initMobileSegmentedViews() {
+    document.querySelectorAll('[data-mob-tabs]').forEach(function (bar) {
+      var group = bar.getAttribute('data-mob-tabs');
+      var buttons = Array.prototype.slice.call(bar.querySelectorAll('[data-mob-tab]'));
+      if (!group || !buttons.length) return;
+      var initialBtn = buttons.find(function (b) { return b.classList.contains('is-active'); }) || buttons[0];
+      applyMobTab(group, initialBtn.getAttribute('data-mob-tab'));
+      buttons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          applyMobTab(group, btn.getAttribute('data-mob-tab'));
+        });
+      });
+    });
+  }
+
+  function initCardDeckSwipe() {
+    document.querySelectorAll('[data-card-deck]').forEach(function (deck) {
+      var stage = deck.querySelector('.cx-deck-stage') || deck.querySelector('.mx-card-deck') || deck;
+      var startX = 0;
+      var startY = 0;
+      var tracking = false;
+      stage.addEventListener('touchstart', function (ev) {
+        if (!ev.touches || ev.touches.length !== 1) return;
+        startX = ev.touches[0].clientX;
+        startY = ev.touches[0].clientY;
+        tracking = true;
+      }, { passive: true });
+      stage.addEventListener('touchend', function (ev) {
+        if (!tracking || !ev.changedTouches || !ev.changedTouches.length) return;
+        tracking = false;
+        var dx = ev.changedTouches[0].clientX - startX;
+        var dy = ev.changedTouches[0].clientY - startY;
+        if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          var targetBtn = deck.querySelector(dx < 0 ? '[data-deck-next]' : '[data-deck-prev]');
+          if (targetBtn) targetBtn.click();
+        }
+      }, { passive: true });
+    });
+  }
+
+  function initMobileAccordions() {
+    document.querySelectorAll('[data-mob-accordion]').forEach(function (card) {
+      var trigger = card.querySelector('[data-mob-acc-trigger]');
+      if (!trigger) return;
+      trigger.setAttribute('aria-expanded', card.classList.contains('is-open') ? 'true' : 'false');
+      trigger.addEventListener('click', function (ev) {
+        if (!isMobileViewport()) return;
+        if (ev.target.closest('a, button:not([data-mob-acc-trigger])')) return;
+        var open = card.classList.toggle('is-open');
+        trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+      });
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+      initMobileSegmentedViews();
+      initCardDeckSwipe();
+      initMobileAccordions();
+    });
+  } else {
+    initMobileSegmentedViews();
+    initCardDeckSwipe();
+    initMobileAccordions();
+  }
+})();

@@ -178,8 +178,14 @@
   </div>
 </section>
 
+<!-- Mobile Segmented Sub-View Switcher (<= 899px) -->
+<nav class="mob-seg-bar" data-mob-tabs="projection" role="tablist" aria-label="Seções da projeção">
+  <button type="button" class="mob-seg-btn is-active" data-mob-tab="charts" role="tab" aria-selected="true">Gráficos</button>
+  <button type="button" class="mob-seg-btn" data-mob-tab="matrix" role="tab" aria-selected="false">Grade mensal <span class="mob-seg-cnt num">{{ expense_matrix|length }}</span></button>
+</nav>
+
 <!-- Executive Insights Bento Row -->
-<section class="px-insights-bento">
+<section class="px-insights-bento" data-mob-group="projection" data-mob-pane="charts">
   <!-- LEFT: Dual Smooth Area Chart -->
   <section class="fx-panel mx-chart-panel fx-pop-anchor" aria-label="Curva de entradas e saídas">
     <header class="fx-panel-head">
@@ -278,7 +284,7 @@
 </section>
 
 <!-- Interactive Multi-Month Commitments Matrix -->
-<section class="fx-panel fx-ledger px-matrix-panel" aria-label="Grade mensal de compromissos">
+<section class="fx-panel fx-ledger px-matrix-panel" data-mob-group="projection" data-mob-pane="matrix" aria-label="Grade mensal de compromissos">
   <header class="fx-ledger-head fx-pop-anchor">
     <div class="fx-ledger-left-tools">
       <nav class="fx-seg" aria-label="Filtrar compromissos por tipo" id="px-type-tabs">
@@ -407,6 +413,13 @@
         </tfoot>
       </table>
     </div>
+    <div id="px-more-bar" class="mob-more-bar" hidden>
+      <span class="mob-more-info num">Mostrando <strong id="px-shown-count">5</strong> de <strong id="px-total-count">{{ expense_matrix|length }}</strong></span>
+      <div class="mob-more-actions">
+        <button type="button" class="fx-btn-soft" id="px-show-more">Mostrar mais</button>
+        <button type="button" class="p-link-muted p-link-btn" id="px-show-all">Ver todos</button>
+      </div>
+    </div>
   {% else %}
     <div class="fx-panel-empty">
       Cadastre seus compromissos em <strong>+ Lançamento</strong> para preencher a grade de projeção.
@@ -416,7 +429,7 @@
 
 <!-- Compact Grade mensal de entradas -->
 {% if income_matrix %}
-<section class="fx-panel fx-ledger px-incomes-panel" aria-label="Grade mensal de entradas">
+<section class="fx-panel fx-ledger px-incomes-panel" data-mob-group="projection" data-mob-pane="matrix" aria-label="Grade mensal de entradas">
   <header class="fx-panel-head fx-pop-anchor">
     <div>
       <h2 class="fx-panel-title">
@@ -588,11 +601,23 @@
     var filterCount = document.getElementById('px-filter-count');
     var filterClear = document.getElementById('px-filter-clear');
     var activeType = 'all';
+    var pxMobMq = window.matchMedia ? window.matchMedia('(max-width: 899px)') : null;
+    var pxTableWrap = expTbody ? expTbody.closest('.px-table-wrap') : null;
+    var pxMoreBar = document.getElementById('px-more-bar');
+    var pxShownEl = document.getElementById('px-shown-count');
+    var pxTotalEl = document.getElementById('px-total-count');
+    var pxShowMoreBtn = document.getElementById('px-show-more');
+    var pxShowAllBtn = document.getElementById('px-show-all');
+    var PX_PAGE_INITIAL = 5;
+    var PX_PAGE_STEP = 6;
+    var pxVisibleLimit = PX_PAGE_INITIAL;
 
     function applyMatrixFilter() {
       if (!expTbody) return;
       var q = searchInp ? searchInp.value.trim().toLowerCase() : '';
-      var visible = 0;
+      var isMob = pxMobMq ? pxMobMq.matches : window.innerWidth <= 899;
+      var isFiltered = activeType !== 'all' || q.length > 0;
+      var matched = [];
 
       expRows.forEach(function (row) {
         var rType = row.getAttribute('data-debt-type') || '';
@@ -600,10 +625,19 @@
         var matchType = activeType === 'all' || rType === activeType;
         var matchSearch = !q || rSearch.indexOf(q) !== -1;
         var show = matchType && matchSearch;
-        row.hidden = !show;
-        if (show) visible += 1;
+        if (show) {
+          matched.push(row);
+        } else {
+          row.hidden = true;
+        }
       });
 
+      var useCap = isMob && !isFiltered;
+      matched.forEach(function (row, idx) {
+        row.hidden = useCap && idx >= pxVisibleLimit;
+      });
+
+      var visible = matched.length;
       if (forecastRow) {
         var fText = 'previsto nos cartões assinaturas cartao';
         var showForecast = (activeType === 'all' || activeType === 'card') && (!q || fText.indexOf(q) !== -1);
@@ -611,17 +645,40 @@
         if (showForecast) visible += 1;
       }
 
+      var remaining = useCap ? Math.max(0, matched.length - Math.min(pxVisibleLimit, matched.length)) : 0;
+      if (pxTableWrap) pxTableWrap.classList.toggle('has-mob-fade', remaining > 0);
+      if (pxMoreBar) {
+        pxMoreBar.hidden = !useCap || remaining === 0;
+        if (pxShownEl) pxShownEl.textContent = String(Math.min(pxVisibleLimit, matched.length));
+        if (pxTotalEl) pxTotalEl.textContent = String(matched.length);
+        if (pxShowMoreBtn) pxShowMoreBtn.textContent = 'Mostrar mais (+' + Math.min(PX_PAGE_STEP, remaining) + ')';
+        if (pxShowAllBtn) pxShowAllBtn.textContent = 'Ver todos (' + matched.length + ')';
+      }
+
       if (noMatchesRow) {
         noMatchesRow.hidden = visible > 0;
       }
 
       var totalCount = expRows.length + (forecastRow ? 1 : 0);
-      var isFiltered = activeType !== 'all' || q.length > 0;
       if (filterChip && filterCount) {
         filterChip.hidden = !isFiltered;
         filterCount.textContent = 'Mostrando ' + visible + ' de ' + totalCount;
       }
     }
+
+    if (pxShowMoreBtn) {
+      pxShowMoreBtn.addEventListener('click', function () {
+        pxVisibleLimit += PX_PAGE_STEP;
+        applyMatrixFilter();
+      });
+    }
+    if (pxShowAllBtn) {
+      pxShowAllBtn.addEventListener('click', function () {
+        pxVisibleLimit = 99999;
+        applyMatrixFilter();
+      });
+    }
+    applyMatrixFilter();
 
     typeBtns.forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -664,6 +721,9 @@
       });
 
       if (shouldScroll && highlightedCol !== null) {
+        if (pxMobMq && pxMobMq.matches && window.larSwitchMobTab) {
+          window.larSwitchMobTab('projection', 'matrix');
+        }
         var tableEl = document.getElementById('px-expense-table');
         if (tableEl) {
           var targetTh = tableEl.querySelector('th[data-col-idx="' + highlightedCol + '"]');
