@@ -2893,6 +2893,65 @@ class CardRecurringAndExpensesDetailTest(TestCase):
             self.assertIn('apple-mobile-web-app-title', html)
             self.assertIn('#1A1B1E', html)
 
+    def test_mobile_pwa_safe_area_topbar_and_floating_nav(self):
+        from pathlib import Path
+
+        from django.conf import settings
+
+        self.client.force_login(self.user)
+        home_html = self.client.get(reverse('planner:month')).content.decode('utf-8')
+        categories_url = reverse('planner:categories_hub')
+        connections_url = reverse('planner:connections')
+
+        self.assertIn('p-mob-conn-btn', home_html)
+        self.assertIn(f'href="{connections_url}', home_html)
+        self.assertIn('aria-label="Novo lançamento"', home_html)
+        self.assertIn('p-logout-icon', home_html)
+        self.assertIn('p-logout-label', home_html)
+        self.assertIn('p-mobile-nav', home_html)
+
+        mobile_nav_html = home_html.split('class="p-mobile-nav"', 1)[1].split('</nav>', 1)[0]
+        self.assertIn(f'href="{categories_url}', mobile_nav_html)
+        self.assertIn('Categorias', mobile_nav_html)
+        self.assertIn('p-mobile-nav-badge', mobile_nav_html)
+        self.assertIn('data-ct-badge', mobile_nav_html)
+
+        js_path = Path(settings.BASE_DIR) / 'static' / 'js' / 'planner.js'
+        self.assertIn(
+            "querySelectorAll('[data-ct-badge]')",
+            js_path.read_text(encoding='utf-8'),
+        )
+
+        css_path = Path(settings.BASE_DIR) / 'static' / 'css' / 'planner.css'
+        css_text = css_path.read_text(encoding='utf-8')
+
+        self.assertIn('env(safe-area-inset-top)', css_text)
+        self.assertIn('env(safe-area-inset-bottom)', css_text)
+        self.assertIn('border-radius: 999px;', css_text)
+        self.assertIn(
+            'min-height: calc(56px + env(safe-area-inset-top));',
+            css_text,
+        )
+        self.assertIn(
+            'padding: calc(68px + env(safe-area-inset-top)) 14px calc(98px + env(safe-area-inset-bottom));',
+            css_text,
+        )
+        self.assertIn(
+            'bottom: calc(10px + env(safe-area-inset-bottom));',
+            css_text,
+        )
+
+        # Ensure zero purple/violet hues in the mobile PWA header & floating dock rules
+        mobile_block = css_text.split('/* Nubank-style floating frosted-glass pill dock */', 1)[1][:1600]
+        lower_block = mobile_block.lower()
+        for forbidden in ('purple', 'violet', 'magenta', '#820ad1', '#7c3aed', '#8b5cf6', '#a855f7'):
+            self.assertNotIn(forbidden, lower_block)
+
+        # Ensure the old 560px override no longer restores text pill buttons on mobile
+        self.assertNotIn('.p-btn-text-short {\n    display: inline;\n  }\n\n  .p-btn-primary {\n    padding: 7px 10px;', css_text)
+        # Ensure we never reference the non-existent --p-mineral token (body must stay --p-stone)
+        self.assertNotIn('--p-mineral', css_text)
+
     def test_credit_limits_by_card_and_owner_on_all_main_pages(self):
         from planner.services import build_card_limits_summary
 

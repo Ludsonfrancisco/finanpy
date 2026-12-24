@@ -64,6 +64,15 @@
     </nav>
 
     <div class="p-top-actions">
+      <a href="{% url 'planner:connections' %}?mes={{ current_month_key }}"
+         class="p-mob-conn-btn{% if active_tab == 'connections' %} is-active{% endif %}"
+         aria-label="Conexões Open Finance"
+         title="Conexões Open Finance">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a4.5 4.5 0 0 0 6.4 0l2.1-2.1a4.5 4.5 0 0 0-6.4-6.4L10.8 5.8"/><path d="M14 11a4.5 4.5 0 0 0-6.4 0l-2.1 2.1a4.5 4.5 0 0 0 6.4 6.4l1.3-1.3"/></svg>
+        {% if pluggy_items_count %}
+          <span class="p-mob-conn-badge num">{{ pluggy_items_count }}</span>
+        {% endif %}
+      </a>
       <div class="p-bell-wrap" id="lar-sync-bell-wrap">
         <button type="button"
                 class="p-bell-btn"
@@ -115,14 +124,17 @@
         <span class="p-cmd-label">Perguntar ou lançar</span>
         <kbd>⌘J</kbd>
       </button>
-      <button type="button" class="p-btn-primary" data-open-modal="new-item-modal">
+      <button type="button" class="p-btn-primary" data-open-modal="new-item-modal" aria-label="Novo lançamento" title="Novo lançamento">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         <span class="p-btn-text-full">Novo lançamento</span>
         <span class="p-btn-text-short" aria-hidden="true">Novo</span>
       </button>
       <form method="post" action="{% url 'users:logout' %}" style="display:inline;">
         {% csrf_token %}
-        <button type="submit" class="p-logout-btn" title="Sair">Sair</button>
+        <button type="submit" class="p-logout-btn" aria-label="Sair" title="Sair">
+          <span class="p-logout-label">Sair</span>
+          <svg class="p-logout-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        </button>
       </form>
     </div>
   </header>
@@ -173,9 +185,12 @@
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h10a2 2 0 0 1 2 2v16l-3-2-2 2-2-2-2 2-3-2V5a2 2 0 0 1 2-2z"/><path d="M9.5 8.5h5M9.5 12h5"/></svg>
       <span>Faturas</span>
     </a>
-    <a href="{% url 'planner:connections' %}?mes={{ current_month_key }}" class="{% if active_tab == 'connections' %}is-active{% endif %}">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a4.5 4.5 0 0 0 6.4 0l2.1-2.1a4.5 4.5 0 0 0-6.4-6.4L10.8 5.8"/><path d="M14 11a4.5 4.5 0 0 0-6.4 0l-2.1 2.1a4.5 4.5 0 0 0 6.4 6.4l1.3-1.3"/></svg>
-      <span>Conexões</span>
+    <a href="{% url 'planner:categories_hub' %}?mes={{ current_month_key }}" class="{% if active_tab == 'categories' %}is-active{% endif %}"{% if active_tab == 'categories' %} aria-current="page"{% endif %}>
+      <span class="p-mobile-nav-ico">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h9l9 9-9 9-9-9z"/><circle cx="8" cy="8" r="1.5"/></svg>
+        <span class="p-mobile-nav-badge num" data-ct-badge{% if not pending_categories_count %} hidden{% endif %}>{{ pending_categories_count }}</span>
+      </span>
+      <span>Categorias</span>
     </a>
   </nav>
 

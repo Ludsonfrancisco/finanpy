@@ -674,7 +674,7 @@
     const alwaysRule = find('[data-ct-always-rule]');
     const bulkRule = find('[data-ct-bulk-rule]');
     const bulk = find('.ct-bulk-bar');
-    const badge = document.querySelector('[data-ct-badge]');
+    const badges = Array.from(document.querySelectorAll('[data-ct-badge]'));
     const toast = find('.ct-toast');
     const cards = () => Array.from(queue.children);
     const visible = () => cards().filter(card => !card.hidden);
@@ -808,8 +808,12 @@
         const fresh = page.querySelector('[data-ct-hub]');
         if (!fresh) throw new Error();
         const freshBadge = page.querySelector('[data-ct-badge]');
-        badge.textContent = freshBadge.textContent;
-        badge.hidden = freshBadge.hidden;
+        if (freshBadge) {
+          badges.forEach(b => {
+            b.textContent = freshBadge.textContent;
+            b.hidden = freshBadge.hidden;
+          });
+        }
         find('[data-ct-categories]').textContent = fresh.querySelector('[data-ct-categories]').textContent;
         for (const id of ['#ct-overview', '#ct-rules']) {
           const panel = find(id);
