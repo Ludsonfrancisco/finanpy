@@ -115,6 +115,8 @@ MERCHANT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         'Assinaturas e Telecom',
         (
+            'dl google',
+            'google one',
             'vivo easy',
             'claro tv',
             'apple com',
@@ -730,11 +732,21 @@ def recategorize_household_charges(
                 to_update.append(ch)
 
         if to_update:
-            CardStatementCharge.objects.bulk_update(
-                to_update,
-                ['category', 'category_source', 'raw_category'],
-                batch_size=500,
+            manual_now_ids = set(
+                CardStatementCharge.objects.filter(
+                    household=household,
+                    pk__in=[ch.pk for ch in to_update],
+                    category_source=CardStatementCharge.CATEGORY_SOURCE_MANUAL,
+                ).values_list('pk', flat=True)
             )
+            safe_updates = [ch for ch in to_update if ch.pk not in manual_now_ids]
+            if safe_updates:
+                CardStatementCharge.objects.bulk_update(
+                    safe_updates,
+                    ['category', 'category_source', 'raw_category'],
+                    batch_size=500,
+                )
+            to_update = safe_updates
 
     return {
         'updated_count': len(to_update),
@@ -746,21 +758,30 @@ def recategorize_household_charges(
 
 
 def apply_category_rules_to_charges(*, household, patterns, category, exclude_ids=()):
-    """Propagate edited rules once per matching charge, preserving manual overrides."""
-    from planner.models import CardStatementCharge
+    """Propagate edited rules once per matching charge, preserving manual overrides
+    and more specific household rules (longest/manual rule wins)."""
+    from planner.models import CardCategoryRule, CardStatementCharge
 
+    household_rules = list(CardCategoryRule.objects.filter(household=household))
     candidates = (
         CardStatementCharge.objects.filter(household=household)
         .exclude(category_source=CardStatementCharge.CATEGORY_SOURCE_MANUAL)
         .exclude(pk__in=exclude_ids)
     )
     updates = []
-    for charge in candidates.only('description', 'category', 'raw_category').iterator():
+    for charge in candidates.only('description', 'category', 'category_source', 'raw_category').iterator():
         normalized = normalize_merchant_text(charge.description)
-        if any(category_pattern_matches(pattern, normalized) for pattern in patterns):
+        if not any(category_pattern_matches(pattern, normalized) for pattern in patterns):
+            continue
+        resolved_cat, resolved_src = resolve_charge_category(
+            charge.description,
+            raw_category=charge.raw_category or charge.category,
+            household_rules=household_rules,
+        )
+        if charge.category != resolved_cat or charge.category_source != resolved_src:
             charge.raw_category = charge.raw_category or charge.category
-            charge.category = category
-            charge.category_source = CardStatementCharge.CATEGORY_SOURCE_RULE
+            charge.category = resolved_cat
+            charge.category_source = resolved_src
             updates.append(charge)
     return candidates.bulk_update(
         updates, ['category', 'category_source', 'raw_category'], batch_size=500

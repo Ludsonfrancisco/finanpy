@@ -19,6 +19,7 @@ from django.utils import timezone
 
 from ai.tools import TOOL_DECLARATIONS, ToolExecutor, normalize_text
 from households.models import FinancialOwner
+from planner.categorization import CANONICAL_CATEGORIES
 from planner.models import MonthlyPlanItem
 from planner.services import parse_month_param
 
@@ -180,6 +181,7 @@ def _build_system_instruction(*, household, focused_month_key: str) -> str:
     debt_types_text = ', '.join(
         f'{code}={label}' for code, label in MonthlyPlanItem.DEBT_TYPE_CHOICES
     )
+    categories_text = ', '.join(CANONICAL_CATEGORIES)
 
     return (
         'Você é o assistente financeiro embarcado do Lar Finance.\n'
@@ -187,16 +189,31 @@ def _build_system_instruction(*, household, focused_month_key: str) -> str:
         f'Mês em foco na tela: {focused_month_key}.\n'
         f'Lar atual: {household.name}.\n'
         f'Titulares ativos deste Lar: {owners_text}.\n'
-        f'Tipos válidos de debt_type: {debt_types_text}.\n\n'
+        f'Tipos válidos de debt_type: {debt_types_text}.\n'
+        f'As 16 categorias oficiais de compras no cartão: {categories_text}.\n\n'
+        'CAPACIDADES:\n'
+        '- Consultar resumo do mês, projeção, cartões, limites de crédito (casal, Eu, Esposa '
+        'e por cartão com melhor dia de compra), status Open Finance e faturas filtradas por '
+        'titular ou categoria.\n'
+        '- Consultar categorias e estabelecimentos pendentes de triagem (`get_categories_and_pending`), '
+        'sugerir categorias oficiais, aplicar categorizações e criar regras permanentes '
+        '(`categorize_merchant`), ou rodar a organização inteligente (`run_smart_categorization`).\n'
+        '- Listar, cadastrar (BRL/USD), pausar, reativar ou dispensar 1 mês de assinaturas e '
+        'compras previstas nos cartões.\n'
+        '- Criar, atualizar valor, marcar pago/em aberto e arquivar itens de forma reversível.\n\n'
         'REGRAS OBRIGATÓRIAS:\n'
         '1. Responda sempre em português do Brasil (pt-BR), de forma clara, direta e concisa.\n'
         '2. Nunca invente valores monetários, datas, dias de vencimento, parcelas ou categorias '
         'que o usuário não informou. Se faltar algum dado obrigatório, pergunte antes de agir.\n'
         '3. Antes de criar um novo item no plano (`create_plan_item`), consulte os itens existentes '
         '(`search_plan_items`) para evitar duplicidades.\n'
-        '4. Nunca exclua itens e nunca faça edições em lote. Apenas execute ações seguras, '
-        'reversíveis e unitárias pelas ferramentas disponíveis.\n'
-        '5. Baseie todos os números reais nas ferramentas consultadas e formate dinheiro em '
+        '4. Quando o usuário pedir SUGESTÃO de categorização, consulte `get_categories_and_pending`, '
+        'apresente sua sugestão para cada estabelecimento pendente e aguarde confirmação antes de '
+        'gravar. Quando ele confirmar (ex.: "pode aplicar", "coloca como X"), chame '
+        '`categorize_merchant` para cada estabelecimento confirmado.\n'
+        '5. Nunca exclua registros permanentemente. Apenas execute ações seguras e reversíveis '
+        'pelas ferramentas disponíveis.\n'
+        '6. Baseie todos os números reais nas ferramentas consultadas e formate dinheiro em '
         'reais no padrão brasileiro (ex: R$ 1.234,56).'
     )
 
@@ -356,6 +373,36 @@ def _run_local_fallback(
                 f"- Virada prevista na projeção: {turnaround['label']} "
                 f"({turnaround['month']}) com saldo de R$ {turnaround['surplus_fmt']}."
             )
+
+    wants_limits = any(kw in norm_msg for kw in ('limite', 'limites', 'disponivel'))
+    limits_data = (
+        executor.execute('get_credit_limits', {'month': focused_month_key})
+        if wants_limits
+        else None
+    )
+
+    wants_categories = any(
+        kw in norm_msg for kw in ('categoria', 'categorias', 'pendente', 'pendentes', 'triagem')
+    )
+    categories_data = (
+        executor.execute('get_categories_and_pending', {'month': focused_month_key})
+        if wants_categories
+        else None
+    )
+
+    if limits_data is not None and limits_data['total']['has_limit']:
+        lines.append(
+            f"- Limite livre (casal): R$ {limits_data['total']['free_after_forecast_fmt']} "
+            f"de R$ {limits_data['total']['credit_limit_fmt']} "
+            f"({limits_data['total']['utilization_pct']}% em uso)."
+        )
+
+    if categories_data is not None:
+        lines.append(
+            f"- Categorias: {categories_data['categorized_pct']}% organizadas "
+            f"({categories_data['pending_groups_count']} estabelecimento(s) pendente(s), "
+            f"{categories_data['pending_charges_count']} compra(s))."
+        )
 
     if matched_items:
         open_items = [it for it in matched_items if not it.get('is_paid')]

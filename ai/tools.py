@@ -13,10 +13,26 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
+from django.db import transaction as db_transaction
 from django.utils import timezone
 
 from households.models import FinancialOwner, Household
+from openfinance.models import PluggyAccountLink, PluggyItem
+from planner.card_recurring import (
+    determine_open_cycle_month,
+    reconcile_card_recurring_forecasts,
+)
+from planner.categorization import (
+    CANONICAL_CATEGORIES,
+    apply_manual_charge_category,
+    extract_merchant_pattern,
+    normalize_merchant_text,
+    recategorize_household_charges,
+)
 from planner.models import (
+    USD_FORECAST_RATE,
+    CardCategoryRule,
+    CardRecurringRule,
     CardStatementCharge,
     MonthlyEntry,
     MonthlyPlanItem,
@@ -24,9 +40,13 @@ from planner.models import (
 )
 from planner.services import (
     ZERO,
+    build_card_expenses_detail,
     build_cards_and_debts,
+    build_categories_hub,
+    build_categories_progress,
     build_month_snapshot,
     build_projection_matrix,
+    category_charges_for_owner,
     parse_month_param,
     quantize_money,
 )
@@ -145,8 +165,9 @@ TOOL_DECLARATIONS: list[dict] = [
         'name': 'get_card_statement_charges',
         'description': (
             'Lista as compras e parcelas sincronizadas na fatura de um cartão de crédito '
-            '(estabelecimento, data, categoria, parcela e valor). Use quando o usuário '
-            'perguntar no que gastou em um cartão específico.'
+            '(estabelecimento, data, categoria, parcela, titular e valor), além da composição '
+            '(na fatura real, parcelas previstas e assinaturas previstas). Use quando o usuário '
+            'perguntar no que gastou em um cartão ou categoria.'
         ),
         'parameters': {
             'type': 'OBJECT',
@@ -163,11 +184,236 @@ TOOL_DECLARATIONS: list[dict] = [
                     'type': 'STRING',
                     'description': 'Mês da fatura no formato AAAA-MM (opcional; padrão mês atual).',
                 },
+                'owner': {
+                    'type': 'STRING',
+                    'description': "Filtro de titular: 'all', 'self' ou 'spouse'.",
+                    'enum': ['all', 'self', 'spouse'],
+                },
+                'category': {
+                    'type': 'STRING',
+                    'description': 'Filtro pelo nome da categoria (ex: Mercado, Trabalho, IA e Tech).',
+                },
                 'query': {
                     'type': 'STRING',
                     'description': 'Filtro pelo nome do estabelecimento ou categoria (opcional).',
                 },
             },
+        },
+    },
+    {
+        'name': 'get_credit_limits',
+        'description': (
+            'Retorna o resumo de limites de crédito do Lar: total consolidado do casal, '
+            'separado por titular (Eu e Esposa) e por cartão individual (limite total, usado, '
+            'previsto a debitar, livre real após previstos, % de uso e melhor dia de compra).'
+        ),
+        'parameters': {
+            'type': 'OBJECT',
+            'properties': {
+                'month': {
+                    'type': 'STRING',
+                    'description': 'Mês no formato AAAA-MM (opcional; padrão mês atual).',
+                },
+                'owner': {
+                    'type': 'STRING',
+                    'description': "Filtro de titular: 'all', 'self' ou 'spouse'.",
+                    'enum': ['all', 'self', 'spouse'],
+                },
+            },
+        },
+    },
+    {
+        'name': 'get_categories_and_pending',
+        'description': (
+            'Retorna as 16 categorias oficiais do Lar, a fila de estabelecimentos pendentes '
+            'sem categorização (Outros/vazio) com contagem, valor e sugestões, os totais por '
+            'categoria no mês e as regras aprendidas.'
+        ),
+        'parameters': {
+            'type': 'OBJECT',
+            'properties': {
+                'month': {
+                    'type': 'STRING',
+                    'description': 'Mês no formato AAAA-MM (opcional; padrão mês atual).',
+                },
+                'owner': {
+                    'type': 'STRING',
+                    'description': "Filtro de titular: 'all', 'self' ou 'spouse'.",
+                    'enum': ['all', 'self', 'spouse'],
+                },
+            },
+        },
+    },
+    {
+        'name': 'categorize_merchant',
+        'description': (
+            'Aplica uma categoria oficial em PT-BR a todas as compras de um estabelecimento '
+            '(identificado por pattern/nome) e opcionalmente salva regra permanente no Lar '
+            'para compras futuras. Use somente após confirmação do usuário ou pedido explícito.'
+        ),
+        'parameters': {
+            'type': 'OBJECT',
+            'properties': {
+                'pattern': {
+                    'type': 'STRING',
+                    'description': 'Nome ou padrão do estabelecimento (ex: maricota, josetec).',
+                },
+                'category': {
+                    'type': 'STRING',
+                    'description': 'Uma das 16 categorias oficiais do Lar.',
+                    'enum': list(CANONICAL_CATEGORIES),
+                },
+                'apply_to_merchant': {
+                    'type': 'BOOLEAN',
+                    'description': 'Se true (padrão), cria/atualiza regra permanente no Lar.',
+                },
+                'owner': {
+                    'type': 'STRING',
+                    'description': "Escopo de titular: 'all', 'self' ou 'spouse' (padrão 'all').",
+                    'enum': ['all', 'self', 'spouse'],
+                },
+            },
+            'required': ['pattern', 'category'],
+        },
+    },
+    {
+        'name': 'run_smart_categorization',
+        'description': (
+            'Executa a organização inteligente em todas as compras não-manuais do Lar '
+            '(regras aprendidas + heurística brasileira + IA Gemini opcional para itens em Outros).'
+        ),
+        'parameters': {
+            'type': 'OBJECT',
+            'properties': {
+                'use_ai': {
+                    'type': 'BOOLEAN',
+                    'description': 'Se true (padrão), tenta classificar desconhecidos com Gemini.',
+                },
+            },
+        },
+    },
+    {
+        'name': 'list_card_recurring_rules',
+        'description': (
+            'Lista as assinaturas e compras futuras previstas nos cartões de crédito '
+            '(valor em BRL/USD, dia previsto, status no mês e total mensal ativo).'
+        ),
+        'parameters': {
+            'type': 'OBJECT',
+            'properties': {
+                'month': {
+                    'type': 'STRING',
+                    'description': 'Mês no formato AAAA-MM (opcional; padrão mês atual).',
+                },
+                'owner': {
+                    'type': 'STRING',
+                    'description': "Filtro de titular: 'all', 'self' ou 'spouse'.",
+                    'enum': ['all', 'self', 'spouse'],
+                },
+                'card_query': {
+                    'type': 'STRING',
+                    'description': 'Trecho do nome do cartão (opcional).',
+                },
+            },
+        },
+    },
+    {
+        'name': 'create_card_recurring_rule',
+        'description': (
+            'Cadastra uma nova assinatura recorrente ou compra futura parcelada prevista em '
+            'um cartão de crédito do Lar (suporta BRL e USD). Nunca invente valor ou cartão.'
+        ),
+        'parameters': {
+            'type': 'OBJECT',
+            'properties': {
+                'card_query': {
+                    'type': 'STRING',
+                    'description': 'Trecho que identifica o cartão (ex: Inter, Nubank, Mercado Pago).',
+                },
+                'name': {
+                    'type': 'STRING',
+                    'description': 'Nome da assinatura ou compra prevista (ex: ChatGPT Plus).',
+                },
+                'expected_amount': {
+                    'type': 'STRING',
+                    'description': 'Valor previsto por mês/parcela (ex: "20.00" ou "99,90").',
+                },
+                'currency_code': {
+                    'type': 'STRING',
+                    'description': "Moeda: 'BRL' (padrão) ou 'USD' (multiplica por 6,00).",
+                    'enum': ['BRL', 'USD'],
+                },
+                'expected_day': {
+                    'type': 'INTEGER',
+                    'description': 'Dia esperado na fatura (1 a 31, opcional).',
+                },
+                'total_installments': {
+                    'type': 'INTEGER',
+                    'description': 'Total de parcelas se for compra planejada parcelada (1 a 60).',
+                },
+                'start_month': {
+                    'type': 'STRING',
+                    'description': 'Mês da 1ª fatura no formato AAAA-MM (opcional).',
+                },
+                'purchase_date': {
+                    'type': 'STRING',
+                    'description': 'Data da compra no formato AAAA-MM-DD (opcional).',
+                },
+            },
+            'required': ['card_query', 'name', 'expected_amount'],
+        },
+    },
+    {
+        'name': 'manage_card_recurring_rule',
+        'description': (
+            'Pausa, reativa ou dispensa apenas um mês de uma assinatura/compra prevista no cartão '
+            '(ações 100% reversíveis; nunca exclui a regra).'
+        ),
+        'parameters': {
+            'type': 'OBJECT',
+            'properties': {
+                'rule_id': {
+                    'type': 'INTEGER',
+                    'description': 'ID numérico da regra prevista.',
+                },
+                'action': {
+                    'type': 'STRING',
+                    'description': "'pause', 'resume' ou 'skip_month'.",
+                    'enum': ['pause', 'resume', 'skip_month'],
+                },
+                'month': {
+                    'type': 'STRING',
+                    'description': 'Mês AAAA-MM (usado quando action=skip_month).',
+                },
+            },
+            'required': ['rule_id', 'action'],
+        },
+    },
+    {
+        'name': 'archive_plan_item',
+        'description': (
+            'Arquiva de forma reversível (desativa sem excluir) um item encerrado do plano mensal.'
+        ),
+        'parameters': {
+            'type': 'OBJECT',
+            'properties': {
+                'item_id': {
+                    'type': 'INTEGER',
+                    'description': 'ID numérico do item do plano mensal.',
+                },
+            },
+            'required': ['item_id'],
+        },
+    },
+    {
+        'name': 'get_openfinance_status',
+        'description': (
+            'Mostra o status das conexões Open Finance (Pluggy) de Eu e Esposa, '
+            'incluindo bancos conectados, data da última sincronização e cartões vinculados.'
+        ),
+        'parameters': {
+            'type': 'OBJECT',
+            'properties': {},
         },
     },
     {
@@ -423,6 +669,15 @@ class ToolExecutor:
             'get_plan_item_detail': self.get_plan_item_detail,
             'get_cards_and_projection': self.get_cards_and_projection,
             'get_card_statement_charges': self.get_card_statement_charges,
+            'get_credit_limits': self.get_credit_limits,
+            'get_categories_and_pending': self.get_categories_and_pending,
+            'categorize_merchant': self.categorize_merchant,
+            'run_smart_categorization': self.run_smart_categorization,
+            'list_card_recurring_rules': self.list_card_recurring_rules,
+            'create_card_recurring_rule': self.create_card_recurring_rule,
+            'manage_card_recurring_rule': self.manage_card_recurring_rule,
+            'archive_plan_item': self.archive_plan_item,
+            'get_openfinance_status': self.get_openfinance_status,
             'create_plan_item': self.create_plan_item,
             'update_month_amount': self.update_month_amount,
             'mark_item_paid': self.mark_item_paid,
@@ -1053,16 +1308,21 @@ class ToolExecutor:
         item_id: int | None = None,
         card_query: str | None = None,
         month: str | None = None,
+        owner: str | None = 'all',
+        category: str | None = None,
         query: str | None = None,
     ) -> dict:
         target_month = parse_month_param(month, fallback=self.default_month)
         month_key = f'{target_month:%Y-%m}'
+        owner_filter = _normalize_owner_filter(owner)
 
         cards_qs = MonthlyPlanItem.objects.filter(
             household=self.household,
             debt_type=MonthlyPlanItem.CARD,
             is_active=True,
         ).select_related('financial_owner')
+        if owner_filter in {FinancialOwner.SELF, FinancialOwner.SPOUSE}:
+            cards_qs = cards_qs.filter(financial_owner__type=owner_filter)
 
         coerced_id = _coerce_int(item_id) if item_id is not None else None
         if coerced_id is not None:
@@ -1079,22 +1339,35 @@ class ToolExecutor:
             household=self.household,
             item__in=selected_cards,
             bill_month=target_month,
-        ).select_related('item')
+        ).select_related('item', 'item__financial_owner')
 
         matched = []
         norm_q = normalize_text(query) if query else ''
+        norm_cat = normalize_text(category) if category else ''
         total_amount = ZERO
+        posted_total = ZERO
+        forecast_inst_total = ZERO
+        forecast_rec_total = ZERO
         for ch in charges_qs:
+            if norm_cat and norm_cat not in normalize_text(ch.category):
+                continue
             if norm_q and (
                 norm_q not in normalize_text(ch.description)
                 and norm_q not in normalize_text(ch.category)
             ):
                 continue
             total_amount += ch.amount
+            if ch.recurring_rule_id:
+                forecast_rec_total += ch.amount
+            elif ch.is_projected:
+                forecast_inst_total += ch.amount
+            else:
+                posted_total += ch.amount
             matched.append(
                 {
                     'item_id': ch.item_id,
                     'card_name': ch.item.name,
+                    'owner_name': ch.item.financial_owner.name,
                     'date': f'{ch.transaction_date:%Y-%m-%d}',
                     'description': ch.description,
                     'category': ch.category,
@@ -1114,8 +1387,591 @@ class ToolExecutor:
 
         return {
             'month': month_key,
+            'owner': owner_filter,
             'charges_count': len(matched),
             'charges_total': f'{quantize_money(total_amount):.2f}',
             'charges_total_fmt': format_brl_number(quantize_money(total_amount)),
+            'posted_total_fmt': format_brl_number(quantize_money(posted_total)),
+            'forecast_installments_total_fmt': format_brl_number(
+                quantize_money(forecast_inst_total)
+            ),
+            'forecast_recurring_total_fmt': format_brl_number(
+                quantize_money(forecast_rec_total)
+            ),
             'charges': matched[:40],
+        }
+
+    def get_credit_limits(
+        self,
+        month: str | None = None,
+        owner: str | None = 'all',
+    ) -> dict:
+        target_month = parse_month_param(month, fallback=self.default_month)
+        month_key = f'{target_month:%Y-%m}'
+        clean_owner = _normalize_owner_filter(owner)
+        if clean_owner not in {'all', 'self', 'spouse'}:
+            clean_owner = 'all'
+
+        cards_ctx = build_cards_and_debts(
+            household=self.household,
+            month=target_month,
+            owner_param=clean_owner,
+        )
+        summary = cards_ctx['limits_summary']
+        total = summary['total']
+
+        by_owner = [
+            {
+                'owner': grp['owner_name'],
+                'owner_param': grp['owner_param'],
+                'cards_count': grp['cards_count'],
+                'cards_with_limit_count': grp['cards_with_limit_count'],
+                'has_limit': grp['has_limit'],
+                'credit_limit_fmt': format_brl_number(grp['credit_limit']),
+                'used_amount_fmt': format_brl_number(grp['used_amount']),
+                'pending_forecast_fmt': format_brl_number(grp['pending_forecast']),
+                'free_after_forecast_fmt': format_brl_number(grp['free_after_forecast']),
+                'utilization_pct': grp['utilization_pct'],
+            }
+            for grp in summary['by_owner']
+        ]
+        by_card = [
+            {
+                'id': c['id'],
+                'name': c['name'],
+                'owner': c['owner_short'],
+                'has_limit': c['has_limit'],
+                'credit_limit_fmt': format_brl_number(c['credit_limit']),
+                'used_amount_fmt': format_brl_number(c['used_amount']),
+                'pending_forecast_fmt': format_brl_number(c['pending_forecast']),
+                'free_after_forecast_fmt': format_brl_number(c['free_after_forecast']),
+                'utilization_pct': c['utilization_pct'],
+                'closing_day': c['closing_day'],
+                'due_day': c['due_day'],
+                'best_purchase_day': c['best_purchase_day'],
+            }
+            for c in cards_ctx['limits_display_cards']
+        ]
+
+        self._add_source(
+            'cards',
+            f'Limites de crédito ({month_key})',
+            f'/plano/cartoes/?mes={month_key}',
+        )
+        return {
+            'month': month_key,
+            'owner': clean_owner,
+            'total': {
+                'cards_count': total['cards_count'],
+                'cards_with_limit_count': total['cards_with_limit_count'],
+                'has_limit': total['has_limit'],
+                'credit_limit': f"{total['credit_limit']:.2f}",
+                'credit_limit_fmt': format_brl_number(total['credit_limit']),
+                'used_amount': f"{total['used_amount']:.2f}",
+                'used_amount_fmt': format_brl_number(total['used_amount']),
+                'pending_forecast': f"{total['pending_forecast']:.2f}",
+                'pending_forecast_fmt': format_brl_number(total['pending_forecast']),
+                'free_after_forecast': f"{total['free_after_forecast']:.2f}",
+                'free_after_forecast_fmt': format_brl_number(total['free_after_forecast']),
+                'utilization_pct': total['utilization_pct'],
+            },
+            'by_owner': by_owner,
+            'by_card': by_card,
+        }
+
+    def get_categories_and_pending(
+        self,
+        month: str | None = None,
+        owner: str | None = 'all',
+    ) -> dict:
+        target_month = parse_month_param(month, fallback=self.default_month)
+        month_key = f'{target_month:%Y-%m}'
+        clean_owner = _normalize_owner_filter(owner)
+        if clean_owner not in {'all', 'self', 'spouse'}:
+            clean_owner = 'all'
+
+        hub = build_categories_hub(
+            household=self.household,
+            month=target_month,
+            owner_param=clean_owner,
+        )
+        pending_groups = [
+            {
+                'pattern': g['pattern'],
+                'sample_description': g['sample_description'],
+                'raw_category': g['raw_category'],
+                'charges_count': g['charges_count'],
+                'total_amount': f"{quantize_money(g['total_amount']):.2f}",
+                'total_amount_fmt': format_brl_number(quantize_money(g['total_amount'])),
+                'cards_summary': g['cards_summary'],
+                'owners': [b['label'] for b in g['owner_badges']],
+                'suggested_categories': g['suggested_categories'],
+            }
+            for g in hub['pending_groups'][:25]
+        ]
+        category_totals = [
+            {
+                'name': c['name'],
+                'total_fmt': format_brl_number(quantize_money(c['total'])),
+                'pct': c['pct'],
+                'count': c['count'],
+            }
+            for c in hub['category_cards']
+        ]
+        rules = [
+            {
+                'id': r.pk,
+                'match_pattern': r.match_pattern,
+                'category': r.category,
+                'source': r.source,
+                'matched_count': getattr(r, 'matched_count', 0),
+            }
+            for r in hub['rules'][:25]
+        ]
+
+        self._add_source(
+            'categories',
+            'Categorias e triagem',
+            f'/plano/categorias/?mes={month_key}',
+        )
+        return {
+            'month': month_key,
+            'owner': clean_owner,
+            'canonical_categories': list(CANONICAL_CATEGORIES),
+            'pending_groups_count': hub['pending_groups_count'],
+            'pending_charges_count': hub['pending_charges_count'],
+            'pending_total_fmt': format_brl_number(quantize_money(hub['pending_total'])),
+            'total_charges_count': hub['total_charges_count'],
+            'categorized_charges_count': hub['categorized_charges_count'],
+            'categorized_pct': hub['categorized_pct'],
+            'pending_groups': pending_groups,
+            'category_totals': category_totals,
+            'rules_count': len(hub['rules']),
+            'rules': rules,
+        }
+
+    def categorize_merchant(
+        self,
+        pattern: str,
+        category: str,
+        apply_to_merchant: bool = True,
+        owner: str | None = 'all',
+    ) -> dict:
+        raw_pat = (pattern or '').strip()
+        clean_pat = extract_merchant_pattern(raw_pat) or normalize_merchant_text(raw_pat)
+        if len(clean_pat) < 3:
+            return {'error': 'Informe um estabelecimento válido (mínimo 3 letras).'}
+
+        canon_map = {normalize_text(c): c for c in CANONICAL_CATEGORIES}
+        canonical_cat = canon_map.get(normalize_text(category or ''))
+        if not canonical_cat:
+            return {
+                'error': 'Categoria inválida. Use uma das categorias oficiais do Lar.',
+                'allowed_categories': list(CANONICAL_CATEGORIES),
+            }
+
+        clean_owner = _normalize_owner_filter(owner)
+        if clean_owner not in {'all', 'self', 'spouse'}:
+            clean_owner = 'all'
+        learn = _coerce_bool(apply_to_merchant, default=True)
+
+        charges = list(
+            category_charges_for_owner(
+                household=self.household,
+                owner_param=clean_owner,
+            ).select_related('item')
+        )
+        matched = []
+        for ch in charges:
+            norm_desc = normalize_merchant_text(ch.description)
+            if clean_pat in norm_desc or norm_desc in clean_pat:
+                matched.append(ch)
+
+        if matched:
+            result = apply_manual_charge_category(
+                household=self.household,
+                user=self.user,
+                charge=matched[0],
+                additional_charges=matched[1:],
+                category=canonical_cat,
+                apply_to_merchant=learn,
+            )
+            updated_count = result['updated_count']
+            rule_saved = result['rule_saved']
+        elif learn:
+            CardCategoryRule.objects.update_or_create(
+                household=self.household,
+                match_pattern=clean_pat,
+                defaults={
+                    'category': canonical_cat,
+                    'source': CardCategoryRule.SOURCE_MANUAL,
+                    'created_by': self.user,
+                },
+            )
+            updated_count = 0
+            rule_saved = True
+        else:
+            return {
+                'error': f'Nenhuma compra encontrada para "{raw_pat}" neste Lar.',
+            }
+
+        progress = build_categories_progress(
+            household=self.household,
+            owner_param=clean_owner,
+        )
+        self.actions.append(
+            {
+                'type': 'categorize_merchant',
+                'pattern': clean_pat,
+                'category': canonical_cat,
+                'updated_count': updated_count,
+                'label': f'{clean_pat} → {canonical_cat} ({updated_count} compra(s))',
+            }
+        )
+        self._add_source('categories', 'Categorias e triagem', '/plano/categorias/')
+        return {
+            'updated': True,
+            'pattern': clean_pat,
+            'category': canonical_cat,
+            'updated_count': updated_count,
+            'rule_saved': rule_saved,
+            'pending_groups_count': progress['pending_groups_count'],
+            'pending_charges_count': progress['pending_charges_count'],
+            'categorized_pct': progress['categorized_pct'],
+        }
+
+    def run_smart_categorization(self, use_ai: bool = True) -> dict:
+        result = recategorize_household_charges(
+            household=self.household,
+            user=self.user,
+            use_ai=_coerce_bool(use_ai, default=True),
+        )
+        self.actions.append(
+            {
+                'type': 'smart_categorize',
+                'updated_count': result['updated_count'],
+                'label': (
+                    f"Organização inteligente: {result['updated_count']} compra(s) atualizada(s)"
+                ),
+            }
+        )
+        self._add_source('categories', 'Categorias e triagem', '/plano/categorias/')
+        return result
+
+    def list_card_recurring_rules(
+        self,
+        month: str | None = None,
+        owner: str | None = 'all',
+        card_query: str | None = None,
+    ) -> dict:
+        target_month = parse_month_param(month, fallback=self.default_month)
+        month_key = f'{target_month:%Y-%m}'
+        clean_owner = _normalize_owner_filter(owner)
+        if clean_owner not in {'all', 'self', 'spouse'}:
+            clean_owner = 'all'
+
+        detail = build_card_expenses_detail(
+            household=self.household,
+            month=target_month,
+            owner_param=clean_owner,
+        )
+        norm_card = normalize_text(card_query) if card_query else ''
+        rules = []
+        for row in detail['recurring_rules']:
+            rule = row['rule']
+            if norm_card and norm_card not in normalize_text(rule.item.name):
+                continue
+            rules.append(
+                {
+                    'id': rule.pk,
+                    'name': rule.name,
+                    'card_name': rule.item.name,
+                    'owner': row['owner_name'],
+                    'expected_amount_fmt': format_brl_number(rule.expected_amount),
+                    'currency_code': rule.currency_code,
+                    'foreign_amount_fmt': (
+                        format_brl_number(rule.foreign_amount)
+                        if rule.foreign_amount is not None
+                        else ''
+                    ),
+                    'expected_day': rule.expected_day,
+                    'total_installments': rule.total_installments,
+                    'month_status': row['month_status'],
+                    'month_status_label': row['month_status_label'],
+                    'is_active': rule.is_active,
+                    'is_dismissed': rule.is_dismissed,
+                    'auto_detected': rule.auto_detected,
+                }
+            )
+
+        self._add_source(
+            'cards',
+            f'Assinaturas e previstos ({month_key})',
+            f'/plano/faturas/?mes={month_key}',
+        )
+        return {
+            'month': month_key,
+            'owner': clean_owner,
+            'rules_count': len(rules),
+            'recurring_active_monthly_total_fmt': format_brl_number(
+                detail['recurring_active_monthly_total']
+            ),
+            'rules': rules,
+        }
+
+    def create_card_recurring_rule(
+        self,
+        card_query: str,
+        name: str,
+        expected_amount,
+        currency_code: str = 'BRL',
+        expected_day: int | None = None,
+        total_installments: int | None = None,
+        start_month: str | None = None,
+        purchase_date: str | None = None,
+    ) -> dict:
+        clean_name = re.sub(r'\s+', ' ', (name or '').strip())[:120]
+        if not clean_name:
+            return {'error': 'Informe o nome da assinatura ou compra prevista.'}
+
+        cards = list(
+            MonthlyPlanItem.objects.filter(
+                household=self.household,
+                debt_type=MonthlyPlanItem.CARD,
+                is_active=True,
+            ).select_related('financial_owner')
+        )
+        norm_q = normalize_text(card_query or '')
+        matches = [c for c in cards if norm_q and norm_q in normalize_text(c.name)]
+        if len(matches) != 1:
+            return {
+                'error': (
+                    'Cartão não encontrado ou ambíguo. Informe exatamente qual cartão.'
+                ),
+                'available_cards': [
+                    f'{c.name} ({c.financial_owner.name})' for c in cards
+                ],
+            }
+        card = matches[0]
+
+        try:
+            amount_dec = parse_exact_decimal(expected_amount)
+        except ValueError as exc:
+            return {'error': str(exc)}
+        if amount_dec <= ZERO:
+            return {'error': 'O valor previsto deve ser maior que zero.'}
+
+        cur = (currency_code or 'BRL').strip().upper()[:8]
+        if cur not in {'BRL', 'USD'}:
+            cur = 'BRL'
+        foreign_amt = amount_dec if cur == 'USD' else None
+        brl_amt = (
+            quantize_money(amount_dec * USD_FORECAST_RATE)
+            if cur == 'USD'
+            else amount_dec
+        )
+
+        day_val = _coerce_int(expected_day) if expected_day is not None else None
+        if day_val is None:
+            day_val = card.due_day or 10
+        day_val = max(1, min(31, day_val))
+
+        inst_val = (
+            _coerce_int(total_installments) if total_installments is not None else None
+        )
+        parsed_start = parse_strict_month(start_month) if start_month else None
+        parsed_purchase = None
+        if purchase_date and isinstance(purchase_date, str):
+            try:
+                parsed_purchase = date.fromisoformat(purchase_date.strip())
+            except ValueError:
+                return {'error': 'Data da compra inválida (use AAAA-MM-DD).'}
+        if inst_val is not None and parsed_start is None and parsed_purchase is None:
+            parsed_start = determine_open_cycle_month(card, self.default_month)
+
+        pattern = CardRecurringRule.normalize_pattern(clean_name)
+        if not pattern:
+            return {'error': 'Não foi possível gerar identificador para esta compra.'}
+
+        rule = CardRecurringRule(
+            household=self.household,
+            item=card,
+            name=clean_name,
+            match_pattern=pattern,
+            currency_code=cur,
+            foreign_amount=foreign_amt,
+            expected_amount=brl_amt,
+            expected_day=day_val,
+            purchase_date=parsed_purchase,
+            start_month=parsed_start,
+            total_installments=inst_val,
+            auto_detected=False,
+            is_active=True,
+            is_dismissed=False,
+        )
+        try:
+            rule.full_clean()
+        except ValidationError as exc:
+            return {'error': 'Dados inválidos.', 'details': exc.message_dict}
+
+        with db_transaction.atomic():
+            saved_rule, created = CardRecurringRule.objects.update_or_create(
+                household=self.household,
+                item=card,
+                match_pattern=rule.match_pattern,
+                defaults={
+                    'name': rule.name,
+                    'currency_code': rule.currency_code,
+                    'foreign_amount': rule.foreign_amount,
+                    'expected_amount': rule.expected_amount,
+                    'expected_day': rule.expected_day,
+                    'purchase_date': rule.purchase_date,
+                    'start_month': rule.start_month,
+                    'total_installments': rule.total_installments,
+                    'auto_detected': False,
+                    'is_active': True,
+                    'is_dismissed': False,
+                },
+            )
+            open_cycle = determine_open_cycle_month(card, self.default_month)
+            reconcile_card_recurring_forecasts(
+                household=self.household,
+                plan_item=card,
+                open_cycle_month=open_cycle,
+            )
+
+        self.actions.append(
+            {
+                'type': 'create_card_recurring_rule',
+                'rule_id': saved_rule.pk,
+                'label': (
+                    f'{saved_rule.name} ({card.name}) — '
+                    f'R$ {format_brl_number(saved_rule.expected_amount)}'
+                ),
+            }
+        )
+        self._add_source('cards', 'Faturas e gastos', '/plano/faturas/')
+        return {
+            'created': created,
+            'rule_id': saved_rule.pk,
+            'name': saved_rule.name,
+            'card_name': card.name,
+            'expected_amount_fmt': format_brl_number(saved_rule.expected_amount),
+            'currency_code': saved_rule.currency_code,
+            'total_installments': saved_rule.total_installments,
+        }
+
+    def manage_card_recurring_rule(
+        self,
+        rule_id: int,
+        action: str,
+        month: str | None = None,
+    ) -> dict:
+        coerced_id = _coerce_int(rule_id)
+        if coerced_id is None:
+            return {'error': 'ID da regra inválido.'}
+        rule = (
+            CardRecurringRule.objects.filter(
+                household=self.household,
+                pk=coerced_id,
+            )
+            .select_related('item')
+            .first()
+        )
+        if rule is None:
+            return {'error': 'Regra prevista não encontrada neste Lar.'}
+
+        clean_action = (action or '').strip().lower()
+        now_skipped = None
+        if clean_action == 'pause':
+            rule.is_active = False
+            rule.is_dismissed = True
+            rule.save(update_fields=['is_active', 'is_dismissed', 'updated_at'])
+            label = f'Pausada: {rule.name}'
+        elif clean_action == 'resume':
+            rule.is_active = True
+            rule.is_dismissed = False
+            rule.save(update_fields=['is_active', 'is_dismissed', 'updated_at'])
+            label = f'Reativada: {rule.name}'
+        elif clean_action == 'skip_month':
+            target_month = parse_month_param(month, fallback=self.default_month)
+            now_skipped = rule.toggle_skip_month(target_month)
+            status_word = 'Dispensada' if now_skipped else 'Restaurada'
+            label = f'{status_word} em {target_month:%Y-%m}: {rule.name}'
+        else:
+            return {'error': "Ação inválida. Use 'pause', 'resume' ou 'skip_month'."}
+
+        open_cycle = determine_open_cycle_month(rule.item, self.default_month)
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=rule.item,
+            open_cycle_month=open_cycle,
+        )
+        self.actions.append(
+            {'type': 'manage_card_recurring_rule', 'rule_id': rule.pk, 'label': label}
+        )
+        self._add_source('cards', 'Faturas e gastos', '/plano/faturas/')
+        return {
+            'updated': True,
+            'rule_id': rule.pk,
+            'name': rule.name,
+            'action': clean_action,
+            'is_active': rule.is_active,
+            'is_dismissed': rule.is_dismissed,
+            'skipped_month': now_skipped,
+        }
+
+    def archive_plan_item(self, item_id: int) -> dict:
+        coerced_id = _coerce_int(item_id)
+        if coerced_id is None:
+            return {'error': 'ID inválido.'}
+        item = MonthlyPlanItem.objects.filter(
+            household=self.household,
+            pk=coerced_id,
+        ).first()
+        if item is None:
+            return {'error': 'Item não encontrado neste Lar.'}
+        item.is_active = False
+        item.save(update_fields=['is_active', 'updated_at'])
+        self.actions.append(
+            {
+                'type': 'archive_plan_item',
+                'item_id': item.pk,
+                'label': f'Arquivado: {item.name}',
+            }
+        )
+        self._add_source('month', 'Mês atual', '/plano/')
+        return {'archived': True, 'item_id': item.pk, 'name': item.name}
+
+    def get_openfinance_status(self) -> dict:
+        items = list(
+            PluggyItem.objects.filter(household=self.household).order_by(
+                'owner_profile', 'connector_name'
+            )
+        )
+        links_by_item = {}
+        for link in PluggyAccountLink.objects.filter(
+            household=self.household,
+            pluggy_subtype='CREDIT_CARD',
+        ):
+            links_by_item[link.item_id] = links_by_item.get(link.item_id, 0) + 1
+
+        connections = [
+            {
+                'connector_name': item.connector_name,
+                'owner_profile': item.owner_profile,
+                'owner_label': item.get_owner_profile_display(),
+                'status': item.status,
+                'linked_cards_count': links_by_item.get(item.pk, 0),
+                'last_synced_at': (
+                    item.last_synced_at.isoformat() if item.last_synced_at else None
+                ),
+            }
+            for item in items
+        ]
+        self._add_source('connections', 'Conexões Open Finance', '/plano/conexoes/')
+        return {
+            'connections_count': len(connections),
+            'linked_cards_total': sum(links_by_item.values()),
+            'connections': connections,
         }

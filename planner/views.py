@@ -1352,6 +1352,19 @@ class CardMerchantTriageView(PlannerBaseMixin, View):
             if not ordered:
                 return error('Compra não encontrada.', 404)
 
+            # Never overwrite charges that were manually categorized in another tab
+            # since this triage queue was loaded.
+            if not self.allow_patterns and any(
+                ch.category_source == CardStatementCharge.CATEGORY_SOURCE_MANUAL
+                and ch.category not in PENDING_CATEGORIES
+                for ch in ordered
+            ):
+                return error(
+                    'Alguma compra já foi categorizada manualmente em outra aba. '
+                    'Atualize a lista e tente novamente.',
+                    409,
+                )
+
             # A stale group must not teach a rule for a different merchant.
             pattern = data.get('pattern', '').strip()
             if (

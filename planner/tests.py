@@ -3608,6 +3608,77 @@ class CategoriesHubTest(TestCase):
         self.assertEqual(foreign.category, '')
         self.assertFalse(CardCategoryRule.objects.filter(household=self.other).exists())
 
+    def test_review_fixes_dl_google_stale_triage_and_specific_rule_precedence(self):
+        from planner.categorization import (
+            recategorize_household_charges,
+            resolve_charge_category,
+        )
+
+        # 1. DL GOOGLE stays classified (Assinaturas e Telecom), not Outros
+        dl_cat, _ = resolve_charge_category('DL GOOGLE*Google One', raw_category='Services')
+        self.assertEqual(dl_cat, 'Assinaturas e Telecom')
+
+        # 2. Stale triage tab refuses (409) to overwrite a manual non-pending edit
+        stale = self.charge('Loja Stale', category='Outros')
+        stale.category = 'Casa e Utilidades'
+        stale.category_source = CardStatementCharge.CATEGORY_SOURCE_MANUAL
+        stale.save(update_fields=['category', 'category_source'])
+        resp = self.client.post(
+            reverse('planner:card_merchant_triage'),
+            {
+                'charge_ids': [stale.pk],
+                'pattern': 'loja stale',
+                'category': 'Pet',
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(resp.status_code, 409)
+        stale.refresh_from_db()
+        self.assertEqual(stale.category, 'Casa e Utilidades')
+
+        # 3. Editing a broad rule does not clobber a more specific rule
+        broad_rule = CardCategoryRule.objects.create(
+            household=self.household,
+            match_pattern='loja azul',
+            category='Outros',
+            source=CardCategoryRule.SOURCE_MANUAL,
+        )
+        CardCategoryRule.objects.create(
+            household=self.household,
+            match_pattern='loja azul centro',
+            category='Pet',
+            source=CardCategoryRule.SOURCE_MANUAL,
+        )
+        ch_broad = self.charge('Loja Azul Norte', category='Outros')
+        ch_spec = self.charge('Loja Azul Centro', category='Pet')
+        self.client.post(
+            reverse('planner:card_category_rule_update', kwargs={'rule_id': broad_rule.pk}),
+            {'category': 'Mercado'},
+        )
+        ch_broad.refresh_from_db()
+        ch_spec.refresh_from_db()
+        self.assertEqual(ch_broad.category, 'Mercado')
+        self.assertEqual(ch_spec.category, 'Pet')
+
+        # 4. Concurrent manual edit made during Gemini HTTP wait is preserved
+        race_ch = self.charge('Loja Race Unica', category='Outros', raw_category='Services')
+
+        def race_gemini(merchants):
+            CardStatementCharge.objects.filter(pk=race_ch.pk).update(
+                category='Educação',
+                category_source=CardStatementCharge.CATEGORY_SOURCE_MANUAL,
+            )
+            return {'loja race unica': 'Casa e Utilidades'}
+
+        with (
+            mock.patch.dict('os.environ', {'GEMINI_API_KEY': 'fake-key'}),
+            mock.patch('planner.categorization.classify_merchants_with_gemini', side_effect=race_gemini),
+        ):
+            recategorize_household_charges(household=self.household, user=self.user, use_ai=True)
+        race_ch.refresh_from_db()
+        self.assertEqual(race_ch.category, 'Educação')
+        self.assertEqual(race_ch.category_source, CardStatementCharge.CATEGORY_SOURCE_MANUAL)
+
     def test_invalid_and_cross_household_selections_do_not_write(self):
         own = self.charge('Loja Azul')
         foreign = self.charge('Loja Azul', card=self.foreign)

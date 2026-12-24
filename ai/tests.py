@@ -558,3 +558,278 @@ class AssistantChatViewTest(AssistantBaseTestCase):
         self.assertIsInstance(payload['actions'], list)
         self.assertIsInstance(payload['tools_used'], list)
         self.assertIn('8.000,00', payload['answer'])
+
+
+class AssistantExpandedToolsTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='ai-power@example.com',
+            password='strong-password-123',
+        )
+        self.household = ensure_household_for_user(self.user)
+        self.owner_self = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SELF
+        )
+        self.owner_spouse = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SPOUSE
+        )
+        self.card_self = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=self.owner_self,
+            name='Cartão Inter Gold',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=10,
+            closing_day=4,
+            credit_limit=Decimal('5000.00'),
+            available_credit_limit=Decimal('3200.00'),
+            start_month=date(2026, 12, 1),
+        )
+        self.card_spouse = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=self.owner_spouse,
+            name='Cartão Esposa Nubank',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=15,
+            closing_day=8,
+            credit_limit=Decimal('4000.00'),
+            available_credit_limit=Decimal('2500.00'),
+            start_month=date(2026, 12, 1),
+        )
+        # Isolated other household
+        self.other_user = User.objects.create_user(
+            email='other-ai@example.com',
+            password='strong-password-123',
+        )
+        self.other_household = ensure_household_for_user(self.other_user)
+        self.other_owner = FinancialOwner.objects.get(
+            household=self.other_household, type=FinancialOwner.SELF
+        )
+        self.other_card = MonthlyPlanItem.objects.create(
+            household=self.other_household,
+            created_by=self.other_user,
+            financial_owner=self.other_owner,
+            name='Cartão Externo AI',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            credit_limit=Decimal('99999.00'),
+            available_credit_limit=Decimal('99999.00'),
+            start_month=date(2026, 12, 1),
+        )
+        self.executor = ToolExecutor(
+            household=self.household,
+            user=self.user,
+            default_month=date(2027, 1, 1),
+        )
+
+    def test_credit_limits_and_openfinance_status_are_household_scoped(self):
+        from openfinance.models import PluggyItem
+
+        PluggyItem.objects.create(
+            household=self.household,
+            owner_profile=PluggyItem.PROFILE_SELF,
+            item_id='pluggy-self-1',
+            connector_id=201,
+            connector_name='Inter',
+            status='UPDATED',
+        )
+        PluggyItem.objects.create(
+            household=self.other_household,
+            owner_profile=PluggyItem.PROFILE_SELF,
+            item_id='pluggy-other-1',
+            connector_id=202,
+            connector_name='Banco Externo',
+            status='UPDATED',
+        )
+
+        limits = self.executor.execute('get_credit_limits', {'month': '2027-01'})
+        self.assertEqual(limits['total']['credit_limit_fmt'], '9.000,00')
+        self.assertEqual(limits['total']['free_after_forecast_fmt'], '5.700,00')
+        self.assertEqual(len(limits['by_owner']), 2)
+        self.assertEqual(len(limits['by_card']), 2)
+        inter_card = next(c for c in limits['by_card'] if c['id'] == self.card_self.pk)
+        self.assertEqual(inter_card['best_purchase_day'], 5)
+        self.assertNotIn('99.999,00', json.dumps(limits))
+
+        of = self.executor.execute('get_openfinance_status', {})
+        self.assertEqual(of['connections_count'], 1)
+        self.assertEqual(of['connections'][0]['connector_name'], 'Inter')
+
+    def test_categories_pending_categorize_merchant_and_smart_categorization(self):
+        from planner.models import CardCategoryRule
+
+        ch = CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card_self,
+            external_id='ai-cat-1',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 18),
+            description='MARICOTA VILA VELHA BRA',
+            category='Outros',
+            raw_category='Services',
+            amount=Decimal('125.00'),
+        )
+        other_ch = CardStatementCharge.objects.create(
+            household=self.other_household,
+            item=self.other_card,
+            external_id='ai-cat-other',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 18),
+            description='MARICOTA VILA VELHA BRA',
+            category='Outros',
+            amount=Decimal('50.00'),
+        )
+
+        # Invalid category rejected cleanly
+        bad = self.executor.execute(
+            'categorize_merchant',
+            {'pattern': 'maricota', 'category': 'Categoria Inventada'},
+        )
+        self.assertIn('error', bad)
+        self.assertIn('allowed_categories', bad)
+
+        # Pending queue sees maricota
+        pending = self.executor.execute('get_categories_and_pending', {'month': '2027-01'})
+        self.assertEqual(pending['pending_groups_count'], 1)
+        self.assertEqual(pending['pending_groups'][0]['pattern'], 'maricota')
+
+        # Apply category (accent/case insensitive) -> updates charge + creates rule, isolated
+        applied = self.executor.execute(
+            'categorize_merchant',
+            {'pattern': 'maricota', 'category': 'restaurantes e delivery'},
+        )
+        self.assertTrue(applied['updated'])
+        self.assertEqual(applied['pending_groups_count'], 0)
+        self.assertEqual(applied['categorized_pct'], 100)
+        ch.refresh_from_db()
+        other_ch.refresh_from_db()
+        self.assertEqual(ch.category, 'Restaurantes e Delivery')
+        self.assertEqual(other_ch.category, 'Outros')
+        self.assertTrue(
+            CardCategoryRule.objects.filter(
+                household=self.household, match_pattern='maricota'
+            ).exists()
+        )
+
+        # Enriched statement charges filter by owner & category
+        filtered = self.executor.execute(
+            'get_card_statement_charges',
+            {'month': '2027-01', 'owner': 'self', 'category': 'Restaurantes'},
+        )
+        self.assertEqual(filtered['charges_count'], 1)
+        self.assertIn('posted_total_fmt', filtered)
+        self.assertEqual(filtered['charges'][0]['owner_name'], self.owner_self.name)
+
+        # Smart categorization tool works with mocked Gemini
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card_self,
+            external_id='ai-cat-2',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 20),
+            description='ZXYW LOJA DESCONHECIDA',
+            category='Outros',
+            raw_category='Services',
+            amount=Decimal('75.00'),
+        )
+        with (
+            mock.patch.dict(os.environ, {'GEMINI_API_KEY': 'fake-key'}),
+            mock.patch(
+                'planner.categorization._call_gemini_json',
+                return_value={'zxyw loja desconhecida': 'Casa e Utilidades'},
+            ),
+        ):
+            smart = self.executor.execute('run_smart_categorization', {'use_ai': True})
+        self.assertEqual(smart['ai_rules_created'], 1)
+
+    def test_card_recurring_crud_archive_and_end_to_end_turn(self):
+        # Create USD recurring rule
+        created = self.executor.execute(
+            'create_card_recurring_rule',
+            {
+                'card_query': 'Inter',
+                'name': 'OpenAI ChatGPT',
+                'expected_amount': '20.00',
+                'currency_code': 'USD',
+                'expected_day': 12,
+            },
+        )
+        self.assertTrue(created['created'])
+        self.assertEqual(created['expected_amount_fmt'], '120,00')
+        rule_id = created['rule_id']
+
+        listed = self.executor.execute('list_card_recurring_rules', {'month': '2027-01'})
+        self.assertEqual(listed['rules_count'], 1)
+
+        paused = self.executor.execute(
+            'manage_card_recurring_rule', {'rule_id': rule_id, 'action': 'pause'}
+        )
+        self.assertFalse(paused['is_active'])
+
+        resumed = self.executor.execute(
+            'manage_card_recurring_rule', {'rule_id': rule_id, 'action': 'resume'}
+        )
+        self.assertTrue(resumed['is_active'])
+
+        skipped = self.executor.execute(
+            'manage_card_recurring_rule',
+            {'rule_id': rule_id, 'action': 'skip_month', 'month': '2027-01'},
+        )
+        self.assertTrue(skipped['skipped_month'])
+
+        # Soft archive rejects other household items
+        denied = self.executor.execute('archive_plan_item', {'item_id': self.other_card.pk})
+        self.assertIn('error', denied)
+        archived = self.executor.execute('archive_plan_item', {'item_id': self.card_spouse.pk})
+        self.assertTrue(archived['archived'])
+        self.card_spouse.refresh_from_db()
+        self.assertFalse(self.card_spouse.is_active)
+
+        # End-to-end Gemini turn calling get_categories_and_pending -> finalize answer
+        calls = []
+
+        def fake_gemini(url, payload, headers):
+            calls.append(payload)
+            if len(calls) == 1:
+                return {
+                    'candidates': [
+                        {
+                            'content': {
+                                'role': 'model',
+                                'parts': [
+                                    {
+                                        'functionCall': {
+                                            'name': 'get_categories_and_pending',
+                                            'args': {'month': '2027-01'},
+                                        }
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                }
+            return {
+                'candidates': [
+                    {
+                        'content': {
+                            'role': 'model',
+                            'parts': [{'text': 'Tudo certo! Você está em Inbox Zero.'}],
+                        }
+                    }
+                ]
+            }
+
+        with mock.patch.dict(os.environ, {'GEMINI_API_KEY': 'fake-key'}):
+            turn = run_assistant_turn(
+                household=self.household,
+                user=self.user,
+                message='Quais compras estão sem categoria?',
+                month_key='2027-01',
+                requester=fake_gemini,
+            )
+        self.assertEqual(turn['mode'], 'gemini')
+        self.assertIn('get_categories_and_pending', turn['tools_used'])
+        self.assertIn('Inbox Zero', turn['answer'])
