@@ -141,11 +141,14 @@
     </div>
     <div class="mx-mini-cols" aria-label="Projeção de faturas dos próximos 5 meses">
       {% for pt in card_future_series %}
-        <a href="{% url 'planner:card_expenses' %}?mes={{ pt.key }}" class="mx-mc" title="{{ pt.label }}: R$ {{ pt.total|brl }}">
+        <a href="{% url 'planner:card_expenses' %}?mes={{ pt.key }}&owner={{ owner_filter }}"
+           class="mx-mc"
+           title="{{ pt.label }}: R$ {{ pt.total|brl }}{% if pt.forecast_total > 0 %} (fatura R$ {{ pt.bill_total|brl }} + prev. R$ {{ pt.forecast_total|brl }}){% endif %}">
           <span class="mx-mc-track">
             <i class="{% if forloop.first %}is-now{% elif forloop.counter <= 3 %}is-mid{% else %}is-far{% endif %}" style="height:{{ pt.height_pct }}%;"></i>
           </span>
           <span class="mx-mc-lbl">{{ pt.label }}</span>
+          <span class="mx-mc-val num">{{ pt.short_total }}</span>
         </a>
       {% endfor %}
     </div>

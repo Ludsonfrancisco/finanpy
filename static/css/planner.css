@@ -2276,12 +2276,52 @@ select {
   min-width: 0;
 }
 
+.fx-tile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
 .fx-tile-name {
   font-size: 11px;
   color: var(--p-titanium-muted);
-  white-space: nowrap;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fx-tile-owner {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1.3;
+}
+
+.fx-tile-owner.is-self {
+  background: rgba(224, 170, 80, 0.18);
+  color: #E0AA50;
+}
+
+.fx-tile-owner.is-spouse {
+  background: rgba(141, 189, 214, 0.18);
+  color: #9AC7DE;
+}
+
+.fx-tile-owner.is-shared {
+  background: rgba(243, 240, 234, 0.12);
+  color: var(--p-titanium-muted);
+}
+
+.fx-card-owner-tag {
+  font-size: 10.5px;
+  color: var(--p-ink-subtle);
+  font-weight: 500;
 }
 
 .fx-tile-val {
@@ -3634,6 +3674,13 @@ select {
 .mx-mc-lbl {
   font-size: 10.5px;
   color: var(--p-titanium-muted);
+}
+
+.mx-mc-val {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: rgba(243, 240, 234, 0.68);
+  line-height: 1.1;
 }
 
 .mx-bento {
@@ -7480,6 +7527,10 @@ select {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
+  }
+
+  .fx-header-actions > .fx-seg {
+    grid-column: 1 / -1;
   }
 
   .fx-header-actions > * {

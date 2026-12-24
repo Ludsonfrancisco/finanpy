@@ -153,6 +153,19 @@ class ResolvedRow:
         return self.item.get_debt_type_display()
 
 
+def _compact_brl(val: Decimal) -> str:
+    """Format Decimal concisely for tiny chart axis labels (e.g. 8,5k or 649)."""
+    amount = max(quantize_money(val), ZERO)
+    if amount == ZERO:
+        return '0'
+    if amount >= Decimal('1000'):
+        short = (amount / Decimal('1000')).quantize(
+            Decimal('0.1'), rounding=ROUND_HALF_UP
+        )
+        return f'{short:.1f}k'.replace('.', ',')
+    return f'{amount.quantize(Decimal("1"), rounding=ROUND_HALF_UP):.0f}'
+
+
 def _base_items_qs(household: Household, owner: FinancialOwner | None) -> QuerySet:
     qs = (
         MonthlyPlanItem.objects.filter(household=household, is_active=True)
@@ -541,6 +554,13 @@ def build_month_snapshot(
             }
         )
 
+    all_needed_forecasts = _pending_card_forecasts_by_month(
+        household=household,
+        card_items=card_items,
+        months=needed_months,
+        entries=entries,
+    )
+
     card_future_series = []
     for m in card_future_months:
         _, m_exp, _ = resolve_month_rows(
@@ -549,13 +569,18 @@ def build_month_snapshot(
             month=m,
             household_income_total=household_incomes[m],
         )
-        m_total = sum((r.amount for r in m_exp if not r.is_paid), ZERO)
+        m_bill = quantize_money(sum((r.amount for r in m_exp if not r.is_paid), ZERO))
+        m_forecast = quantize_money(all_needed_forecasts.get(m, ZERO))
+        m_total = quantize_money(m_bill + m_forecast)
         card_future_series.append(
             {
                 'month': m,
                 'key': f'{m:%Y-%m}',
                 'label': format_month_short(m),
+                'bill_total': m_bill,
+                'forecast_total': m_forecast,
                 'total': m_total,
+                'short_total': _compact_brl(m_total),
             }
         )
     max_future_card = max((p['total'] for p in card_future_series), default=ZERO)
@@ -567,12 +592,7 @@ def build_month_snapshot(
         )
 
     # Monthly projection series for main chart
-    proj_forecasts = _pending_card_forecasts_by_month(
-        household=household,
-        card_items=card_items,
-        months=proj_months,
-        entries=entries,
-    )
+    proj_forecasts = all_needed_forecasts
     chart_series = []
     for m in proj_months:
         _, m_exp, m_inc = resolve_month_rows(
@@ -1591,18 +1611,42 @@ def build_card_expenses_detail(
     card_id: int | None = None,
     kind: str = 'all',
     query: str = '',
+    owner_param: str = 'all',
 ) -> dict:
     """Build detailed card statement, forecast breakdown, and recurring subscriptions."""
     target = normalize_month(month)
-    card_items = list(
+    clean_owner = (owner_param or 'all').strip().lower()
+    if clean_owner not in {'all', 'self', 'spouse'}:
+        clean_owner = 'all'
+
+    owner_rank = {
+        FinancialOwner.SELF: 0,
+        FinancialOwner.SPOUSE: 1,
+        FinancialOwner.SHARED: 2,
+    }
+    all_household_card_items = list(
         MonthlyPlanItem.objects.filter(
             household=household,
             debt_type=MonthlyPlanItem.CARD,
             is_active=True,
-        )
-        .select_related('financial_owner')
-        .order_by('financial_owner__id', 'sort_order', 'name')
+        ).select_related('financial_owner')
     )
+    all_household_card_items.sort(
+        key=lambda c: (owner_rank.get(c.financial_owner.type, 9), c.sort_order, c.name)
+    )
+    if clean_owner == 'self':
+        card_items = [
+            c for c in all_household_card_items if c.financial_owner.type == FinancialOwner.SELF
+        ]
+    elif clean_owner == 'spouse':
+        card_items = [
+            c for c in all_household_card_items if c.financial_owner.type == FinancialOwner.SPOUSE
+        ]
+    else:
+        card_items = all_household_card_items
+
+    has_multiple_owners = len({c.financial_owner_id for c in all_household_card_items}) > 1
+
     selected_card = None
     if card_id:
         selected_card = next((c for c in card_items if c.pk == card_id), None)
@@ -1627,6 +1671,17 @@ def build_card_expenses_detail(
             'name': c.name,
             'short_name': _short_card_name(c.name),
             'abbr': _bank_abbr(c.name),
+            'owner_type': c.financial_owner.type,
+            'owner_name': c.financial_owner.name,
+            'owner_short': (
+                'Eu'
+                if c.financial_owner.type == FinancialOwner.SELF
+                else (
+                    'Esposa'
+                    if c.financial_owner.type == FinancialOwner.SPOUSE
+                    else c.financial_owner.name
+                )
+            ),
             'total': max(quantize_money(per_card_totals.get(c.pk, ZERO)), ZERO),
             'count': per_card_counts.get(c.pk, 0),
             'is_selected': selected_card is not None and c.pk == selected_card.pk,
@@ -1720,6 +1775,8 @@ def build_card_expenses_detail(
                 continue
         ch.card_abbr = _bank_abbr(ch.item.name)
         ch.card_short = _short_card_name(ch.item.name)
+        ch.owner_name = ch.item.financial_owner.name
+        ch.owner_type = ch.item.financial_owner.type
         filtered_charges.append(ch)
 
     filtered_total = sum((ch.amount for ch in filtered_charges), ZERO)
@@ -1845,6 +1902,8 @@ def build_card_expenses_detail(
                     ),
                     'card_abbr': _bank_abbr(rule.item.name),
                     'card_short': _short_card_name(rule.item.name),
+                    'owner_name': rule.item.financial_owner.name,
+                    'owner_type': rule.item.financial_owner.type,
                 }
             )
             continue
@@ -1889,6 +1948,8 @@ def build_card_expenses_detail(
                 ),
                 'card_abbr': _bank_abbr(rule.item.name),
                 'card_short': _short_card_name(rule.item.name),
+                'owner_name': rule.item.financial_owner.name,
+                'owner_type': rule.item.financial_owner.type,
             }
         )
 
@@ -1920,6 +1981,8 @@ def build_card_expenses_detail(
         'month_key': f'{target:%Y-%m}',
         'month_label': format_month_label(target),
         'month_pills': month_pills,
+        'owner_filter': clean_owner,
+        'has_multiple_owners': has_multiple_owners,
         'card_items': card_items,
         'card_breakdown': card_breakdown,
         'selected_card': selected_card,

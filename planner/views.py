@@ -224,6 +224,7 @@ class PlannerCardExpensesView(PlannerBaseMixin, TemplateView):
             card_id=card_id,
             kind=self.request.GET.get('tipo', 'all'),
             query=self.request.GET.get('q', ''),
+            owner_param=self.get_owner_param(),
         )
         context.update(detail)
         return context
@@ -340,9 +341,19 @@ def _parse_card_recurring_post(request, *, household, target_month):
     }, None
 
 
-def _card_recurring_query(month_key: str, card_param: str) -> str:
-    suffix = f'&cartao={card_param}' if card_param else ''
-    return f'?mes={month_key}{suffix}'
+def _clean_faturas_owner(raw: str | None) -> str:
+    val = (raw or '').strip().lower()
+    return val if val in {'all', 'self', 'spouse'} else ''
+
+
+def _card_recurring_query(month_key: str, card_param: str, owner_param: str = '') -> str:
+    parts = [f'mes={month_key}']
+    clean_owner = _clean_faturas_owner(owner_param)
+    if clean_owner:
+        parts.append(f'owner={clean_owner}')
+    if card_param:
+        parts.append(f'cartao={card_param}')
+    return '?' + '&'.join(parts)
 
 
 def _card_recurring_saved_message(rule: CardRecurringRule, *, verb: str) -> str:
@@ -365,7 +376,11 @@ class CardRecurringCreateView(PlannerBaseMixin, View):
     def post(self, request):
         month_key = (request.POST.get('mes') or '').strip()
         target_month = parse_month_param(month_key)
-        redirect_url = f"{reverse('planner:card_expenses')}?mes={target_month:%Y-%m}"
+        owner_param = _clean_faturas_owner(request.POST.get('owner') or request.GET.get('owner'))
+        redirect_url = (
+            f"{reverse('planner:card_expenses')}"
+            f"{_card_recurring_query(f'{target_month:%Y-%m}', '', owner_param)}"
+        )
         raw_card_id = (request.POST.get('item_id') or '').strip()
         try:
             card_pk = int(raw_card_id)
@@ -374,7 +389,8 @@ class CardRecurringCreateView(PlannerBaseMixin, View):
             return redirect(redirect_url)
 
         redirect_url = (
-            f"{reverse('planner:card_expenses')}?mes={target_month:%Y-%m}&cartao={card_pk}"
+            f"{reverse('planner:card_expenses')}"
+            f"{_card_recurring_query(f'{target_month:%Y-%m}', str(card_pk), owner_param)}"
         )
         data, error = _parse_card_recurring_post(
             request,
@@ -475,7 +491,8 @@ class CardRecurringUpdateView(PlannerBaseMixin, View):
         target_month = parse_month_param(request.POST.get('mes'))
         month_key = f'{target_month:%Y-%m}'
         card_param = (request.POST.get('cartao') or '').strip()
-        query = _card_recurring_query(month_key, card_param)
+        owner_param = _clean_faturas_owner(request.POST.get('owner') or request.GET.get('owner'))
+        query = _card_recurring_query(month_key, card_param, owner_param)
         edit_url = f"{reverse('planner:card_recurring_edit', kwargs={'rule_id': rule.pk})}{query}"
         list_url = f"{reverse('planner:card_expenses')}{query}#novo-previsto"
 
@@ -556,7 +573,8 @@ class CardRecurringDeleteView(PlannerBaseMixin, View):
         target_month = parse_month_param(request.POST.get('mes'))
         month_key = f'{target_month:%Y-%m}'
         card_param = (request.POST.get('cartao') or '').strip()
-        query = _card_recurring_query(month_key, card_param)
+        owner_param = _clean_faturas_owner(request.POST.get('owner') or request.GET.get('owner'))
+        query = _card_recurring_query(month_key, card_param, owner_param)
 
         rule_name = rule.name
         rule_item = rule.item
@@ -594,7 +612,8 @@ class CardRecurringSkipMonthView(PlannerBaseMixin, View):
         month_key = f'{target_month:%Y-%m}'
         month_label = format_month_label(target_month)
         card_param = (request.POST.get('cartao') or '').strip()
-        query = _card_recurring_query(month_key, card_param)
+        owner_param = _clean_faturas_owner(request.POST.get('owner') or request.GET.get('owner'))
+        query = _card_recurring_query(month_key, card_param, owner_param)
 
         now_skipped = rule.toggle_skip_month(target_month)
         open_cycle = min(determine_open_cycle_month(rule.item), target_month)
@@ -649,8 +668,9 @@ class CardRecurringToggleView(PlannerBaseMixin, View):
         )
         messages.success(request, status_msg)
         card_param = (request.POST.get('cartao') or '').strip()
-        suffix = f'&cartao={card_param}' if card_param else ''
-        return redirect(f"{reverse('planner:card_expenses')}?mes={target_month:%Y-%m}{suffix}")
+        owner_param = _clean_faturas_owner(request.POST.get('owner') or request.GET.get('owner'))
+        query = _card_recurring_query(f'{target_month:%Y-%m}', card_param, owner_param)
+        return redirect(f"{reverse('planner:card_expenses')}{query}")
 
 
 class PlannerConnectionsView(PlannerBaseMixin, TemplateView):

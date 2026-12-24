@@ -8,7 +8,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from accounts.models import Account
-from households.models import FinancialOwner
+from households.models import FinancialOwner, Household
 from households.services import ensure_household_for_user
 from openfinance.models import PluggyAccountLink, PluggyItem
 from planner.card_recurring import (
@@ -2351,3 +2351,262 @@ class CardRecurringAndExpensesDetailTest(TestCase):
             self.assertEqual(exp_keys[0], '2026-12')
             self.assertNotIn('2026-10', exp_keys)
             self.assertNotIn('2026-11', exp_keys)
+
+    def test_month_card_future_series_includes_pending_recurring_forecasts(self):
+        spouse_owner = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SPOUSE
+        )
+        self_card = MonthlyPlanItem.objects.create(
+            household=self.household,
+            financial_owner=self.owner_self,
+            created_by=self.user,
+            name='Inter (GOLD)',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            default_amount=Decimal('500.00'),
+            start_month=date(2027, 1, 1),
+        )
+        spouse_card = MonthlyPlanItem.objects.create(
+            household=self.household,
+            financial_owner=spouse_owner,
+            created_by=self.user,
+            name='Nubank (platinum)',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            default_amount=Decimal('1000.00'),
+            start_month=date(2027, 1, 1),
+        )
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=self_card,
+            month=date(2027, 1, 1),
+            amount=Decimal('500.00'),
+            is_paid=False,
+        )
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=spouse_card,
+            month=date(2027, 1, 1),
+            amount=Decimal('1000.00'),
+            is_paid=False,
+        )
+        rule_self = CardRecurringRule.objects.create(
+            household=self.household,
+            item=self_card,
+            name='OpenAI',
+            match_pattern='OPENAI',
+            expected_amount=Decimal('100.00'),
+            expected_day=20,
+            start_month=date(2027, 1, 1),
+        )
+        rule_spouse = CardRecurringRule.objects.create(
+            household=self.household,
+            item=spouse_card,
+            name='Academia',
+            match_pattern='ACADEMIA',
+            expected_amount=Decimal('150.00'),
+            expected_day=25,
+            start_month=date(2027, 1, 1),
+        )
+        for m in (date(2027, 1, 1), date(2027, 2, 1), date(2027, 3, 1)):
+            CardStatementCharge.objects.create(
+                household=self.household,
+                item=self_card,
+                recurring_rule=rule_self,
+                external_id=f'rec-self-{m:%Y-%m}',
+                bill_month=m,
+                transaction_date=m.replace(day=20),
+                description='OpenAI',
+                amount=Decimal('100.00'),
+                is_projected=True,
+            )
+            CardStatementCharge.objects.create(
+                household=self.household,
+                item=spouse_card,
+                recurring_rule=rule_spouse,
+                external_id=f'rec-spouse-{m:%Y-%m}',
+                bill_month=m,
+                transaction_date=m.replace(day=25),
+                description='Academia',
+                amount=Decimal('150.00'),
+                is_projected=True,
+            )
+
+        snap_all = build_month_snapshot(
+            household=self.household, month=date(2027, 1, 1), owner_param='all'
+        )
+        jan, fev, mar = snap_all['card_future_series'][:3]
+        self.assertEqual(jan['bill_total'], Decimal('1500.00'))
+        self.assertEqual(jan['forecast_total'], Decimal('250.00'))
+        self.assertEqual(jan['total'], Decimal('1750.00'))
+        self.assertEqual(jan['short_total'], '1,8k')
+        self.assertEqual(fev['forecast_total'], Decimal('250.00'))
+        self.assertEqual(fev['total'], Decimal('1750.00'))
+        self.assertEqual(mar['forecast_total'], Decimal('250.00'))
+
+        snap_self = build_month_snapshot(
+            household=self.household, month=date(2027, 1, 1), owner_param='self'
+        )
+        self.assertEqual(snap_self['card_future_series'][0]['bill_total'], Decimal('500.00'))
+        self.assertEqual(snap_self['card_future_series'][0]['forecast_total'], Decimal('100.00'))
+        self.assertEqual(snap_self['card_future_series'][0]['total'], Decimal('600.00'))
+        self.assertEqual(snap_self['card_future_series'][0]['short_total'], '600')
+
+        snap_spouse = build_month_snapshot(
+            household=self.household, month=date(2027, 1, 1), owner_param='spouse'
+        )
+        self.assertEqual(snap_spouse['card_future_series'][0]['total'], Decimal('1150.00'))
+        self.assertEqual(snap_spouse['card_future_series'][0]['short_total'], '1,2k')
+
+        self.client.force_login(self.user)
+        html = self.client.get(
+            reverse('planner:month'), {'mes': '2027-01', 'owner': 'spouse'}
+        ).content.decode('utf-8')
+        self.assertIn('?mes=2027-01&owner=spouse', html)
+        self.assertIn('mx-mc-val', html)
+        self.assertIn('1,2k', html)
+
+    def test_card_expenses_owner_filter_all_self_spouse_and_owner_badges(self):
+        spouse_owner = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SPOUSE
+        )
+        other_hh = Household.objects.create(name='Outro Lar Isolado')
+        other_owner = FinancialOwner.objects.create(
+            household=other_hh, name='Eu', type=FinancialOwner.SELF
+        )
+        other_card = MonthlyPlanItem.objects.create(
+            household=other_hh,
+            financial_owner=other_owner,
+            created_by=self.user,
+            name='Card Externo',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            default_amount=Decimal('999.00'),
+            start_month=date(2027, 1, 1),
+        )
+        CardStatementCharge.objects.create(
+            household=other_hh,
+            item=other_card,
+            external_id='ext-other-hh',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2027, 1, 5),
+            description='Compra Outro Lar',
+            category='Outros',
+            amount=Decimal('999.00'),
+        )
+
+        self_card = MonthlyPlanItem.objects.create(
+            household=self.household,
+            financial_owner=self.owner_self,
+            created_by=self.user,
+            name='Inter (GOLD)',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            default_amount=Decimal('200.00'),
+            start_month=date(2027, 1, 1),
+        )
+        spouse_card = MonthlyPlanItem.objects.create(
+            household=self.household,
+            financial_owner=spouse_owner,
+            created_by=self.user,
+            name='Inter (GOLD)',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            default_amount=Decimal('300.00'),
+            start_month=date(2027, 1, 1),
+        )
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self_card,
+            external_id='ext-self-1',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2027, 1, 10),
+            description='Compra Eu',
+            category='Tech',
+            amount=Decimal('200.00'),
+        )
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=spouse_card,
+            external_id='ext-spouse-1',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2027, 1, 12),
+            description='Compra Esposa',
+            category='Moda',
+            amount=Decimal('300.00'),
+        )
+        rule_self = CardRecurringRule.objects.create(
+            household=self.household,
+            item=self_card,
+            name='Regra Eu',
+            match_pattern='REGRA EU',
+            expected_amount=Decimal('50.00'),
+            expected_day=15,
+            start_month=date(2027, 1, 1),
+        )
+        CardRecurringRule.objects.create(
+            household=self.household,
+            item=spouse_card,
+            name='Regra Esposa',
+            match_pattern='REGRA ESPOSA',
+            expected_amount=Decimal('80.00'),
+            expected_day=18,
+            start_month=date(2027, 1, 1),
+        )
+
+        self.client.force_login(self.user)
+
+        # ALL: both cards combined + owner badges visible + no other household leak
+        all_resp = self.client.get(
+            reverse('planner:card_expenses'), {'mes': '2027-01', 'owner': 'all'}
+        )
+        self.assertEqual(all_resp.status_code, 200)
+        all_html = all_resp.content.decode('utf-8')
+        self.assertIn('Compra Eu', all_html)
+        self.assertIn('Compra Esposa', all_html)
+        self.assertIn('Regra Eu', all_html)
+        self.assertIn('Regra Esposa', all_html)
+        self.assertIn('fx-tile-owner is-self', all_html)
+        self.assertIn('fx-tile-owner is-spouse', all_html)
+        self.assertNotIn('Compra Outro Lar', all_html)
+        self.assertEqual(
+            all_resp.context['projected_month_total'], Decimal('500.00')
+        )
+
+        # SELF: only self card/charges/categories/rules
+        self_resp = self.client.get(
+            reverse('planner:card_expenses'),
+            {'mes': '2027-01', 'owner': 'self', 'cartao': spouse_card.pk},
+        )
+        self.assertEqual(self_resp.status_code, 200)
+        self.assertIsNone(self_resp.context['selected_card'])
+        self.assertEqual(
+            self_resp.context['projected_month_total'], Decimal('200.00')
+        )
+        self_html = self_resp.content.decode('utf-8')
+        self.assertIn('Compra Eu', self_html)
+        self.assertNotIn('Compra Esposa', self_html)
+        self.assertIn('Regra Eu', self_html)
+        self.assertNotIn('Regra Esposa', self_html)
+
+        # SPOUSE: only spouse card/charges/categories/rules
+        spouse_resp = self.client.get(
+            reverse('planner:card_expenses'), {'mes': '2027-01', 'owner': 'spouse'}
+        )
+        self.assertEqual(spouse_resp.status_code, 200)
+        self.assertEqual(
+            spouse_resp.context['projected_month_total'], Decimal('300.00')
+        )
+        spouse_html = spouse_resp.content.decode('utf-8')
+        self.assertIn('Compra Esposa', spouse_html)
+        self.assertNotIn('Compra Eu', spouse_html)
+        self.assertIn('Regra Esposa', spouse_html)
+        self.assertNotIn('Regra Eu', spouse_html)
+
+        # Redirect preserves owner param on toggle
+        toggle_resp = self.client.post(
+            reverse('planner:card_recurring_toggle', kwargs={'rule_id': rule_self.pk}),
+            {'mes': '2027-01', 'owner': 'self'},
+        )
+        self.assertEqual(toggle_resp.status_code, 302)
+        self.assertIn('owner=self', toggle_resp['Location'])
