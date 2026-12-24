@@ -403,6 +403,7 @@
           <p class="fx-panel-sub">Clique em uma categoria para filtrar</p>
         </div>
         <div class="fx-cat-head-actions">
+          <a class="p-link-muted num" href="{% url 'planner:categories_hub' %}?mes={{ month_key }}&amp;owner={{ owner_filter }}">{% if pending_categories_count %}Pendentes ({{ pending_categories_count }}){% else %}Gerenciar{% endif %}</a>
           <form method="post" action="{% url 'planner:card_charges_smart_categorize' %}" class="fx-org-form">
             {% csrf_token %}
             <input type="hidden" name="mes" value="{{ month_key }}">

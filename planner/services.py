@@ -5,6 +5,7 @@ never used for money (only for visual bar percentages).
 """
 
 import os
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -19,7 +20,10 @@ from planner.card_recurring import (
 )
 from planner.categorization import (
     CANONICAL_CATEGORIES,
+    CANONICAL_CATEGORIES_SET,
+    category_pattern_matches,
     extract_merchant_pattern,
+    normalize_merchant_text,
 )
 from planner.models import (
     CardCategoryRule,
@@ -1666,6 +1670,18 @@ def build_cards_and_debts(
     }
 
 
+def _card_month_pills(target):
+    start = _forward_window_start(target)
+    return [
+        {
+            'key': f'{month:%Y-%m}',
+            'label': format_month_short(month),
+            'is_current': month == target,
+        }
+        for month in (add_months(start, idx) for idx in range(8))
+    ]
+
+
 def build_card_expenses_detail(
     *,
     household: Household,
@@ -2047,21 +2063,11 @@ def build_card_expenses_detail(
         )
     )
 
-    pill_start = _forward_window_start(target)
-    month_pills = [
-        {
-            'key': f'{add_months(pill_start, idx):%Y-%m}',
-            'label': format_month_short(add_months(pill_start, idx)),
-            'is_current': add_months(pill_start, idx) == target,
-        }
-        for idx in range(8)
-    ]
-
     return {
         'month': target,
         'month_key': f'{target:%Y-%m}',
         'month_label': format_month_label(target),
-        'month_pills': month_pills,
+        'month_pills': _card_month_pills(target),
         'owner_filter': clean_owner,
         'has_multiple_owners': has_multiple_owners,
         'card_items': card_items,
@@ -2128,3 +2134,182 @@ def _bank_abbr(name: str) -> str:
     if len(words) >= 2:
         return (words[0][0] + words[1][0]).upper()
     return name[:2].upper() if name else 'CT'
+
+
+PENDING_CATEGORIES = ('', 'Outros')
+_CATEGORY_SUGGESTIONS = (
+    'Mercado',
+    'Restaurantes e Delivery',
+    'Casa e Utilidades',
+    'Trabalho, IA e Tech',
+    'Vestuário e Beleza',
+    'Compras Online',
+)
+
+
+def _category_cards(totals, counts):
+    total = sum(totals.values(), ZERO)
+    largest = max(totals.values(), default=ZERO)
+    cards = []
+    for index, (name, amount) in enumerate(totals.most_common()):
+        cards.append(
+            {
+                'name': name,
+                'total': amount,
+                'count': counts[name],
+                'pct': int(
+                    (amount * 100 / total).to_integral_value(rounding=ROUND_HALF_UP)
+                ),
+                'bar_pct': max(1, int(amount * 100 / largest)),
+                'tone_class': 'cat-tone-other'
+                if name == 'Outros'
+                else f'cat-tone-{index % 6}',
+            }
+        )
+    return cards, total
+
+
+def category_charges_for_owner(*, household, owner_param):
+    charges = CardStatementCharge.objects.filter(
+        household=household, item__household=household
+    )
+    if owner_param in ('self', 'spouse'):
+        charges = charges.filter(item__financial_owner__type=owner_param)
+    return charges
+
+
+def _category_progress(total_count, pending_count, pending_total, groups_count):
+    categorized = total_count - pending_count
+    return {
+        'pending_groups_count': groups_count,
+        'pending_charges_count': pending_count,
+        'pending_total': pending_total,
+        'total_charges_count': total_count,
+        'categorized_charges_count': categorized,
+        'categorized_pct': categorized * 100 // total_count if total_count else 100,
+    }
+
+
+def build_categories_progress(*, household, owner_param):
+    """Refresh triage counters without rebuilding cards or matching every rule."""
+    charges = category_charges_for_owner(household=household, owner_param=owner_param)
+    pending = charges.filter(category__in=PENDING_CATEGORIES).order_by()
+    patterns = set()
+    count = 0
+    total = ZERO
+    for description, amount in pending.values_list('description', 'amount').iterator():
+        patterns.add(extract_merchant_pattern(description) or description)
+        count += 1
+        total += amount
+    return _category_progress(charges.count(), count, total, len(patterns))
+
+
+def build_categories_hub(*, household, month, owner_param='all', tab='pending'):
+    """A triagem inclui compras e estornos de todos os meses do Lar ou titular.
+    O mês limita só a visão geral. Regras e sugestões usam o histórico do Lar.
+    """
+    target = normalize_month(month)
+    owner = owner_param if owner_param in ('self', 'spouse') else 'all'
+    rules = list(CardCategoryRule.objects.filter(household=household))
+    descriptions = Counter()
+    usage = Counter()
+    totals = Counter()
+    counts = Counter()
+    groups = {}
+    total_count = pending_count = 0
+    pending_total = ZERO
+
+    charges = (
+        category_charges_for_owner(household=household, owner_param='all')
+        .select_related('item__financial_owner')
+        .only(
+            'description',
+            'category',
+            'raw_category',
+            'transaction_date',
+            'amount',
+            'bill_month',
+            'item__name',
+            'item__financial_owner__type',
+        )
+        .order_by('-transaction_date', '-pk')
+    )
+    for ch in charges.iterator():
+        if rules:
+            descriptions[normalize_merchant_text(ch.description)] += 1
+        if ch.category in CANONICAL_CATEGORIES_SET and ch.category != 'Outros':
+            usage[ch.category] += 1
+
+        holder = ch.item.financial_owner
+        if owner != 'all' and holder.type != owner:
+            continue
+        total_count += 1
+        if ch.bill_month == target and ch.amount > ZERO:
+            name = ch.category or 'Outros'
+            totals[name] += ch.amount
+            counts[name] += 1
+        if ch.category not in PENDING_CATEGORIES:
+            continue
+
+        pending_count += 1
+        pending_total += ch.amount
+        pattern = extract_merchant_pattern(ch.description) or ch.description
+        if pattern not in groups:
+            # Newest charge supplies the sample, date and primary card.
+            groups[pattern] = {
+                'pattern': pattern,
+                'sample_description': ch.description,
+                'raw_category': ch.raw_category,
+                'charge_ids': [],
+                'total_amount': ZERO,
+                'latest_date': ch.transaction_date,
+                'card_abbr': _bank_abbr(ch.item.name),
+                'cards': {},
+                'owners': {},
+            }
+        group = groups[pattern]
+        group['charge_ids'].append(ch.pk)
+        group['total_amount'] += ch.amount
+        group['cards'][ch.item_id] = _short_card_name(ch.item.name)
+        group['owners'][holder.type] = {
+            'type': holder.type,
+            'label': holder.get_type_display(),
+        }
+
+    frequent = [name for name, _ in usage.most_common(6)]
+    suggestions = list(dict.fromkeys([*frequent, *_CATEGORY_SUGGESTIONS]))[:6]
+    pending_groups = sorted(
+        groups.values(), key=lambda g: g['total_amount'], reverse=True
+    )
+    for group in pending_groups:
+        group['charges_count'] = len(group['charge_ids'])
+        group['cards_summary'] = ' · '.join(group.pop('cards').values())
+        group['owner_badges'] = list(group.pop('owners').values())
+        group['suggested_categories'] = suggestions
+
+    for rule in rules:
+        rule.matched_count = sum(
+            count
+            for desc, count in descriptions.items()
+            if category_pattern_matches(rule.match_pattern, desc)
+        )
+
+    category_cards, month_total = _category_cards(totals, counts)
+    return {
+        'month': target,
+        'month_key': f'{target:%Y-%m}',
+        'month_label': format_month_label(target),
+        'month_pills': _card_month_pills(target),
+        'owner_filter': owner,
+        'active_hub_tab': tab if tab in ('pending', 'overview', 'rules') else 'pending',
+        'pending_groups': pending_groups,
+        **_category_progress(
+            total_count, pending_count, pending_total, len(pending_groups)
+        ),
+        'category_cards': category_cards,
+        'month_categorized_total': month_total,
+        'rules': rules,
+        'canonical_categories': CANONICAL_CATEGORIES,
+        'canonical_categories_selectable': CANONICAL_CATEGORIES,
+        'has_ai_categorizer': bool((os.environ.get('GEMINI_API_KEY') or '').strip()),
+    }

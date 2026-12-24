@@ -6,6 +6,9 @@
     return meta ? meta.getAttribute('content') : '';
   }
 
+  const theme = document.querySelector('meta[name="theme-color"]');
+  if (theme) theme.content = getComputedStyle(document.documentElement).getPropertyValue('--p-titanium').trim();
+
   // Modal controls
   function openModal(id, opener) {
     var el = document.getElementById(id);
@@ -656,6 +659,303 @@
       }, 60000);
     }
   }
+  const categoriesHub = document.querySelector('[data-ct-hub]');
+  if (categoriesHub) initCategoriesHub(categoriesHub);
+
+  function initCategoriesHub(hub) {
+    const find = selector => hub.querySelector(selector);
+    const tabs = Array.from(hub.querySelectorAll('[data-ct-tab]'));
+    const pending = find('#ct-pending');
+    const queue = find('.ct-queue');
+    const worklist = find('.ct-worklist');
+    const zero = find('.ct-empty-zero');
+    const search = find('input[type="search"]');
+    const all = find('[data-ct-all]');
+    const alwaysRule = find('[data-ct-always-rule]');
+    const bulkRule = find('[data-ct-bulk-rule]');
+    const bulk = find('.ct-bulk-bar');
+    const badge = document.querySelector('[data-ct-badge]');
+    const toast = find('.ct-toast');
+    const cards = () => Array.from(queue.children);
+    const visible = () => cards().filter(card => !card.hidden);
+    const checkbox = card => card.querySelector('[data-ct-select]');
+    const selected = () => cards().filter(card => checkbox(card).checked);
+    const normalize = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    let focused = null;
+    let saving = false;
+    let toastTimer;
+    let refreshController;
+
+    function notify(message, error = false) {
+      clearTimeout(toastTimer);
+      toast.classList.toggle('is-error', error);
+      toast.textContent = message;
+      toastTimer = setTimeout(() => { toast.textContent = ''; }, error ? 6000 : 3200);
+    }
+
+    function showTab(tab) {
+      const name = tab.dataset.ctTab;
+      for (const link of tabs) {
+        const current = link === tab;
+        link.setAttribute('aria-selected', String(current));
+        link.tabIndex = current ? 0 : -1;
+        document.getElementById(link.getAttribute('aria-controls')).hidden = !current;
+      }
+      const url = new URL(location.href);
+      url.searchParams.set('aba', name);
+      history.replaceState(history.state, '', url);
+      find('input[name="aba"]').value = name;
+      hub.querySelectorAll('.p-context a').forEach(link => {
+        const target = new URL(link.href);
+        target.searchParams.set('aba', name);
+        link.href = target.href;
+      });
+      syncSelection();
+      tab.focus({ preventScroll: true });
+    }
+
+    tabs.forEach((tab, index) => {
+      tab.tabIndex = tab.getAttribute('aria-selected') === 'true' ? 0 : -1;
+      tab.addEventListener('keydown', event => {
+        const targets = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1, ' ': index };
+        if (!Object.hasOwn(targets, event.key)) return;
+        event.preventDefault();
+        showTab(tabs[(targets[event.key] + tabs.length) % tabs.length]);
+      });
+    });
+
+    function focusCard(card, move = false) {
+      if (focused) focused.classList.remove('is-focused');
+      focused = card;
+      if (!card) return;
+      card.classList.add('is-focused');
+      if (move) {
+        card.focus({ preventScroll: true });
+        card.scrollIntoView({ block: 'nearest' });
+      }
+    }
+
+    function syncSelection() {
+      const shown = visible();
+      const count = selected().length;
+      const checked = shown.filter(card => checkbox(card).checked).length;
+      all.disabled = !shown.length;
+      all.checked = checked > 0 && checked === shown.length;
+      all.indeterminate = checked > 0 && !all.checked;
+      bulk.hidden = pending.hidden || !count;
+      find('[data-ct-selection]').textContent = count + (count === 1 ? ' selecionado' : ' selecionados');
+      find('[data-ct-no-results]').hidden = shown.length > 0 || !search.value;
+    }
+
+    function setChecked(card, checked) {
+      checkbox(card).checked = checked;
+      card.classList.toggle('is-selected', checked);
+    }
+
+    function filterQueue() {
+      const query = normalize(search.value.trim());
+      for (const card of cards()) {
+        card.hidden = !normalize(card.dataset.pattern + ' ' + card.querySelector('h3').textContent).includes(query);
+      }
+      if (!focused || focused.hidden || !queue.contains(focused)) focusCard(visible()[0]);
+      syncSelection();
+    }
+
+    search.addEventListener('input', filterQueue);
+    all.addEventListener('change', () => {
+      visible().forEach(card => setChecked(card, all.checked));
+      syncSelection();
+    });
+    alwaysRule.addEventListener('change', () => { bulkRule.checked = alwaysRule.checked; });
+    bulkRule.addEventListener('change', () => { alwaysRule.checked = bulkRule.checked; });
+    queue.addEventListener('change', event => {
+      if (!event.target.matches('[data-ct-select]')) return;
+      setChecked(event.target.closest('article'), event.target.checked);
+      syncSelection();
+    });
+    queue.addEventListener('focusin', event => focusCard(event.target.closest('article')));
+
+    function updateProgress(data) {
+      const count = data.pending_groups_count;
+      const charges = data.pending_charges_count;
+      const total = data.total_charges_count;
+      hub.querySelectorAll('[data-ct-value]').forEach(el => { el.textContent = data[el.dataset.ctValue]; });
+      find('[data-ct-unit="pending_groups_count"]').textContent = count === 1 ? 'estabelecimento' : 'estabelecimentos';
+      find('[data-ct-unit="pending_charges_count"]').textContent = charges + (charges === 1 ? ' compra' : ' compras');
+      find('[data-ct-unit="total_charges_count"]').textContent = total + (total === 1 ? ' compra organizada' : ' compras organizadas');
+      find('[data-ct-unit="rules_count"]').textContent = data.rules_count === 1 ? 'regra ativa' : 'regras ativas';
+      find('.ct-hero progress').value = data.categorized_pct;
+      const status = find('[data-ct-status]');
+      status.textContent = count ? 'Pendente' : 'Inbox Zero';
+      status.classList.toggle('is-zero', !count);
+      if (hub.dataset.owner === 'all') {
+        badge.textContent = charges;
+        badge.hidden = !charges;
+      }
+    }
+
+    // O JSON traz o progresso do titular. Só a página inclui o badge do Lar,
+    // a distribuição mensal e as regras com seus identificadores.
+    async function refreshDetails(reconcileQueue) {
+      if (refreshController) refreshController.abort();
+      refreshController = new AbortController();
+      const { signal } = refreshController;
+      try {
+        const response = await fetch(location.href, { signal, cache: 'no-store' });
+        if (!response.ok) throw new Error();
+        const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+        if (signal.aborted) return;
+        const fresh = page.querySelector('[data-ct-hub]');
+        if (!fresh) throw new Error();
+        const freshBadge = page.querySelector('[data-ct-badge]');
+        badge.textContent = freshBadge.textContent;
+        badge.hidden = freshBadge.hidden;
+        find('[data-ct-categories]').textContent = fresh.querySelector('[data-ct-categories]').textContent;
+        for (const id of ['#ct-overview', '#ct-rules']) {
+          const panel = find(id);
+          const updated = fresh.querySelector(id);
+          // Preserve edições iniciadas enquanto a consulta estava em curso.
+          for (const select of panel.querySelectorAll('select')) {
+            if (select.selectedOptions[0]?.defaultSelected) continue;
+            const field = updated.querySelector(`form[action="${select.form.getAttribute('action')}"] select`);
+            if (field) field.value = select.value;
+          }
+          panel.replaceChildren(...updated.childNodes);
+        }
+        if (reconcileQueue) {
+          const keep = new Set(selected().map(card => card.dataset.ids));
+          const previous = focused && focused.dataset.ids;
+          queue.replaceChildren(...fresh.querySelector('.ct-queue').children);
+          cards().forEach(card => setChecked(card, keep.has(card.dataset.ids)));
+          focusCard(cards().find(card => card.dataset.ids === previous));
+          filterQueue();
+        }
+        find('[data-ct-stale]').hidden = true;
+      } catch (error) {
+        if (!signal.aborted) find('[data-ct-stale]').hidden = false;
+      }
+    }
+
+    async function categorize(items, category, isBulk = false) {
+      if (saving || !items.length || !category) return;
+      saving = true;
+      const ids = items.flatMap(card => card.dataset.ids.split(',').map(Number));
+      const payload = {
+        charge_ids: ids, category, owner: hub.dataset.owner,
+        apply_to_merchant: alwaysRule.checked ? '1' : '0',
+      };
+      if (!isBulk) payload.pattern = items[0].dataset.pattern;
+      const url = isBulk ? hub.dataset.bulkUrl : hub.dataset.triageUrl;
+      worklist.setAttribute('aria-busy', 'true');
+      bulk.querySelector('button').disabled = true;
+      try {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRFToken': getCsrfToken() },
+          body: JSON.stringify(payload),
+        });
+        const data = await response.json();
+        if (!response.ok || data.status !== 'ok') {
+          notify(data.message || 'Não foi possível salvar a categoria.', true);
+          return;
+        }
+
+        const previousCount = visible().indexOf(focused);
+        const remainsPending = data.category === 'Outros';
+        const removed = remainsPending ? [] : items;
+        const label = isBulk ? data.message : '“' + data.pattern + '” → ' + data.category;
+        notify(label + (data.rule_saved ? ' · Regra salva' : '') + (remainsPending ? ' · Continua em Pendentes' : ''));
+        updateProgress(data);
+        if (Element.prototype.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          await Promise.all(removed.filter(card => !card.hidden).map(card =>
+            card.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateX(-16px)' }],
+              { duration: 180, easing: 'ease-out' }).finished.catch(() => {})
+          ));
+        }
+        const restoreFocus = bulk.contains(document.activeElement) || removed.some(card => card.contains(document.activeElement));
+        items.forEach(card => setChecked(card, false));
+        removed.forEach(card => card.remove());
+        if (!data.pending_groups_count) queue.replaceChildren();
+        worklist.hidden = !data.pending_groups_count;
+        zero.hidden = !worklist.hidden;
+        if (isBulk) bulk.querySelector('select').value = '';
+        const shown = visible();
+        if (!queue.contains(focused)) focusCard(shown[Math.min(Math.max(0, previousCount), shown.length - 1)]);
+        syncSelection();
+        if (restoreFocus && !pending.hidden) {
+          if (focused) focusCard(focused, true);
+          else (zero.hidden ? search : zero).focus();
+        }
+
+        // Uma regra pode alcançar outras compras, inclusive parte de outro grupo.
+        const mismatch = queue.childElementCount !== data.pending_groups_count ||
+          cards().reduce((sum, card) => sum + card.dataset.ids.split(',').length, 0) !== data.pending_charges_count;
+        const refresh = refreshDetails(mismatch);
+        if (mismatch) await refresh;
+      } catch (error) {
+        notify('Não foi possível confirmar a alteração. Atualize a página para conferir.', true);
+      } finally {
+        saving = false;
+        worklist.removeAttribute('aria-busy');
+        bulk.querySelector('button').disabled = false;
+      }
+    }
+
+    hub.addEventListener('click', event => {
+      const tab = event.target.closest('[data-ct-tab], [data-ct-open-overview]');
+      if (tab && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        showTab(tab.matches('[data-ct-tab]') ? tab : find('#ct-tab-overview'));
+        return;
+      }
+      const card = event.target.closest('.ct-triage-card');
+      if (!card) return;
+      focusCard(card);
+      const suggestion = event.target.closest('[data-ct-suggestion]');
+      if (suggestion) categorize([card], suggestion.dataset.ctSuggestion);
+      if (event.target.closest('[data-ct-confirm]')) {
+        const select = card.querySelector('select');
+        if (select.reportValidity()) categorize([card], select.value);
+      }
+    });
+
+    bulk.addEventListener('submit', event => {
+      event.preventDefault();
+      categorize(selected(), bulk.querySelector('select').value, true);
+    });
+    hub.addEventListener('submit', event => {
+      const pattern = event.target.dataset.ctDelete;
+      if (pattern && !window.confirm('Excluir a regra de “' + pattern + '”?')) event.preventDefault();
+    });
+
+    document.addEventListener('keydown', event => {
+      if (pending.hidden || worklist.hidden || event.defaultPrevented || event.altKey || event.ctrlKey ||
+          event.metaKey || event.isComposing || event.target.isContentEditable ||
+          event.target.closest('input, select, textarea, [contenteditable], [role="dialog"]') ||
+          document.querySelector('.p-modal-backdrop.is-open, .p-ai-drawer:not([hidden]), .p-bell-dropdown:not([hidden])')) return;
+      const key = event.key.toLowerCase();
+      if (!['j', 'k', ' ', '1', '2', '3', '4', '5', '6'].includes(key)) return;
+      if (key === ' ' && event.target.closest('button, a')) return;
+      const shown = visible();
+      if (!shown.length) return;
+      event.preventDefault();
+      if (key === 'j' || key === 'k') {
+        const next = shown.indexOf(focused) + (key === 'j' ? 1 : -1);
+        focusCard(shown[Math.max(0, Math.min(next, shown.length - 1))], true);
+      } else if (!event.repeat && focused && !saving) {
+        if (key === ' ') {
+          setChecked(focused, !checkbox(focused).checked);
+          syncSelection();
+        } else {
+          const suggestion = focused.querySelectorAll('[data-ct-suggestion]')[Number(key) - 1];
+          if (suggestion) categorize([focused], suggestion.dataset.ctSuggestion);
+        }
+      }
+    });
+
+    filterQueue();
+  }
+
 })();
 
 // ---- Mobile-First Sub-Views, Touch Swipe Card Decks & Accordions ----

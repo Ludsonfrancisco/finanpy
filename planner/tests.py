@@ -1,9 +1,12 @@
 from datetime import date
 from decimal import Decimal
+from importlib import import_module
 from unittest import mock
 
+from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
 
@@ -15,7 +18,9 @@ from planner.card_recurring import (
     detect_recurring_rules_for_card,
     reconcile_card_recurring_forecasts,
 )
+from planner.categorization import CANONICAL_CATEGORIES, resolve_charge_category
 from planner.models import (
+    CardCategoryRule,
     CardRecurringRule,
     CardStatementCharge,
     MonthlyEntry,
@@ -25,6 +30,7 @@ from planner.models import (
 from planner.services import (
     build_card_expenses_detail,
     build_cards_and_debts,
+    build_categories_hub,
     build_month_snapshot,
     build_projection_matrix,
 )
@@ -3031,15 +3037,14 @@ class CardRecurringAndExpensesDetailTest(TestCase):
 
     def test_smart_categorization_rules_manual_override_and_sync_preservation(self):
         from openfinance.card_sync import _sync_card_statement_charges
-        from planner.categorization import (
-            CANONICAL_CATEGORIES,
-            extract_merchant_pattern,
-            resolve_charge_category,
-        )
-        from planner.models import CardCategoryRule
+        from planner.categorization import extract_merchant_pattern
 
         cases = [
-            ('anthropic claude sub san francisco ca', 'Transfers', 'Assinaturas e Tech'),
+            (
+                'anthropic claude sub san francisco ca',
+                'Transfers',
+                'Trabalho, IA e Tech',
+            ),
             ('MERCADOLIVRE*MERC', 'Investments', 'Compras Online'),
             ('Shopee *Andradesportjn 6/6', 'Online shopping', 'Compras Online'),
             ('ALLPFITACADEMIAVILAVELVILA VELHABRA', 'Wellness and fitness', 'Academia e Bem-estar'),
@@ -3241,3 +3246,580 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         self.assertIn('Casa e Utilidades', page_html)
         for forbidden in ('#7c3aed', '#8b5cf6', '#a855f7', '#6d28d9', 'purple', 'violet'):
             self.assertNotIn(forbidden, page_html.lower())
+
+
+class CategoriesHubTest(TestCase):
+    month = date(2026, 12, 1)
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = User.objects.create_user(email='hub@example.com')
+        cls.household = ensure_household_for_user(cls.user)
+        other_user = User.objects.create_user(email='outro-hub@example.com')
+        cls.other = ensure_household_for_user(other_user)
+
+        def card(household, user, owner, name):
+            return MonthlyPlanItem.objects.create(
+                household=household,
+                created_by=user,
+                financial_owner=FinancialOwner.objects.get(
+                    household=household, type=owner
+                ),
+                name=name,
+                direction=MonthlyPlanItem.EXPENSE,
+                debt_type=MonthlyPlanItem.CARD,
+                default_amount=Decimal('0.00'),
+                start_month=date(2026, 1, 1),
+            )
+
+        cls.card = card(cls.household, cls.user, 'self', 'Cartão Inter')
+        cls.spouse = card(cls.household, cls.user, 'spouse', 'Cartão Nubank')
+        cls.foreign = card(cls.other, other_user, 'self', 'Cartão externo')
+
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def charge(self, description, amount='10.00', *, card=None, month=None, **kwargs):
+        card = card or self.card
+        return CardStatementCharge.objects.create(
+            household=card.household,
+            item=card,
+            external_id=str(CardStatementCharge.objects.count() + 1),
+            bill_month=month or self.month,
+            transaction_date=month or self.month,
+            description=description,
+            amount=Decimal(amount),
+            **kwargs,
+        )
+
+    def test_taxonomy_merchants_and_pluggy(self):
+        self.assertEqual(
+            CANONICAL_CATEGORIES,
+            (
+                'Mercado',
+                'Casa e Utilidades',
+                'Saúde e Farmácia',
+                'Transporte e Carro',
+                'Assinaturas e Telecom',
+                'Restaurantes e Delivery',
+                'Vestuário e Beleza',
+                'Academia e Bem-estar',
+                'Pet',
+                'Lazer e Viagem',
+                'Trabalho, IA e Tech',
+                'Educação',
+                'Compras Online',
+                'Juros, IOF e Taxas',
+                'Pix e Transferências',
+                'Outros',
+            ),
+        )
+        examples = {
+            'Trabalho, IA e Tech': [
+                'stripe-z.ai',
+                'KaBuM!',
+                'Anomaly',
+                'Google Ads',
+                'Cursor',
+            ],
+            'Assinaturas e Telecom': [
+                'Vivo Easy',
+                'Claro TV',
+                'iFood Club',
+                'Amazon Prime',
+            ],
+            'Casa e Utilidades': ['Dufrio', 'HD Home', 'Arlindo Broedel', 'Multcópias'],
+            'Vestuário e Beleza': ['Zp*Usefe', 'Studio 08', 'O Boticário'],
+            'Restaurantes e Delivery': ['fernandolanch', 'Sky Lanches', 'UberEats'],
+            'Mercado': ['hunger comercio', 'Província do Pão', 'Distribuidorado'],
+            'Compras Online': ['Mercado Livre', 'MercadoLivre*loja'],
+            'Lazer e Viagem': ['Eventim'],
+        }
+        for expected, merchants in examples.items():
+            for merchant in merchants:
+                with self.subTest(merchant=merchant):
+                    self.assertEqual(
+                        resolve_charge_category(merchant, 'Transfers'),
+                        (expected, 'auto'),
+                    )
+        for expected, labels in {
+            'Trabalho, IA e Tech': ['Digital services', 'Electronics', 'Software'],
+            'Assinaturas e Telecom': [
+                'Telecommunications',
+                'Subscriptions',
+                'Internet',
+            ],
+            'Vestuário e Beleza': [
+                'Clothing',
+                'Apparel',
+                'Sports goods',
+                'Beauty',
+                'Personal care',
+            ],
+        }.items():
+            for label in labels:
+                with self.subTest(label=label):
+                    self.assertEqual(
+                        resolve_charge_category('XYZ', label), (expected, 'auto')
+                    )
+
+    def test_hub_history_month_totals_owners_suggestions_and_rule_counts(self):
+        old = self.charge('MP*Loja Azul 1/2', '-0.11', month=date(2026, 10, 1))
+        new = self.charge(
+            'Loja Azul Vitória',
+            '30.12',
+            card=self.spouse,
+            category='Outros',
+            raw_category='Services',
+        )
+        self.charge('Outra Loja', '1.99')
+        self.charge('Compra A', '10.01', category='Pet')
+        self.charge('Compra B', '9.99', category='Pet')
+        self.charge('Compra C', '-7.90', category='Mercado')
+        self.charge('Loja Azul', '999.00', card=self.foreign)
+        CardCategoryRule.objects.create(
+            household=self.household, match_pattern='loja azul', category='Pet'
+        )
+        CardCategoryRule.objects.create(
+            household=self.other, match_pattern='loja azul', category='Mercado'
+        )
+
+        url = reverse('planner:categories_hub')
+        self.assertEqual(url, '/plano/categorias/')
+        response = self.client.get(url, {'mes': '2026-12', 'aba': 'overview'})
+        self.assertEqual(response.status_code, 200)
+        ctx = response.context
+        self.assertEqual(ctx['active_tab'], 'categories')
+        self.assertEqual(ctx['active_hub_tab'], 'overview')
+        self.assertEqual(ctx['month_key'], '2026-12')
+        self.assertEqual(ctx['month_label'], 'Dezembro de 2026')
+        self.assertTrue(
+            any(p['is_current'] and p['key'] == '2026-12' for p in ctx['month_pills'])
+        )
+        self.assertEqual(ctx['canonical_categories_selectable'], CANONICAL_CATEGORIES)
+        self.assertEqual(ctx['pending_categories_count'], 3)
+        self.assertEqual(ctx['pending_groups_count'], 2)
+        self.assertEqual(ctx['pending_charges_count'], 3)
+        self.assertEqual(ctx['pending_total'], Decimal('32.00'))
+        self.assertEqual(ctx['total_charges_count'], 6)
+        self.assertEqual(ctx['categorized_charges_count'], 3)
+        self.assertEqual(ctx['categorized_pct'], 50)
+        group = ctx['pending_groups'][0]
+        self.assertEqual(group['pattern'], 'loja azul')
+        self.assertEqual(group['sample_description'], new.description)
+        self.assertEqual(group['raw_category'], 'Services')
+        self.assertEqual(group['latest_date'], self.month)
+        self.assertEqual(group['charge_ids'], [new.pk, old.pk])
+        self.assertEqual(group['charges_count'], 2)
+        self.assertEqual(group['total_amount'], Decimal('30.01'))
+        self.assertEqual(group['card_abbr'], 'NU')
+        self.assertEqual(group['cards_summary'], 'Nubank · Inter')
+        self.assertEqual(
+            group['owner_badges'],
+            [
+                {'type': 'spouse', 'label': 'Esposa'},
+                {'type': 'self', 'label': 'Eu'},
+            ],
+        )
+        suggestions = group['suggested_categories']
+        self.assertEqual(suggestions[0], 'Pet')
+        self.assertTrue(4 <= len(set(suggestions)) <= 6)
+        self.assertLessEqual(set(suggestions), set(CANONICAL_CATEGORIES) - {'Outros'})
+        self.assertEqual(ctx['month_categorized_total'], Decimal('52.11'))
+        self.assertEqual(
+            ctx['category_cards'],
+            [
+                {
+                    'name': 'Outros',
+                    'total': Decimal('32.11'),
+                    'count': 2,
+                    'pct': 62,
+                    'bar_pct': 100,
+                    'tone_class': 'cat-tone-other',
+                },
+                {
+                    'name': 'Pet',
+                    'total': Decimal('20.00'),
+                    'count': 2,
+                    'pct': 38,
+                    'bar_pct': 62,
+                    'tone_class': 'cat-tone-1',
+                },
+            ],
+        )
+        for owner, pending, monthly in [
+            ('self', '1.88', '21.99'),
+            ('spouse', '30.12', '30.12'),
+        ]:
+            with self.assertNumQueries(2):
+                data = build_categories_hub(
+                    household=self.household,
+                    month=self.month,
+                    owner_param=owner,
+                    tab='rules',
+                )
+            self.assertEqual(data['owner_filter'], owner)
+            self.assertEqual(data['active_hub_tab'], 'rules')
+            self.assertEqual(data['pending_total'], Decimal(pending))
+            self.assertEqual(data['month_categorized_total'], Decimal(monthly))
+            self.assertEqual(len(data['rules']), 1)
+            self.assertEqual(data['rules'][0].matched_count, 2)
+
+    def test_empty_and_invalid_filters(self):
+        self.charge('Externo', card=self.foreign)
+        data = build_categories_hub(
+            household=self.household, month=self.month, owner_param='xyz', tab='xyz'
+        )
+        self.assertEqual(data['owner_filter'], 'all')
+        self.assertEqual(data['active_hub_tab'], 'pending')
+        self.assertEqual(data['categorized_pct'], 100)
+        self.assertEqual(data['total_charges_count'], 0)
+        self.assertEqual(data['pending_groups'], [])
+        self.assertEqual(data['category_cards'], [])
+        self.assertIsInstance(data['pending_total'], Decimal)
+        self.assertIsInstance(data['month_categorized_total'], Decimal)
+
+    def test_triage_json_learns_from_charge_and_updates_siblings_only_in_household(
+        self,
+    ):
+        first = self.charge('MP*Loja Azul', category='Outros', raw_category='Services')
+        second = self.charge('Loja Azul 2/4')
+        sibling = self.charge('Loja Azul Vitória', card=self.spouse)
+        manual = self.charge('Loja Azul', category='Educação', category_source='manual')
+        foreign = self.charge('Loja Azul', card=self.foreign)
+        self.charge('Outra Loja', '1234.56')
+        self.charge('Pendente esposa', '2.00', card=self.spouse)
+        response = self.client.post(
+            reverse('planner:card_merchant_triage'),
+            {
+                'charge_ids': f'{first.pk},{second.pk},{second.pk}',
+                'pattern': 'loja azul',
+                'category': 'Pet',
+                'owner': 'self',
+            },
+            HTTP_ACCEPT='text/html, application/json',
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertTrue(data.pop('message'))
+        self.assertEqual(
+            data,
+            {
+                'status': 'ok',
+                'pattern': 'loja azul',
+                'category': 'Pet',
+                'rule_saved': True,
+                'updated_count': 3,
+                'pending_groups_count': 1,
+                'pending_charges_count': 1,
+                'pending_total_fmt': '1.234,56',
+                'categorized_charges_count': 3,
+                'categorized_pct': 75,
+                'total_charges_count': 4,
+                'rules_count': 1,
+            },
+        )
+        for charge, category, source in [
+            (first, 'Pet', 'manual'),
+            (second, 'Pet', 'rule'),
+            (sibling, 'Pet', 'rule'),
+            (manual, 'Educação', 'manual'),
+            (foreign, '', 'auto'),
+        ]:
+            charge.refresh_from_db()
+            self.assertEqual(
+                (charge.category, charge.category_source), (category, source)
+            )
+        self.assertEqual(first.raw_category, 'Services')
+        rule = CardCategoryRule.objects.get()
+        self.assertEqual(
+            (rule.household, rule.match_pattern), (self.household, 'loja azul')
+        )
+
+    def test_triage_form_without_learning_preserves_navigation(self):
+        first, second, sibling = [self.charge('Loja Azul') for _ in range(3)]
+        response = self.client.post(
+            reverse('planner:card_merchant_triage'),
+            {
+                'charge_ids': [first.pk, second.pk],
+                'category': 'Mercado',
+                'apply_to_merchant': '0',
+                'mes': '2026-12',
+                'owner': 'self',
+                'aba': 'pending',
+            },
+        )
+        self.assertRedirects(
+            response, '/plano/categorias/?mes=2026-12&owner=self&aba=pending'
+        )
+        self.assertEqual(
+            CardStatementCharge.objects.filter(
+                category='Mercado', category_source='manual'
+            ).count(),
+            2,
+        )
+        sibling.refresh_from_db()
+        self.assertEqual(sibling.category, '')
+        self.assertFalse(CardCategoryRule.objects.exists())
+
+    def test_bulk_patterns_json_form_and_multiple_ids(self):
+        first = self.charge('Loja Um')
+        second = self.charge('MP*Loja Dois', category='Outros')
+        third = self.charge('Loja Três')
+        foreign = self.charge('Loja Um', card=self.foreign)
+        url = reverse('planner:card_bulk_categorize')
+        response = self.client.post(
+            url,
+            {
+                'patterns': ['loja um', 'loja dois'],
+                'category': 'Pet',
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(response.json()['updated_count'], 2)
+        self.assertEqual(response.json()['rules_count'], 2)
+        self.assertEqual(response.json()['pending_charges_count'], 1)
+        response = self.client.post(
+            url,
+            {
+                'patterns': '["loja tres"]',
+                'category': 'Mercado',
+                'apply_to_merchant': '0',
+            },
+        )
+        self.assertRedirects(response, '/plano/categorias/')
+        third.refresh_from_db()
+        self.assertEqual(third.category, 'Mercado')
+        response = self.client.post(
+            url,
+            {
+                'charge_ids': [first.pk, second.pk],
+                'category': 'Educação',
+                'apply_to_merchant': '0',
+            },
+            HTTP_ACCEPT='application/json',
+        )
+        self.assertEqual(response.json()['categorized_pct'], 100)
+        self.assertEqual(response.json()['updated_count'], 2)
+        self.assertEqual(
+            CardStatementCharge.objects.filter(category='Educação').count(), 2
+        )
+        foreign.refresh_from_db()
+        self.assertEqual(foreign.category, '')
+        self.assertFalse(CardCategoryRule.objects.filter(household=self.other).exists())
+
+    def test_invalid_and_cross_household_selections_do_not_write(self):
+        own = self.charge('Loja Azul')
+        foreign = self.charge('Loja Azul', card=self.foreign)
+        for endpoint in ('card_bulk_categorize', 'card_merchant_triage'):
+            url = reverse(f'planner:{endpoint}')
+            for ids, category, status in [
+                ([own.pk], '  ', 400),
+                (['abc'], 'Pet', 400),
+                ([], 'Pet', 400),
+                ([foreign.pk], 'Pet', 404),
+                ([own.pk, foreign.pk], 'Pet', 404),
+            ]:
+                response = self.client.post(
+                    url,
+                    {
+                        'charge_ids': ids,
+                        'category': category,
+                    },
+                    HTTP_ACCEPT='application/json',
+                )
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.json()['status'], 'error')
+        self.assertFalse(CardCategoryRule.objects.exists())
+        self.assertFalse(CardStatementCharge.objects.exclude(category='').exists())
+
+    def test_bulk_without_learning_limits_selected_patterns_to_owner(self):
+        own = self.charge('Loja Um')
+        spouse = self.charge('Loja Um', card=self.spouse)
+        response = self.client.post(
+            reverse('planner:card_bulk_categorize'),
+            {
+                'owner': 'self',
+                'patterns': ['loja um'],
+                'apply_to_merchant': False,
+                'category': 'Pet',
+            },
+            content_type='application/json',
+        )
+        self.assertEqual(response.json()['updated_count'], 1)
+        self.assertEqual(response.json()['pending_charges_count'], 0)
+        self.assertFalse(response.json()['rule_saved'])
+        own.refresh_from_db()
+        spouse.refresh_from_db()
+        self.assertEqual((own.category, spouse.category), ('Pet', ''))
+
+    def test_stale_triage_pattern_cannot_create_a_rule(self):
+        own = self.charge('Loja Um')
+        response = self.client.post(
+            reverse('planner:card_merchant_triage'),
+            {
+                'charge_ids': own.pk,
+                'pattern': 'loja dois',
+                'category': 'Pet',
+            },
+            HTTP_ACCEPT='application/json',
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(CardCategoryRule.objects.exists())
+        own.refresh_from_db()
+        self.assertEqual(own.category, '')
+
+    def test_login_and_post_required(self):
+        self.client.logout()
+        self.assertEqual(
+            self.client.get(reverse('planner:categories_hub')).status_code, 302
+        )
+        self.client.force_login(self.user)
+        for url in (
+            reverse('planner:card_merchant_triage'),
+            reverse('planner:card_bulk_categorize'),
+            reverse('planner:card_category_rule_update', args=[1]),
+            reverse('planner:card_category_rule_delete', args=[1]),
+        ):
+            self.assertEqual(self.client.get(url).status_code, 405)
+
+    def test_bulk_rolls_back_if_rule_creation_fails(self):
+        first, second = self.charge('Loja A'), self.charge('Loja B')
+        with mock.patch.object(
+            CardCategoryRule.objects,
+            'update_or_create',
+            side_effect=RuntimeError('falha simulada'),
+        ):
+            with self.assertRaises(RuntimeError):
+                self.client.post(
+                    reverse('planner:card_bulk_categorize'),
+                    {
+                        'charge_ids': [first.pk, second.pk],
+                        'category': 'Pet',
+                    },
+                )
+        self.assertFalse(CardStatementCharge.objects.exclude(category='').exists())
+
+    def test_edit_and_delete_rules_preserve_overrides_and_other_households(self):
+        own = self.charge('MP*Loja São João 2/3', category='Outros')
+        manual = self.charge('Loja São João', category='Pet', category_source='manual')
+        foreign = self.charge('Loja São João', card=self.foreign)
+        rule, other = [
+            CardCategoryRule.objects.create(
+                household=household,
+                match_pattern='loja sao joao',
+                category='Pet',
+                source='ai',
+            )
+            for household in (self.household, self.other)
+        ]
+        for action in ('update', 'delete'):
+            endpoint = f'planner:card_category_rule_{action}'
+            response = self.client.post(
+                reverse(endpoint, args=[other.pk]), {'category': 'Mercado'}
+            )
+            self.assertEqual(response.status_code, 404)
+            response = self.client.post(
+                reverse(endpoint, args=[rule.pk]), {'category': 'Mercado'}
+            )
+            self.assertRedirects(response, '/plano/categorias/?aba=rules')
+            if action == 'update':
+                rule.refresh_from_db()
+                self.assertEqual((rule.category, rule.source), ('Mercado', 'manual'))
+        self.assertFalse(CardCategoryRule.objects.filter(pk=rule.pk).exists())
+        other.refresh_from_db()
+        self.assertEqual((other.category, other.source), ('Pet', 'ai'))
+        for charge, category, source in [
+            (own, 'Mercado', 'rule'),
+            (manual, 'Pet', 'manual'),
+            (foreign, '', 'auto'),
+        ]:
+            charge.refresh_from_db()
+            self.assertEqual(
+                (charge.category, charge.category_source), (category, source)
+            )
+
+    @mock.patch.dict('os.environ', {'GEMINI_API_KEY': ''})
+    def test_smart_categorization_redirect_is_allowlisted(self):
+        url = reverse('planner:card_charges_smart_categorize')
+        for target, expected in [
+            (
+                'categories_hub',
+                '/plano/categorias/?mes=2026-12&owner=self&aba=overview',
+            ),
+            ('https://example.org', '/plano/faturas/?mes=2026-12&owner=self'),
+            ('', '/plano/faturas/?mes=2026-12&owner=self'),
+        ]:
+            data = {'mes': '2026-12', 'owner': 'self', 'aba': 'overview'}
+            if target:
+                data['next'] = target
+            self.assertRedirects(self.client.post(url, data), expected)
+
+    def test_migration_batches_rollback_and_manual_override(self):
+        migration = import_module('planner.migrations.0011_refine_categories_taxonomy')
+        manual = self.charge(
+            'KaBuM!', category='Pet', category_source='manual', raw_category='Other'
+        )
+        legacy = self.charge('Loja sem nome', category='Vestuário e Estilo')
+        CardStatementCharge.objects.bulk_create(
+            [
+                CardStatementCharge(
+                    household=self.household,
+                    item=self.card,
+                    external_id=f'migrate-{i}',
+                    bill_month=self.month,
+                    transaction_date=self.month,
+                    amount=Decimal('0.01'),
+                    description='KaBuM!',
+                    raw_category='Electronics',
+                    category='Compras Online',
+                )
+                for i in range(501)
+            ]
+        )
+        self.charge('Loja Coral', category='Pet', category_source='rule')
+        self.charge(
+            'Loja Coral', card=self.foreign, category='Mercado', category_source='rule'
+        )
+        for household, category in [(self.household, 'Pet'), (self.other, 'Mercado')]:
+            CardCategoryRule.objects.create(
+                household=household, match_pattern='loja coral', category=category
+            )
+        editor = connection.schema_editor()
+        for operation, expected, clothing in [
+            (
+                migration.recategorize_forward,
+                'Trabalho, IA e Tech',
+                'Vestuário e Beleza',
+            ),
+            (migration.recategorize_backward, 'Compras Online', 'Vestuário e Estilo'),
+        ]:
+            operation(apps, editor)
+            manual.refresh_from_db()
+            legacy.refresh_from_db()
+            self.assertEqual(
+                (manual.category, manual.raw_category, manual.category_source),
+                ('Pet', 'Other', 'manual'),
+            )
+            self.assertEqual(legacy.category, clothing)
+            for household, category in [
+                (self.household, 'Pet'),
+                (self.other, 'Mercado'),
+            ]:
+                self.assertEqual(
+                    CardStatementCharge.objects.get(
+                        household=household, description='Loja Coral'
+                    ).category,
+                    category,
+                )
+                self.assertEqual(
+                    CardCategoryRule.objects.get(household=household).category, category
+                )
+            self.assertEqual(
+                CardStatementCharge.objects.filter(
+                    category=expected,
+                    raw_category='Electronics',
+                    category_source='auto',
+                ).count(),
+                501,
+            )

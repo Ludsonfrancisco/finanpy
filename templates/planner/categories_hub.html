@@ -1,0 +1,207 @@
+{% extends "planner/base_planner.html" %}
+{% load planner_tags %}
+
+{% block title %}Categorias e triagem | Lar Finance{% endblock %}
+
+{% block content %}
+<div class="ct-hub" data-ct-hub data-owner="{{ owner_filter }}"
+     data-triage-url="{% url 'planner:card_merchant_triage' %}"
+     data-bulk-url="{% url 'planner:card_bulk_categorize' %}">
+  <header class="p-context">
+    <div class="p-context-left">
+      <h1 class="p-page-title">Categorias e triagem</h1>
+      <nav class="p-months" aria-label="Mês da visão de categorias">
+        {% for m in month_pills %}
+          <a href="?mes={{ m.key }}&amp;owner={{ owner_filter }}&amp;aba={{ active_hub_tab }}"{% if m.is_current %} class="is-current" aria-current="date"{% endif %}>{{ m.label }}</a>
+        {% endfor %}
+      </nav>
+    </div>
+    <div class="p-context-right">
+      <nav class="fx-seg" aria-label="Filtrar por titular">
+        <a href="?mes={{ month_key }}&amp;owner=all&amp;aba={{ active_hub_tab }}"{% if owner_filter == 'all' %} class="is-on" aria-current="true"{% endif %}>Todos</a>
+        <a href="?mes={{ month_key }}&amp;owner=self&amp;aba={{ active_hub_tab }}"{% if owner_filter == 'self' %} class="is-on" aria-current="true"{% endif %}>Eu</a>
+        <a href="?mes={{ month_key }}&amp;owner=spouse&amp;aba={{ active_hub_tab }}"{% if owner_filter == 'spouse' %} class="is-on" aria-current="true"{% endif %}>Esposa</a>
+      </nav>
+      <form method="post" action="{% url 'planner:card_charges_smart_categorize' %}">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="categories_hub">
+        <input type="hidden" name="mes" value="{{ month_key }}">
+        <input type="hidden" name="owner" value="{{ owner_filter }}">
+        <input type="hidden" name="aba" value="{{ active_hub_tab }}">
+        <button type="submit" class="p-btn-primary" title="Organizar as compras de todos os meses do Lar">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m10 4 2.3 6L18 12l-5.7 2L10 20l-2.3-6L2 12l5.7-2zM19 2v6m-3-3h6"/></svg>
+          {% if has_ai_categorizer %}Organizar com IA{% else %}Organizar{% endif %}
+        </button>
+      </form>
+    </div>
+  </header>
+
+  <section class="ct-hero num" aria-label="Organização de todos os meses">
+    <div>
+      <h2>Pendentes de triagem <span class="ct-status{% if not pending_groups_count %} is-zero{% endif %}" data-ct-status>{% if pending_groups_count %}Pendente{% else %}Inbox Zero{% endif %}</span></h2>
+      <p class="ct-metric"><strong data-ct-value="pending_groups_count">{{ pending_groups_count }}</strong>
+        <span data-ct-unit="pending_groups_count">estabelecimento{{ pending_groups_count|pluralize }}</span>
+      </p>
+      <p class="ct-detail"><span data-ct-unit="pending_charges_count">{{ pending_charges_count }} compra{{ pending_charges_count|pluralize }}</span>
+        <b class="num">R$ <span data-ct-value="pending_total_fmt">{{ pending_total|brl }}</span></b>
+      </p>
+    </div>
+    <div>
+      <h2>Progresso da organização</h2>
+      <div class="ct-metric">
+        <strong class="ct-percent"><span data-ct-value="categorized_pct">{{ categorized_pct }}</span>%</strong>
+        <progress class="ct-bar" max="100" value="{{ categorized_pct }}" aria-label="Compras organizadas"></progress>
+      </div>
+      <p class="ct-detail"><span data-ct-value="categorized_charges_count">{{ categorized_charges_count }}</span> de
+        <span data-ct-unit="total_charges_count">{{ total_charges_count }} compra{{ total_charges_count|pluralize }} organizada{{ total_charges_count|pluralize }}</span>
+      </p>
+    </div>
+    <div>
+      <h2>Inteligência do Lar</h2>
+      <p class="ct-metric"><strong data-ct-value="rules_count">{{ rules|length }}</strong>
+        <span data-ct-unit="rules_count">regra{{ rules|pluralize }} ativa{{ rules|pluralize }}</span>
+      </p>
+      <p class="ct-keys"><span><kbd>J</kbd> <kbd>K</kbd> navegar</span> <span><kbd>1–6</kbd> categorizar</span> <span><kbd>Espaço</kbd> selecionar</span></p>
+    </div>
+  </section>
+
+  <nav class="ct-tabs num" role="tablist" aria-label="Categorias e triagem">
+    <a role="tab" id="ct-tab-pending" aria-controls="ct-pending" data-ct-tab="pending" aria-selected="{% if active_hub_tab == 'pending' %}true{% else %}false{% endif %}"
+       href="?mes={{ month_key }}&amp;owner={{ owner_filter }}&amp;aba=pending">Pendentes <span data-ct-value="pending_groups_count">{{ pending_groups_count }}</span></a>
+    <a role="tab" id="ct-tab-overview" aria-controls="ct-overview" data-ct-tab="overview" aria-selected="{% if active_hub_tab == 'overview' %}true{% else %}false{% endif %}"
+       href="?mes={{ month_key }}&amp;owner={{ owner_filter }}&amp;aba=overview">Categorias <span data-ct-categories>{{ category_cards|length }}</span></a>
+    <a role="tab" id="ct-tab-rules" aria-controls="ct-rules" data-ct-tab="rules" aria-selected="{% if active_hub_tab == 'rules' %}true{% else %}false{% endif %}"
+       href="?mes={{ month_key }}&amp;owner={{ owner_filter }}&amp;aba=rules">Regras <span data-ct-value="rules_count">{{ rules|length }}</span></a>
+  </nav>
+
+  <div class="p-alert p-alert-error" data-ct-stale role="alert" hidden>
+    Não foi possível atualizar os dados. <a href="" class="ct-link">Recarregar a página</a>
+  </div>
+  <section id="ct-pending" role="tabpanel" aria-labelledby="ct-tab-pending"{% if active_hub_tab != 'pending' %} hidden{% endif %}>
+    <div class="ct-worklist"{% if not pending_groups_count %} hidden{% endif %}>
+      <div class="ct-tools">
+        <label><input type="checkbox" class="ct-check" data-ct-all> Selecionar todos</label>
+        <label class="ct-search">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <input type="search" placeholder="Buscar estabelecimento" aria-label="Buscar estabelecimento" autocomplete="off">
+        </label>
+        <span class="ct-scope">Todos os meses</span>
+        <label class="ct-toggle" title="A regra vale para compras semelhantes de todos os titulares do Lar">
+          <input type="checkbox" role="switch" data-ct-always-rule checked> Sempre criar regra
+        </label>
+      </div>
+      <div class="ct-queue">
+        {% for group in pending_groups %}
+          <article class="ct-triage-card" tabindex="-1" data-pattern="{{ group.pattern }}" data-ids="{{ group.charge_ids|join:',' }}" aria-labelledby="ct-name-{{ forloop.counter }}">
+            <div class="ct-summary">
+              <input type="checkbox" class="ct-check" data-ct-select aria-label="Selecionar {{ group.sample_description }}">
+              <span class="ct-bank" aria-hidden="true">{{ group.card_abbr }}</span>
+              <h3 id="ct-name-{{ forloop.counter }}">{{ group.sample_description }}</h3>
+              <div class="ct-meta">
+                <span>{{ group.pattern }}</span>
+                <span class="num">{{ group.charges_count }} compra{{ group.charges_count|pluralize }}</span>
+                <span>{{ group.cards_summary }}</span>
+                <time class="num" datetime="{{ group.latest_date|date:'Y-m-d' }}">{{ group.latest_date|date:"d/m/Y" }}</time>
+                {% for owner in group.owner_badges %}
+                  <span class="ct-tag{% if owner.type == 'spouse' %} ct-steel{% endif %}">{{ owner.label }}</span>
+                {% endfor %}
+              </div>
+              <strong class="ct-amount num">R$ {{ group.total_amount|brl }}</strong>
+            </div>
+            <div class="ct-actions">
+              {% for suggestion in group.suggested_categories %}
+                <button type="button" data-ct-suggestion="{{ suggestion }}"><kbd aria-hidden="true">{{ forloop.counter }}</kbd>{{ suggestion }}</button>
+              {% endfor %}
+              <div class="ct-other">
+                <select aria-label="Outra categoria para {{ group.sample_description }}" required>
+                  <option value="">Outras...</option>
+                  {% for category in canonical_categories %}<option>{{ category }}</option>{% endfor %}
+                </select>
+                <button type="button" data-ct-confirm aria-label="Confirmar categoria de {{ group.sample_description }}" title="Confirmar categoria">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+                </button>
+              </div>
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+      <p class="ct-empty" data-ct-no-results role="status" hidden>Nenhum estabelecimento corresponde à busca.</p>
+      <form class="ct-bulk-bar" hidden>
+        <strong class="num" data-ct-selection></strong>
+        <select required aria-label="Categoria para os selecionados">
+          <option value="">Escolher categoria</option>
+          {% for category in canonical_categories_selectable %}<option>{{ category }}</option>{% endfor %}
+        </select>
+        <label><input type="checkbox" class="ct-check" checked data-ct-bulk-rule> Sempre criar regra</label>
+        <button type="submit" class="p-btn-primary">Aplicar em lote</button>
+      </form>
+    </div>
+    <div class="ct-empty ct-empty-zero" tabindex="-1"{% if pending_groups_count %} hidden{% endif %}>
+      <svg width="60" height="60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>
+      <h2>Tudo categorizado</h2>
+      <p>Nenhuma compra pendente de triagem neste filtro.</p>
+      <div>
+        <a href="?mes={{ month_key }}&amp;owner={{ owner_filter }}&amp;aba=overview" class="p-btn-primary" data-ct-open-overview>Categorias</a>
+        <a href="{% url 'planner:card_expenses' %}?mes={{ month_key }}&amp;owner={{ owner_filter }}" class="p-btn-ghost">Faturas</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="ct-overview" role="tabpanel" aria-labelledby="ct-tab-overview"{% if active_hub_tab != 'overview' %} hidden{% endif %}>
+    {% if category_cards %}
+      <h2 class="ct-caption">{{ month_label }} <span class="num">R$ {{ month_categorized_total|brl }}</span></h2>
+      <div class="ct-cat-grid">
+        {% for cat in category_cards %}
+          <article class="ct-category {{ cat.tone_class }}">
+            <h3>{{ cat.name }}</h3>
+            <div class="ct-row num"><strong class="num">R$ {{ cat.total|brl }}</strong><b>{{ cat.pct }}%</b></div>
+            <progress class="ct-bar" value="{{ cat.bar_pct }}" max="100" aria-label="Valor em relação à maior categoria do mês"></progress>
+            <div class="ct-row">
+              <span class="num">{{ cat.count }} compra{{ cat.count|pluralize }}</span>
+              <a class="ct-link" href="{% url 'planner:card_expenses' %}?mes={{ month_key }}&amp;owner={{ owner_filter }}&amp;q={{ cat.name|urlencode }}" aria-label="Ver compras de {{ cat.name }}">Ver compras →</a>
+            </div>
+          </article>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="ct-empty"><h2>Nenhuma compra em {{ month_label|lower }}</h2><p>Selecione outro mês ou titular para consultar as categorias.</p></div>
+    {% endif %}
+  </section>
+
+  <section id="ct-rules" role="tabpanel" aria-labelledby="ct-tab-rules"{% if active_hub_tab != 'rules' %} hidden{% endif %}>
+    {% if rules %}
+      <h2 class="ct-caption">Regras aprendidas <span>Todos os titulares e meses</span></h2>
+      <ul class="ct-rules-list">
+        {% for rule in rules %}
+          <li>
+            <h3>{{ rule.match_pattern }}</h3>
+            <span class="ct-tag{% if rule.source == 'ai' %} ct-steel{% endif %}">{% if rule.source == 'ai' %}IA{% else %}Manual{% endif %}</span>
+            <span class="num">{{ rule.matched_count }} compra{{ rule.matched_count|pluralize }}</span>
+            <form method="post" action="{% url 'planner:card_category_rule_update' rule.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="mes" value="{{ month_key }}">
+              <input type="hidden" name="owner" value="{{ owner_filter }}">
+              <select name="category" required aria-label="Categoria da regra {{ rule.match_pattern }}">
+                {% if rule.category not in canonical_categories %}<option selected>{{ rule.category }}</option>{% endif %}
+                {% for category in canonical_categories %}<option{% if category == rule.category %} selected{% endif %}>{{ category }}</option>{% endfor %}
+              </select>
+              <button type="submit" class="p-btn-ghost">Salvar</button>
+            </form>
+            <form method="post" action="{% url 'planner:card_category_rule_delete' rule.pk %}" data-ct-delete="{{ rule.match_pattern }}">
+              {% csrf_token %}
+              <input type="hidden" name="mes" value="{{ month_key }}">
+              <input type="hidden" name="owner" value="{{ owner_filter }}">
+              <button type="submit" aria-label="Excluir regra {{ rule.match_pattern }}" title="Excluir regra">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+              </button>
+            </form>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <div class="ct-empty"><h2>Nenhuma regra aprendida</h2><p>Com “Sempre criar regra” ligado, o Lar aprende a categoria do estabelecimento ao organizar as compras.</p></div>
+    {% endif %}
+  </section>
+  <div class="ct-toast" role="status" aria-live="polite" aria-atomic="true"></div>
+</div>
+{% endblock %}

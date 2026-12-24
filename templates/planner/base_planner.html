@@ -25,9 +25,9 @@
   <header class="p-topbar">
     <a href="{% url 'planner:month' %}" class="p-brand">
       <svg class="p-brand-mark" width="26" height="26" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-        <rect x="1" y="1" width="30" height="30" rx="8" fill="#2A2D32" stroke="#3E424A" stroke-width="1"/>
-        <path d="M8 14.5L16 8.5L24 14.5" stroke="#F3F0EA" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M12.25 14.25V22.25H21" stroke="#D8A24A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect x="1" y="1" width="30" height="30" rx="8" stroke-width="1"/>
+        <path d="M8 14.5L16 8.5L24 14.5" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M12.25 14.25V22.25H21" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
       <span>Lar Finance</span>
     </a>
@@ -48,6 +48,11 @@
       <a href="{% url 'planner:card_expenses' %}?mes={{ current_month_key }}" class="p-nav-link {% if active_tab == 'card_expenses' %}is-active{% endif %}">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h10a2 2 0 0 1 2 2v16l-3-2-2 2-2-2-2 2-3-2V5a2 2 0 0 1 2-2z"/><path d="M9.5 8.5h5M9.5 12h5M9.5 15.5h3"/></svg>
         <span>Faturas</span>
+      </a>
+      <a href="{% url 'planner:categories_hub' %}?mes={{ current_month_key }}" class="p-nav-link {% if active_tab == 'categories' %}is-active{% endif %}"{% if active_tab == 'categories' %} aria-current="page"{% endif %}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h9l9 9-9 9-9-9z"/><circle cx="8" cy="8" r="1.5"/></svg>
+        <span>Categorias</span>
+        <span class="p-nav-chip p-nav-pending num" data-ct-badge title="Compras pendentes do Lar"{% if not pending_categories_count %} hidden{% endif %}>{{ pending_categories_count }}</span>
       </a>
       <a href="{% url 'planner:connections' %}?mes={{ current_month_key }}" class="p-nav-link {% if active_tab == 'connections' %}is-active{% endif %}">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a4.5 4.5 0 0 0 6.4 0l2.1-2.1a4.5 4.5 0 0 0-6.4-6.4L10.8 5.8"/><path d="M14 11a4.5 4.5 0 0 0-6.4 0l-2.1 2.1a4.5 4.5 0 0 0 6.4 6.4l1.3-1.3"/></svg>
@@ -106,7 +111,7 @@
         </div>
       </div>
       <button type="button" class="p-btn-cmd" data-toggle-assistant title="Assistente">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#D8A24A" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5A2.5 2.5 0 0 1 7 4h10a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 17 16h-5.5L7 19.5V16H7a2.5 2.5 0 0 1-2.5-2.5v-7z"/></svg>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5A2.5 2.5 0 0 1 7 4h10a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 17 16h-5.5L7 19.5V16H7a2.5 2.5 0 0 1-2.5-2.5v-7z"/></svg>
         <span class="p-cmd-label">Perguntar ou lançar</span>
         <kbd>⌘J</kbd>
       </button>

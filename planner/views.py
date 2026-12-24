@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import re
 from datetime import date as date_cls
@@ -10,8 +11,8 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.db import transaction
-from django.http import JsonResponse
+from django.db import transaction as db_transaction
+from django.http import JsonResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -29,12 +30,15 @@ from planner.card_recurring import (
     reconcile_card_recurring_forecasts,
 )
 from planner.categorization import (
+    apply_category_rules_to_charges,
     apply_manual_charge_category,
+    extract_merchant_pattern,
     recategorize_household_charges,
 )
 from planner.forms import MonthlyPlanItemForm
 from planner.models import (
     USD_FORECAST_RATE,
+    CardCategoryRule,
     CardRecurringRule,
     CardStatementCharge,
     MonthlyEntry,
@@ -43,10 +47,14 @@ from planner.models import (
     normalize_month,
 )
 from planner.services import (
+    PENDING_CATEGORIES,
     build_card_expenses_detail,
     build_cards_and_debts,
+    build_categories_hub,
+    build_categories_progress,
     build_month_snapshot,
     build_projection_matrix,
+    category_charges_for_owner,
     format_month_label,
     format_month_short,
     parse_month_param,
@@ -113,6 +121,9 @@ class PlannerBaseMixin(LoginRequiredMixin, HouseholdContextMixin):
         latest_sync = max(synced_dates) if synced_dates else None
         return {
             'active_tab': self.active_tab,
+            'pending_categories_count': CardStatementCharge.objects.filter(
+                household=household, category__in=PENDING_CATEGORIES
+            ).count(),
             'owners': owners,
             'item_form': MonthlyPlanItemForm(
                 household=household,
@@ -208,6 +219,27 @@ class PlannerCardsView(PlannerBaseMixin, TemplateView):
             owner_param=self.get_owner_param(),
         )
         context.update(cards_ctx)
+        return context
+
+
+class PlannerCategoriesHubView(PlannerBaseMixin, TemplateView):
+    template_name = 'planner/categories_hub.html'
+    active_tab = 'categories'
+
+    def get_template_names(self):
+        return [self.template_name, 'planner/base_planner.html']
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.update(self.get_shared_context())
+        context.update(
+            build_categories_hub(
+                household=self.household,
+                month=self.get_current_month(),
+                owner_param=self.get_owner_param(),
+                tab=self.request.GET.get('aba', 'pending'),
+            )
+        )
         return context
 
 
@@ -527,7 +559,7 @@ class CardRecurringUpdateView(PlannerBaseMixin, View):
             )
             return redirect(edit_url)
 
-        with transaction.atomic():
+        with db_transaction.atomic():
             old_item = rule.item
             rule.item = new_card
             rule.name = data['name']
@@ -585,7 +617,7 @@ class CardRecurringDeleteView(PlannerBaseMixin, View):
         rule_item = rule.item
         was_auto = rule.auto_detected
 
-        with transaction.atomic():
+        with db_transaction.atomic():
             rule.delete()
             reconcile_card_recurring_forecasts(
                 household=self.household,
@@ -1213,4 +1245,186 @@ class CardChargesSmartCategorizeView(PlannerBaseMixin, View):
         if result['remaining_other_count']:
             parts.append(f"{result['remaining_other_count']} em Outros")
         messages.success(request, 'Categorias organizadas: ' + ' · '.join(parts) + '.')
+        if (request.POST.get('next') or request.GET.get('next')) == 'categories_hub':
+            return _redirect_categories_hub(request)
         return _redirect_card_expenses_from_post(request)
+
+
+def _redirect_categories_hub(request, *, data=None, tab=None):
+    data = request.POST if data is None else data
+    params = {}
+    for key in ('mes', 'owner', 'aba'):
+        value = (data.get(key) or request.GET.get(key) or '').strip()
+        if value:
+            params[key] = value
+    if tab:
+        params['aba'] = tab
+    base = reverse('planner:categories_hub')
+    return redirect(f'{base}?{urlencode(params)}' if params else base)
+
+
+def _category_post_data(request):
+    if request.content_type != 'application/json':
+        return request.POST
+    payload = json.loads(request.body)
+    if not isinstance(payload, dict):
+        raise ValueError
+    data = QueryDict(mutable=True)
+    for key, value in payload.items():
+        values = value if isinstance(value, list) else [value]
+        if any(not isinstance(v, (str, int)) for v in values):
+            raise ValueError
+        data.setlist(key, [str(v) for v in values])
+    return data
+
+
+def _selection_values(data, key):
+    for value in data.getlist(key):
+        values = (
+            json.loads(value) if value.lstrip().startswith('[') else value.split(',')
+        )
+        if not isinstance(values, list):
+            raise ValueError
+        for part in values:
+            if not isinstance(part, (int, str)):
+                raise ValueError
+            if clean := str(part).strip():
+                yield clean
+
+
+class CardMerchantTriageView(PlannerBaseMixin, View):
+    allow_patterns = False
+
+    def post(self, request):
+        wants_json = (
+            'application/json' in request.headers.get('Accept', '').lower()
+            or request.content_type == 'application/json'
+        )
+
+        def error(message, status=400):
+            if wants_json:
+                return JsonResponse(
+                    {'status': 'error', 'message': message}, status=status
+                )
+            messages.error(request, message)
+            return _redirect_categories_hub(request)
+
+        try:
+            data = _category_post_data(request)
+            ids = list(
+                dict.fromkeys(int(v) for v in _selection_values(data, 'charge_ids'))
+            )
+            if any(not 0 < pk < 2**63 for pk in ids):
+                raise ValueError
+            patterns = (
+                set(_selection_values(data, 'patterns'))
+                if self.allow_patterns
+                else set()
+            )
+        except ValueError:
+            return error('Seleção de compras inválida.')
+        category = data.get('category', '').strip()
+        if not category:
+            return error('Informe uma categoria válida.')
+        if not ids and not patterns:
+            return error('Selecione pelo menos uma compra.')
+        owner = data.get('owner') or self.get_owner_param()
+        learn = data.get('apply_to_merchant', '1').lower() in {'1', 'true', 'on', 'yes'}
+
+        with db_transaction.atomic():
+            charges = category_charges_for_owner(
+                household=self.household, owner_param=owner
+            )
+            selected = charges.in_bulk(ids)
+            if ids and len(selected) != len(ids):
+                return error('Compra não encontrada.', 404)
+            ordered = [selected[pk] for pk in ids]
+            if patterns:
+                pending = charges.filter(category__in=PENDING_CATEGORIES).exclude(
+                    pk__in=ids
+                )
+                ordered.extend(
+                    ch
+                    for ch in pending
+                    if (extract_merchant_pattern(ch.description) or ch.description)
+                    in patterns
+                )
+            if not ordered:
+                return error('Compra não encontrada.', 404)
+
+            # A stale group must not teach a rule for a different merchant.
+            pattern = data.get('pattern', '').strip()
+            if (
+                not self.allow_patterns
+                and pattern
+                and any(
+                    (extract_merchant_pattern(ch.description) or ch.description)
+                    != pattern
+                    for ch in ordered
+                )
+            ):
+                return error('As compras mudaram. Atualize a lista e tente novamente.')
+
+            result = apply_manual_charge_category(
+                household=self.household,
+                user=request.user,
+                charge=ordered[0],
+                additional_charges=ordered[1:],
+                category=category,
+                apply_to_merchant=learn,
+            )
+
+        count = result['updated_count']
+        message = f'Categoria alterada para {result["category"]} em ' + (
+            '1 compra.' if count == 1 else f'{count} compras.'
+        )
+        if not wants_json:
+            messages.success(request, message)
+            return _redirect_categories_hub(request, data=data)
+
+        progress = build_categories_progress(
+            household=self.household, owner_param=owner
+        )
+        pending_total = progress.pop('pending_total')
+        return JsonResponse(
+            {
+                'status': 'ok',
+                **result,
+                **progress,
+                'pending_total_fmt': format_brl_number(pending_total),
+                'rules_count': CardCategoryRule.objects.filter(
+                    household=self.household
+                ).count(),
+                'message': message,
+            }
+        )
+
+
+class CardBulkCategorizeView(CardMerchantTriageView):
+    allow_patterns = True
+
+
+class CardCategoryRuleUpdateView(PlannerBaseMixin, View):
+    @db_transaction.atomic
+    def post(self, request, rule_id):
+        rule = get_object_or_404(CardCategoryRule, household=self.household, pk=rule_id)
+        category = request.POST.get('category', '').strip()[:80]
+        if not category:
+            messages.error(request, 'Informe uma categoria válida.')
+            return _redirect_categories_hub(request, tab='rules')
+        rule.category = category
+        rule.source = CardCategoryRule.SOURCE_MANUAL
+        rule.save(update_fields=['category', 'source', 'updated_at'])
+        apply_category_rules_to_charges(
+            household=self.household, patterns=[rule.match_pattern], category=category
+        )
+        messages.success(request, 'Regra atualizada.')
+        return _redirect_categories_hub(request, tab='rules')
+
+
+class CardCategoryRuleDeleteView(PlannerBaseMixin, View):
+    def post(self, request, rule_id):
+        rule = get_object_or_404(CardCategoryRule, household=self.household, pk=rule_id)
+        rule.delete()
+        messages.success(request, 'Regra excluída.')
+        return _redirect_categories_hub(request, tab='rules')

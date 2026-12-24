@@ -8,6 +8,31 @@ urlpatterns = [
     path('', views.PlannerMonthView.as_view(), name='month'),
     path('projecao/', views.PlannerProjectionView.as_view(), name='projection'),
     path('cartoes/', views.PlannerCardsView.as_view(), name='cards'),
+    path(
+        'categorias/',
+        views.PlannerCategoriesHubView.as_view(),
+        name='categories_hub',
+    ),
+    path(
+        'categorias/triagem/',
+        views.CardMerchantTriageView.as_view(),
+        name='card_merchant_triage',
+    ),
+    path(
+        'categorias/lote/',
+        views.CardBulkCategorizeView.as_view(),
+        name='card_bulk_categorize',
+    ),
+    path(
+        'categorias/regras/<int:rule_id>/editar/',
+        views.CardCategoryRuleUpdateView.as_view(),
+        name='card_category_rule_update',
+    ),
+    path(
+        'categorias/regras/<int:rule_id>/excluir/',
+        views.CardCategoryRuleDeleteView.as_view(),
+        name='card_category_rule_delete',
+    ),
     path('faturas/', views.PlannerCardExpensesView.as_view(), name='card_expenses'),
     path(
         'faturas/compras/<int:charge_id>/categoria/',

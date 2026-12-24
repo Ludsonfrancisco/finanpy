@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 
 from django.db import transaction as db_transaction
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
@@ -30,17 +31,18 @@ MAX_AI_MERCHANTS_BATCH = 60
 
 CANONICAL_CATEGORIES = (
     'Mercado',
-    'Restaurantes e Delivery',
-    'Assinaturas e Tech',
-    'Compras Online',
-    'Vestuário e Estilo',
+    'Casa e Utilidades',
     'Saúde e Farmácia',
     'Transporte e Carro',
-    'Casa e Utilidades',
+    'Assinaturas e Telecom',
+    'Restaurantes e Delivery',
+    'Vestuário e Beleza',
     'Academia e Bem-estar',
-    'Educação',
     'Pet',
     'Lazer e Viagem',
+    'Trabalho, IA e Tech',
+    'Educação',
+    'Compras Online',
     'Juros, IOF e Taxas',
     'Pix e Transferências',
     'Outros',
@@ -80,20 +82,41 @@ MERCHANT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
-        'Assinaturas e Tech',
+        'Trabalho, IA e Tech',
         (
+            'stripe z ai',
+            'stripe-z.ai',
+            'anomaly',
+            'opencode',
             'anthropic',
             'claude',
             'openai',
             'chatgpt',
-            'cursor ai',
-            'cursor,',
-            'cursor powered',
-            'opencode',
+            'cursor',
             'contabo',
+            'hostinger',
+            'google ads',
             'google cloud',
-            'dl google',
-            'apple com bill',
+            'zoho',
+            'kabum',
+            'infopel',
+            'coimbra computadores',
+            'github',
+            'vercel',
+            'cloudflare',
+            'digitalocean',
+            'microsoft',
+            'adobe',
+            'canva',
+            'notion',
+            'figma',
+        ),
+    ),
+    (
+        'Assinaturas e Telecom',
+        (
+            'vivo easy',
+            'claro tv',
             'apple com',
             'icloud',
             'netflix',
@@ -104,19 +127,11 @@ MERCHANT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
             'disney',
             'hbo',
             'globoplay',
-            'github',
-            'vercel',
-            'cloudflare',
-            'digitalocean',
-            'microsoft',
-            'adobe',
-            'canva',
-            'notion',
-            'figma',
-            'starlink',
+            'ifood club',
             'vivo',
             'claro',
             'tim ',
+            'starlink',
         ),
     ),
     (
@@ -167,6 +182,57 @@ MERCHANT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ),
     ),
     (
+        'Casa e Utilidades',
+        (
+            'dufrio',
+            'hd home',
+            'arlindo broedel',
+            'prolar',
+            'eletrocasa',
+            'multcopias',
+            'leroy merlin',
+            'glomacol',
+            'kalunga',
+            'papelaria',
+            'camicado',
+            'tok stok',
+            'madeiramadeira',
+            'telhanorte',
+            'construcao',
+            'ferragens',
+            'moveis',
+        ),
+    ),
+    (
+        'Vestuário e Beleza',
+        (
+            'usefe',
+            'usef',
+            'constance',
+            'losneto',
+            'balaozinho',
+            'riachuelo',
+            'renner',
+            'zara',
+            'hering',
+            'centauro',
+            'netshoes',
+            'nike',
+            'adidas',
+            'puma',
+            'arezzo',
+            'studio 08',
+            'barbearia',
+            'salao',
+            'boticario',
+            'natura',
+            'sephora',
+            'marisa',
+            'pernambucanas',
+            'zury',
+        ),
+    ),
+    (
         'Saúde e Farmácia',
         (
             'farmacia',
@@ -191,6 +257,9 @@ MERCHANT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         'Restaurantes e Delivery',
         (
+            'fernandolanch',
+            'quiosque alto astr',
+            'sky lanches',
             'ifood',
             'ifd ',
             'rappi',
@@ -229,7 +298,6 @@ MERCHANT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
             'shein',
             'magalu',
             'magazine luiza',
-            'kabum',
             'americanas',
             'casas bahia',
             'temu',
@@ -239,6 +307,10 @@ MERCHANT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         'Mercado',
         (
+            'hunger comercio',
+            'distribuidorado',
+            'distribuidora',
+            'provincia do pao',
             'supermercado',
             'hipermercado',
             'atacadao',
@@ -255,30 +327,6 @@ MERCHANT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
             'emporio',
             'mercearia',
             'mercado ',
-        ),
-    ),
-    (
-        'Vestuário e Estilo',
-        (
-            'riachuelo',
-            'renner',
-            'zara',
-            'hering',
-            'centauro',
-            'netshoes',
-            'nike',
-            'adidas',
-            'puma',
-            'arezzo',
-            'studio 08',
-            'barbearia',
-            'salao',
-            'boticario',
-            'natura',
-            'sephora',
-            'marisa',
-            'pernambucanas',
-            'zury',
         ),
     ),
     (
@@ -305,22 +353,6 @@ MERCHANT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
             'pneu',
             'detran',
             'multa',
-        ),
-    ),
-    (
-        'Casa e Utilidades',
-        (
-            'leroy merlin',
-            'glomacol',
-            'kalunga',
-            'papelaria',
-            'camicado',
-            'tok stok',
-            'madeiramadeira',
-            'telhanorte',
-            'construcao',
-            'ferragens',
-            'moveis',
         ),
     ),
     (
@@ -357,6 +389,11 @@ MERCHANT_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
 )
 
+_LEGACY_CATEGORIES = {
+    'Assinaturas e Tech': 'Trabalho, IA e Tech',
+    'Vestuário e Estilo': 'Vestuário e Beleza',
+}
+
 PLUGGY_CATEGORY_MAP: dict[str, str] = {
     'groceries': 'Mercado',
     'supermarkets': 'Mercado',
@@ -367,19 +404,19 @@ PLUGGY_CATEGORY_MAP: dict[str, str] = {
     'coffee': 'Restaurantes e Delivery',
     'bars': 'Restaurantes e Delivery',
     'bakery': 'Restaurantes e Delivery',
-    'digital services': 'Assinaturas e Tech',
-    'electronics': 'Assinaturas e Tech',
-    'telecommunications': 'Assinaturas e Tech',
-    'subscriptions': 'Assinaturas e Tech',
-    'software': 'Assinaturas e Tech',
-    'internet': 'Assinaturas e Tech',
+    'digital services': 'Trabalho, IA e Tech',
+    'electronics': 'Trabalho, IA e Tech',
+    'telecommunications': 'Assinaturas e Telecom',
+    'subscriptions': 'Assinaturas e Telecom',
+    'software': 'Trabalho, IA e Tech',
+    'internet': 'Assinaturas e Telecom',
     'online shopping': 'Compras Online',
     'shopping': 'Compras Online',
-    'clothing': 'Vestuário e Estilo',
-    'apparel': 'Vestuário e Estilo',
-    'sports goods': 'Vestuário e Estilo',
-    'beauty': 'Vestuário e Estilo',
-    'personal care': 'Vestuário e Estilo',
+    'clothing': 'Vestuário e Beleza',
+    'apparel': 'Vestuário e Beleza',
+    'sports goods': 'Vestuário e Beleza',
+    'beauty': 'Vestuário e Beleza',
+    'personal care': 'Vestuário e Beleza',
     'pharmacy': 'Saúde e Farmácia',
     'healthcare': 'Saúde e Farmácia',
     'health': 'Saúde e Farmácia',
@@ -464,12 +501,22 @@ def match_merchant_rule(description: str | None) -> str | None:
     norm = normalize_merchant_text(description)
     if not norm:
         return None
-    padded = f'{norm} '
+    padded = f' {norm} '
     for category, keywords in MERCHANT_RULES:
         for kw in keywords:
-            if kw in padded:
+            # TIM is a word, not the suffix of Eventim.
+            if (f' {kw}' if kw == 'tim ' else kw) in padded:
                 return category
     return None
+
+
+def category_pattern_matches(pattern: str, normalized_description: str) -> bool:
+    """Use the same matching criteria for sync, rule counts and rule edits."""
+    return (
+        len(pattern) >= 3
+        and bool(normalized_description)
+        and (pattern in normalized_description or normalized_description in pattern)
+    )
 
 
 def _match_household_rule(norm_desc: str, household_rules) -> object | None:
@@ -478,7 +525,7 @@ def _match_household_rule(norm_desc: str, household_rules) -> object | None:
     matches = []
     for rule in household_rules:
         pat = getattr(rule, 'match_pattern', '') or ''
-        if len(pat) >= 3 and (pat in norm_desc or norm_desc in pat):
+        if category_pattern_matches(pat, norm_desc):
             prio = 1 if getattr(rule, 'source', 'manual') == 'manual' else 0
             matches.append((prio, len(pat), rule))
     if not matches:
@@ -497,7 +544,8 @@ def resolve_charge_category(
     matched_rule = _match_household_rule(norm_desc, household_rules)
     if matched_rule is not None:
         source = 'ai' if getattr(matched_rule, 'source', 'manual') == 'ai' else 'rule'
-        return matched_rule.category, source
+        category = matched_rule.category
+        return _LEGACY_CATEGORIES.get(category, category), source
 
     merchant_cat = match_merchant_rule(description)
     if merchant_cat:
@@ -508,7 +556,9 @@ def resolve_charge_category(
         mapped = PLUGGY_CATEGORY_MAP.get(raw_clean.lower())
         if mapped is not None:
             return mapped, 'auto'
-        return raw_clean[:80], 'auto'
+        raw_clean = _LEGACY_CATEGORIES.get(raw_clean, raw_clean)
+        if raw_clean in CANONICAL_CATEGORIES_SET:
+            return raw_clean, 'auto'
 
     return 'Outros', 'auto'
 
@@ -695,6 +745,29 @@ def recategorize_household_charges(
     }
 
 
+def apply_category_rules_to_charges(*, household, patterns, category, exclude_ids=()):
+    """Propagate edited rules once per matching charge, preserving manual overrides."""
+    from planner.models import CardStatementCharge
+
+    candidates = (
+        CardStatementCharge.objects.filter(household=household)
+        .exclude(category_source=CardStatementCharge.CATEGORY_SOURCE_MANUAL)
+        .exclude(pk__in=exclude_ids)
+    )
+    updates = []
+    for charge in candidates.only('description', 'category', 'raw_category').iterator():
+        normalized = normalize_merchant_text(charge.description)
+        if any(category_pattern_matches(pattern, normalized) for pattern in patterns):
+            charge.raw_category = charge.raw_category or charge.category
+            charge.category = category
+            charge.category_source = CardStatementCharge.CATEGORY_SOURCE_RULE
+            updates.append(charge)
+    return candidates.bulk_update(
+        updates, ['category', 'category_source', 'raw_category'], batch_size=500
+    )
+
+
+@db_transaction.atomic
 def apply_manual_charge_category(
     *,
     household,
@@ -702,63 +775,59 @@ def apply_manual_charge_category(
     charge,
     category: str,
     apply_to_merchant: bool = True,
+    additional_charges=(),
 ) -> dict:
-    """Save manual override on a charge and optionally teach a household rule."""
+    """Save one manual example per learned merchant or each selection individually."""
     from planner.models import CardCategoryRule, CardStatementCharge
 
     clean_cat = (category or '').strip()[:80]
     if not clean_cat:
         raise ValueError('Informe uma categoria válida.')
 
-    pattern = extract_merchant_pattern(charge.description)
-    updated_count = 0
-    rule_saved = False
+    selected = {ch.pk: ch for ch in (charge, *additional_charges)}
+    patterns = set()
+    now = timezone.now()
+    for ch in selected.values():
+        if ch.household_id != household.pk:
+            raise ValueError('Compra de outro Lar.')
+        pattern = extract_merchant_pattern(ch.description)
+        learn = apply_to_merchant and len(pattern) >= 3
+        if learn and pattern in patterns and ch.category_source != 'manual':
+            ch.category_source = CardStatementCharge.CATEGORY_SOURCE_RULE
+        else:
+            ch.category_source = CardStatementCharge.CATEGORY_SOURCE_MANUAL
+        if learn:
+            patterns.add(pattern)
+        ch.raw_category = ch.raw_category or ch.category
+        ch.category = clean_cat
+        ch.updated_at = now
 
-    with db_transaction.atomic():
-        if not charge.raw_category and charge.category:
-            charge.raw_category = charge.category
-        charge.category = clean_cat
-        charge.category_source = CardStatementCharge.CATEGORY_SOURCE_MANUAL
-        charge.save(update_fields=['category', 'category_source', 'raw_category', 'updated_at'])
-        updated_count += 1
-
-        if apply_to_merchant and len(pattern) >= 3:
-            CardCategoryRule.objects.update_or_create(
-                household=household,
-                match_pattern=pattern,
-                defaults={
-                    'category': clean_cat,
-                    'source': CardCategoryRule.SOURCE_MANUAL,
-                    'created_by': user,
-                },
-            )
-            rule_saved = True
-
-            siblings = list(
-                CardStatementCharge.objects.filter(household=household)
-                .exclude(pk=charge.pk)
-                .exclude(category_source=CardStatementCharge.CATEGORY_SOURCE_MANUAL)
-            )
-            sibling_updates = []
-            for sib in siblings:
-                norm_sib = normalize_merchant_text(sib.description)
-                if pattern in norm_sib or norm_sib in pattern:
-                    if not sib.raw_category and sib.category:
-                        sib.raw_category = sib.category
-                    sib.category = clean_cat
-                    sib.category_source = CardStatementCharge.CATEGORY_SOURCE_RULE
-                    sibling_updates.append(sib)
-            if sibling_updates:
-                CardStatementCharge.objects.bulk_update(
-                    sibling_updates,
-                    ['category', 'category_source', 'raw_category'],
-                    batch_size=500,
-                )
-                updated_count += len(sibling_updates)
+    updated_count = CardStatementCharge.objects.filter(household=household).bulk_update(
+        selected.values(),
+        ['category', 'category_source', 'raw_category', 'updated_at'],
+        batch_size=500,
+    )
+    for pattern in sorted(patterns):
+        CardCategoryRule.objects.update_or_create(
+            household=household,
+            match_pattern=pattern,
+            defaults={
+                'category': clean_cat,
+                'source': CardCategoryRule.SOURCE_MANUAL,
+                'created_by': user,
+            },
+        )
+    if patterns:
+        updated_count += apply_category_rules_to_charges(
+            household=household,
+            patterns=patterns,
+            category=clean_cat,
+            exclude_ids=selected,
+        )
 
     return {
         'category': clean_cat,
-        'pattern': pattern,
+        'pattern': extract_merchant_pattern(charge.description) or charge.description,
         'updated_count': updated_count,
-        'rule_saved': rule_saved,
+        'rule_saved': bool(patterns),
     }
