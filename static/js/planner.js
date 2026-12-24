@@ -1033,6 +1033,80 @@
     });
   }
 
+  function initPullToRefresh() {
+    var ptr = document.getElementById('lar-ptr');
+    if (!ptr) return;
+    var label = ptr.querySelector('.p-ptr-label');
+    var threshold = 68;
+    var start = null;
+    var overlays = '.p-modal-backdrop.is-open, #lar-assistant-drawer:not([hidden]), ' +
+      '.fx-drawer-backdrop:not([hidden]), #lar-sync-dropdown:not([hidden])';
+
+    function canPull() {
+      return isMobileViewport() && window.scrollY <= 1 && !document.querySelector(overlays);
+    }
+
+    function reset() {
+      start = null;
+      document.removeEventListener('touchmove', onMove);
+      ptr.classList.remove('is-pulling', 'is-ready', 'is-refreshing');
+      ptr.setAttribute('aria-hidden', 'true');
+      ptr.style.removeProperty('--ptr-rot');
+      ptr.style.removeProperty('--ptr-shift');
+      label.textContent = 'Puxe para atualizar';
+    }
+
+    function onStart(ev) {
+      if (start) reset();
+      if (ev.touches.length !== 1 || ptr.classList.contains('is-refreshing') || !canPull()) return;
+      for (var el = ev.target; el && el !== document.scrollingElement; el = el.parentElement) {
+        if (el.scrollTop > 0) return;
+      }
+      start = ev.touches[0];
+      document.addEventListener('touchmove', onMove, { passive: false });
+    }
+
+    function onMove(ev) {
+      if (ev.touches.length !== 1 || !canPull()) return reset();
+      var dx = ev.touches[0].clientX - start.clientX;
+      var dy = ev.touches[0].clientY - start.clientY;
+      if (dy <= 0 || Math.abs(dx) > Math.abs(dy)) return reset();
+      if (ev.cancelable) ev.preventDefault();
+
+      // O deslocamento perde força conforme o dedo se afasta do topo.
+      var distance = dy / (1 + dy / 160);
+      var ready = distance >= threshold;
+      ptr.style.setProperty('--ptr-rot', (distance / threshold * 360) + 'deg');
+      ptr.style.setProperty('--ptr-shift', (distance * 0.25) + 'px');
+      ptr.setAttribute('aria-hidden', 'false');
+      ptr.classList.add('is-pulling');
+      if (ptr.classList.contains('is-ready') !== ready) {
+        ptr.classList.toggle('is-ready', ready);
+        label.textContent = ready ? 'Solte para atualizar' : 'Puxe para atualizar';
+      }
+    }
+
+    function onEnd(ev) {
+      if (!start) return;
+      if (ev.touches.length || !ptr.classList.contains('is-ready') || !canPull()) return reset();
+      start = null;
+      document.removeEventListener('touchmove', onMove);
+      ptr.classList.remove('is-pulling', 'is-ready');
+      ptr.classList.add('is-refreshing');
+      ptr.style.removeProperty('--ptr-shift');
+      label.textContent = 'Atualizando...';
+      window.setTimeout(function () {
+        try { window.location.reload(); } catch (err) { reset(); }
+      }, 150);
+    }
+
+    document.addEventListener('touchstart', onStart, { passive: true });
+    document.addEventListener('touchend', onEnd, { passive: true });
+    document.addEventListener('touchcancel', function () {
+      if (start) reset();
+    }, { passive: true });
+  }
+
   function initMobileAccordions() {
     document.querySelectorAll('[data-mob-accordion]').forEach(function (card) {
       var trigger = card.querySelector('[data-mob-acc-trigger]');
@@ -1072,17 +1146,17 @@
     });
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function () {
-      initMobileSegmentedViews();
-      initLimitTabs();
-      initCardDeckSwipe();
-      initMobileAccordions();
-    });
-  } else {
+  function initMobileViews() {
     initMobileSegmentedViews();
     initLimitTabs();
     initCardDeckSwipe();
     initMobileAccordions();
+    initPullToRefresh();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initMobileViews);
+  } else {
+    initMobileViews();
   }
 })();

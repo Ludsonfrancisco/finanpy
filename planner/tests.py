@@ -2894,63 +2894,112 @@ class CardRecurringAndExpensesDetailTest(TestCase):
             self.assertIn('#1A1B1E', html)
 
     def test_mobile_pwa_safe_area_topbar_and_floating_nav(self):
+        import re
         from pathlib import Path
 
         from django.conf import settings
 
         self.client.force_login(self.user)
         home_html = self.client.get(reverse('planner:month')).content.decode('utf-8')
-        categories_url = reverse('planner:categories_hub')
-        connections_url = reverse('planner:connections')
+        self.assertIn('<meta name="theme-color" content="#1A1B1E">', home_html)
+        header = home_html.split('<header class="p-topbar">', 1)[1].split('</header>', 1)[0]
+        self.assertNotIn('p-mob-conn-btn', header)
+        self.assertIn('class="p-btn-cmd"', header)
+        self.assertIn('aria-label="Novo lançamento"', header)
+        self.assertIn('id="lar-sync-bell"', header)
+        dropdown = header.split('id="lar-sync-dropdown"', 1)[1]
+        foot = dropdown.split('class="p-bell-foot"', 1)[1].split('</div>', 1)[0]
+        self.assertIn('id="lar-bell-reload"', foot)
+        self.assertIn(f'href="{reverse("planner:connections")}', foot)
+        self.assertIn('Gerenciar conexões', foot)
+        self.assertIn(' · 1 banco</span>', foot)
+        self.assertIn('Sair da conta', foot)
+        self.assertNotIn('p-logout-form', foot)
+        for section, form_class in ((foot, 'p-bell-logout-form'), (header, 'p-logout-form')):
+            form = section.split(f'<form class="{form_class}"', 1)[1].split('</form>', 1)[0]
+            self.assertIn('method="post"', form)
+            self.assertIn(f'action="{reverse("users:logout")}"', form)
+            self.assertIn('name="csrfmiddlewaretoken"', form)
+            self.assertIn('type="submit"', form)
+        self.assertIn('p-logout-icon', header)
+        self.assertIn('p-logout-label', header)
 
-        self.assertIn('p-mob-conn-btn', home_html)
-        self.assertIn(f'href="{connections_url}', home_html)
-        self.assertIn('aria-label="Novo lançamento"', home_html)
-        self.assertIn('p-logout-icon', home_html)
-        self.assertIn('p-logout-label', home_html)
-        self.assertIn('p-mobile-nav', home_html)
-
-        mobile_nav_html = home_html.split('class="p-mobile-nav"', 1)[1].split('</nav>', 1)[0]
-        self.assertIn(f'href="{categories_url}', mobile_nav_html)
-        self.assertIn('Categorias', mobile_nav_html)
-        self.assertIn('p-mobile-nav-badge', mobile_nav_html)
-        self.assertIn('data-ct-badge', mobile_nav_html)
-
-        js_path = Path(settings.BASE_DIR) / 'static' / 'js' / 'planner.js'
-        self.assertIn(
-            "querySelectorAll('[data-ct-badge]')",
-            js_path.read_text(encoding='utf-8'),
+        mobile_nav = home_html.split('class="p-mobile-nav"', 1)[1].split('</nav>', 1)[0]
+        self.assertEqual(
+            re.findall(r'<span>([^<]+)</span>', mobile_nav),
+            ['Mês', 'Projeção', 'Cartões', 'Faturas', 'Categorias'],
         )
+        self.assertIn(f'href="{reverse("planner:categories_hub")}', mobile_nav)
+        self.assertIn('class="p-mobile-nav-badge num" data-ct-badge', mobile_nav)
 
-        css_path = Path(settings.BASE_DIR) / 'static' / 'css' / 'planner.css'
-        css_text = css_path.read_text(encoding='utf-8')
+        static = Path(settings.BASE_DIR) / 'static'
+        js = (static / 'js' / 'planner.js').read_text(encoding='utf-8')
+        css = (static / 'css' / 'planner.css').read_text(encoding='utf-8')
+        self.assertIn("querySelectorAll('[data-ct-badge]')", js)
+        self.assertNotIn('.p-mob-conn', css)
+        self.assertRegex(css, r'\.p-logout-form\s*\{\s*display: inline;')
+        self.assertRegex(css, r'\.p-bell-logout-form[^{]*\{\s*display: none;')
+        self.assertRegex(css, r'\.p-ptr\s*\{\s*display: none;')
 
-        self.assertIn('env(safe-area-inset-top)', css_text)
-        self.assertIn('env(safe-area-inset-bottom)', css_text)
-        self.assertIn('border-radius: 999px;', css_text)
-        self.assertIn(
+        mobile_rules = css.split('@media (max-width: 899px) {\n  html {', 1)[1]
+        mobile = mobile_rules.split('\n}', 1)[0]
+        self.assertIn('background: var(--p-stone);', mobile.split('}', 1)[0])
+        self.assertRegex(mobile, r'body\s*\{\s*background: var\(--p-stone\);')
+        topbar = mobile.split('.p-topbar {', 1)[1].split('}', 1)[0]
+        for rule in (
+            'background: rgba(230, 228, 223, 0.88);',
+            '-webkit-backdrop-filter: blur(22px) saturate(160%);',
+            'backdrop-filter: blur(22px) saturate(160%);',
+            'border-bottom: 1px solid rgba(26, 27, 30, 0.08);',
+            'box-shadow: 0 1px 0 rgba(255, 255, 255, 0.55) inset;',
             'min-height: calc(56px + env(safe-area-inset-top));',
-            css_text,
-        )
+            'padding: calc(env(safe-area-inset-top) + 10px) 16px 10px;',
+        ):
+            self.assertIn(rule, topbar)
         self.assertIn(
             'padding: calc(68px + env(safe-area-inset-top)) 14px calc(98px + env(safe-area-inset-bottom));',
-            css_text,
+            mobile,
         )
+        self.assertRegex(mobile, r'\.p-brand\s*\{\s*color: var\(--p-ink\);')
+        self.assertIn('background: rgba(250, 249, 246, 0.92);', mobile)
+        compact = mobile_rules.rsplit('@media (max-width: 360px)', 1)[1].split('\n}', 1)[0]
+        for rules, size, gap in ((mobile, 38, 8), (compact, 34, 6)):
+            self.assertRegex(rules, rf'\.p-top-actions\s*\{{\s*gap: {gap}px;')
+            for button in ('p-btn-cmd', 'p-btn-primary', 'p-bell-btn'):
+                self.assertRegex(
+                    rules,
+                    rf'\.p-top-actions \.{button}' r'[^{]*\{\s*'
+                    rf'width: {size}px;\s*height: {size}px;',
+                )
+        self.assertNotRegex(mobile_rules, r'\.p-btn-text-short\s*\{\s*display: inline;')
+        self.assertRegex(mobile, r'\.p-logout-form\s*\{\s*display: none;')
+        self.assertRegex(mobile, r'\.p-bell-logout-form\s*\{\s*display: block;')
+        self.assertIn('top: calc(64px + env(safe-area-inset-top));', mobile)
+        dock = mobile.split('.p-mobile-nav {', 1)[1].split('}', 1)[0]
+        self.assertIn('bottom: calc(10px + env(safe-area-inset-bottom));', dock)
+        self.assertIn('border-radius: 999px;', dock)
+        badge = mobile.split('.p-mobile-nav-badge {', 1)[1].split('}', 1)[0]
+        self.assertIn('background: var(--p-bronze-bright);', badge)
+
         self.assertIn(
-            'bottom: calc(10px + env(safe-area-inset-bottom));',
-            css_text,
+            'id="lar-ptr" class="p-ptr" role="status" aria-live="polite" aria-hidden="true"',
+            home_html,
         )
+        self.assertIn('Puxe para atualizar', home_html)
+        self.assertIn('.p-ptr {', mobile)
+        self.assertIn('top: calc(env(safe-area-inset-top) + 60px);', mobile)
+        self.assertIn('function initPullToRefresh()', js)
+        self.assertIn('initPullToRefresh();', js)
+        for state in ('is-pulling', 'is-ready', 'is-refreshing'):
+            self.assertIn(f'.p-ptr.{state}', mobile)
+            self.assertIn(f"'{state}'", js)
+        for text in ('Solte para atualizar', 'Atualizando...', 'window.location.reload()'):
+            self.assertIn(text, js)
 
-        # Ensure zero purple/violet hues in the mobile PWA header & floating dock rules
-        mobile_block = css_text.split('/* Nubank-style floating frosted-glass pill dock */', 1)[1][:1600]
-        lower_block = mobile_block.lower()
-        for forbidden in ('purple', 'violet', 'magenta', '#820ad1', '#7c3aed', '#8b5cf6', '#a855f7'):
-            self.assertNotIn(forbidden, lower_block)
-
-        # Ensure the old 560px override no longer restores text pill buttons on mobile
-        self.assertNotIn('.p-btn-text-short {\n    display: inline;\n  }\n\n  .p-btn-primary {\n    padding: 7px 10px;', css_text)
-        # Ensure we never reference the non-existent --p-mineral token (body must stay --p-stone)
-        self.assertNotIn('--p-mineral', css_text)
+        styles = re.sub(r'/\*.*?\*/', '', css, flags=re.DOTALL)
+        for source in (home_html, styles, js):
+            self.assertNotIn('--p-mineral', source)
+            self.assertNotRegex(source, r'(?i)purple|violet|magenta|#(?:820ad1|7c3aed|8b5cf6|a855f7|6d28d9)')
 
     def test_credit_limits_by_card_and_owner_on_all_main_pages(self):
         from planner.services import build_card_limits_summary
