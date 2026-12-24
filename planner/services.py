@@ -4,6 +4,7 @@ All monetary arithmetic uses Decimal with explicit 0.01 rounding; floats are
 never used for money (only for visual bar percentages).
 """
 
+import os
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -16,7 +17,12 @@ from planner.card_recurring import (
     normalize_merchant_key,
     pattern_matches_description,
 )
+from planner.categorization import (
+    CANONICAL_CATEGORIES,
+    extract_merchant_pattern,
+)
 from planner.models import (
+    CardCategoryRule,
     CardRecurringRule,
     CardStatementCharge,
     MonthlyEntry,
@@ -1887,6 +1893,7 @@ def build_card_expenses_detail(
         disp_cat = ch.category.strip() or 'Outros'
         ch.display_category = disp_cat
         ch.is_extra_category = disp_cat in extra_cat_names
+        ch.merchant_pattern = extract_merchant_pattern(ch.description)
 
     extra_categories_total = quantize_money(
         sum((c['amount'] for c in extra_categories), ZERO)
@@ -2093,6 +2100,11 @@ def build_card_expenses_detail(
             and not r['is_skipped_month']
         ),
         'recurring_active_monthly_total': recurring_active_monthly_total,
+        'canonical_categories': CANONICAL_CATEGORIES,
+        'category_rules_count': CardCategoryRule.objects.filter(
+            household=household
+        ).count(),
+        'has_ai_categorizer': bool((os.environ.get('GEMINI_API_KEY') or '').strip()),
     }
 
 

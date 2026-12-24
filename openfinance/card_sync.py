@@ -28,8 +28,10 @@ from planner.card_recurring import (
     detect_recurring_rules_for_card,
     reconcile_card_recurring_forecasts,
 )
+from planner.categorization import resolve_charge_category
 from planner.models import (
     USD_FORECAST_RATE,
+    CardCategoryRule,
     CardStatementCharge,
     MonthlyEntry,
     MonthlyPlanItem,
@@ -935,6 +937,7 @@ def _sync_card_statement_charges(
     min_bill_month: date,
 ) -> int:
     """Persist detailed card purchases/refunds (and projected installments)."""
+    household_rules = list(CardCategoryRule.objects.filter(household=household))
     bill_month_by_id = _build_bill_month_map(bills)
     anchors = _build_installment_anchors(txs, bill_month_by_id)
 
@@ -977,7 +980,12 @@ def _sync_card_statement_charges(
         desc = (
             tx.get('description') or tx.get('descriptionRaw') or 'Compra no cartão'
         ).strip()[:200] or 'Compra no cartão'
-        cat = (tx.get('category') or '').strip()[:80]
+        raw_cat = (tx.get('category') or '').strip()[:80]
+        resolved_cat, cat_source = resolve_charge_category(
+            desc,
+            raw_category=raw_cat,
+            household_rules=household_rules,
+        )
         inst_num = meta.get('installmentNumber')
         inst_total = meta.get('totalInstallments')
         if (
@@ -994,7 +1002,9 @@ def _sync_card_statement_charges(
             'bill_month': bill_month,
             'transaction_date': tx_date,
             'description': desc,
-            'category': cat,
+            'category': resolved_cat,
+            'raw_category': raw_cat,
+            'category_source': cat_source,
             'amount': amt,
             'original_currency': orig_cur,
             'original_amount': orig_amt,
@@ -1040,7 +1050,12 @@ def _sync_card_statement_charges(
             desc = (
                 tx.get('description') or tx.get('descriptionRaw') or 'Compra no cartão'
             ).strip()[:200] or 'Compra no cartão'
-            cat = (tx.get('category') or '').strip()[:80]
+            raw_cat = (tx.get('category') or '').strip()[:80]
+            resolved_cat, cat_source = resolve_charge_category(
+                desc,
+                raw_category=raw_cat,
+                household_rules=household_rules,
+            )
             series_key = _installment_series_key(desc)
 
             for offset in range(1, inst_total - inst_num + 1):
@@ -1054,7 +1069,9 @@ def _sync_card_statement_charges(
                     'bill_month': proj_month,
                     'transaction_date': tx_date,
                     'description': desc,
-                    'category': cat,
+                    'category': resolved_cat,
+                    'raw_category': raw_cat,
+                    'category_source': cat_source,
                     'amount': amt,
                     'original_currency': orig_cur,
                     'original_amount': orig_amt,
@@ -1079,6 +1096,8 @@ def _sync_card_statement_charges(
         'transaction_date',
         'description',
         'category',
+        'raw_category',
+        'category_source',
         'amount',
         'original_currency',
         'original_amount',
@@ -1100,8 +1119,13 @@ def _sync_card_statement_charges(
             )
             continue
 
+        preserve_manual_cat = (
+            current.category_source == CardStatementCharge.CATEGORY_SOURCE_MANUAL
+        )
         changed = False
         for field in tracked_fields:
+            if preserve_manual_cat and field in ('category', 'category_source'):
+                continue
             if getattr(current, field) != attrs[field]:
                 setattr(current, field, attrs[field])
                 changed = True

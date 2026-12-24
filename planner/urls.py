@@ -10,6 +10,16 @@ urlpatterns = [
     path('cartoes/', views.PlannerCardsView.as_view(), name='cards'),
     path('faturas/', views.PlannerCardExpensesView.as_view(), name='card_expenses'),
     path(
+        'faturas/compras/<int:charge_id>/categoria/',
+        views.CardChargeCategoryUpdateView.as_view(),
+        name='card_charge_category',
+    ),
+    path(
+        'faturas/categorizar-auto/',
+        views.CardChargesSmartCategorizeView.as_view(),
+        name='card_charges_smart_categorize',
+    ),
+    path(
         'faturas/recorrentes/novo/',
         views.CardRecurringCreateView.as_view(),
         name='card_recurring_create',

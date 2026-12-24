@@ -446,8 +446,82 @@ class CardRecurringRule(models.Model):
             raise ValidationError(errors)
 
 
+class CardCategoryRule(models.Model):
+    """Household-scoped learned category rule for credit-card merchants."""
+
+    SOURCE_MANUAL = 'manual'
+    SOURCE_AI = 'ai'
+    SOURCE_CHOICES = [
+        (SOURCE_MANUAL, 'Manual'),
+        (SOURCE_AI, 'IA'),
+    ]
+
+    household = models.ForeignKey(
+        'households.Household',
+        on_delete=models.PROTECT,
+        related_name='card_category_rules',
+    )
+    match_pattern = models.CharField(max_length=120)
+    category = models.CharField(max_length=80)
+    source = models.CharField(
+        max_length=16,
+        choices=SOURCE_CHOICES,
+        default=SOURCE_MANUAL,
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='created_card_category_rules',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'regra de categoria do cartão'
+        verbose_name_plural = 'regras de categoria do cartão'
+        ordering = ['match_pattern']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['household', 'match_pattern'],
+                name='unique_card_category_rule_per_household',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.match_pattern} → {self.category}'
+
+    def clean(self):
+        super().clean()
+        from planner.categorization import normalize_merchant_text
+
+        errors = {}
+        self.match_pattern = normalize_merchant_text(self.match_pattern)
+        if len(self.match_pattern) < 3:
+            errors['match_pattern'] = (
+                'Informe ao menos 3 caracteres para identificar o estabelecimento.'
+            )
+        self.category = (self.category or '').strip()[:80]
+        if not self.category:
+            errors['category'] = 'Informe a categoria.'
+        if errors:
+            raise ValidationError(errors)
+
+
 class CardStatementCharge(models.Model):
     """Individual purchase or refund synced for a credit card bill month."""
+
+    CATEGORY_SOURCE_AUTO = 'auto'
+    CATEGORY_SOURCE_RULE = 'rule'
+    CATEGORY_SOURCE_AI = 'ai'
+    CATEGORY_SOURCE_MANUAL = 'manual'
+    CATEGORY_SOURCE_CHOICES = [
+        (CATEGORY_SOURCE_AUTO, 'Automática'),
+        (CATEGORY_SOURCE_RULE, 'Regra do Lar'),
+        (CATEGORY_SOURCE_AI, 'IA'),
+        (CATEGORY_SOURCE_MANUAL, 'Manual'),
+    ]
 
     household = models.ForeignKey(
         'households.Household',
@@ -471,6 +545,12 @@ class CardStatementCharge(models.Model):
     transaction_date = models.DateField()
     description = models.CharField(max_length=200)
     category = models.CharField(max_length=80, blank=True)
+    raw_category = models.CharField(max_length=80, blank=True, default='')
+    category_source = models.CharField(
+        max_length=16,
+        choices=CATEGORY_SOURCE_CHOICES,
+        default=CATEGORY_SOURCE_AUTO,
+    )
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     original_currency = models.CharField(max_length=8, default='BRL')
     original_amount = models.DecimalField(

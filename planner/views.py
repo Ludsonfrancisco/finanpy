@@ -5,6 +5,7 @@ from datetime import date as date_cls
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
@@ -26,6 +27,10 @@ from planner.card_recurring import (
     determine_open_cycle_month,
     normalize_merchant_key,
     reconcile_card_recurring_forecasts,
+)
+from planner.categorization import (
+    apply_manual_charge_category,
+    recategorize_household_charges,
 )
 from planner.forms import MonthlyPlanItemForm
 from planner.models import (
@@ -1141,3 +1146,71 @@ class CardStatementView(PlannerBaseMixin, View):
                 'charges': charges,
             }
         )
+
+
+def _redirect_card_expenses_from_post(request):
+    params = {}
+    for key in ('mes', 'owner', 'cartao', 'tipo', 'q'):
+        val = (request.POST.get(key) or request.GET.get(key) or '').strip()
+        if val:
+            params[key] = val
+    base = reverse('planner:card_expenses')
+    return redirect(f'{base}?{urlencode(params)}' if params else base)
+
+
+class CardChargeCategoryUpdateView(PlannerBaseMixin, View):
+    """Update a charge's category manually and optionally save a household rule."""
+
+    def post(self, request, charge_id):
+        charge = get_object_or_404(
+            CardStatementCharge,
+            pk=charge_id,
+            household=self.household,
+        )
+        category = (request.POST.get('category') or '').strip()[:80]
+        apply_to_merchant = request.POST.get('apply_to_merchant') in {'1', 'true', 'on', 'yes'}
+        try:
+            result = apply_manual_charge_category(
+                household=self.household,
+                user=request.user,
+                charge=charge,
+                category=category,
+                apply_to_merchant=apply_to_merchant,
+            )
+        except ValueError as exc:
+            messages.error(request, str(exc))
+            return _redirect_card_expenses_from_post(request)
+
+        if result['rule_saved'] and result['updated_count'] > 1:
+            messages.success(
+                request,
+                f"Categoria alterada para {result['category']} em "
+                f"{result['updated_count']} compras de \"{result['pattern']}\".",
+            )
+        elif result['rule_saved']:
+            messages.success(
+                request,
+                f"Categoria alterada para {result['category']} e regra salva "
+                f"para \"{result['pattern']}\".",
+            )
+        else:
+            messages.success(request, f"Categoria alterada para {result['category']}.")
+        return _redirect_card_expenses_from_post(request)
+
+
+class CardChargesSmartCategorizeView(PlannerBaseMixin, View):
+    """Re-classify non-manual card charges using rules, heuristics, and optional AI."""
+
+    def post(self, request):
+        result = recategorize_household_charges(
+            household=self.household,
+            user=request.user,
+            use_ai=True,
+        )
+        parts = [f"{result['updated_count']} compra(s) atualizada(s)"]
+        if result['ai_rules_created']:
+            parts.append(f"{result['ai_rules_created']} nova(s) regra(s) via IA")
+        if result['remaining_other_count']:
+            parts.append(f"{result['remaining_other_count']} em Outros")
+        messages.success(request, 'Categorias organizadas: ' + ' · '.join(parts) + '.')
+        return _redirect_card_expenses_from_post(request)

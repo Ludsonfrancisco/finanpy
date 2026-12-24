@@ -8,8 +8,10 @@ from decimal import Decimal
 
 from django.utils import timezone
 
+from planner.categorization import resolve_charge_category
 from planner.models import (
     USD_FORECAST_RATE,
+    CardCategoryRule,
     CardRecurringRule,
     CardStatementCharge,
     MonthlyEntry,
@@ -334,6 +336,7 @@ def reconcile_card_recurring_forecasts(
     ).exclude(recurring_rule_id__in=active_rule_ids).delete()
 
     forecasts_active = 0
+    household_rules = list(CardCategoryRule.objects.filter(household=household))
     reconciled_count = 0
 
     for month in months:
@@ -409,8 +412,10 @@ def reconcile_card_recurring_forecasts(
                 if (rule.purchase_date and inst_num == 1)
                 else safe_month_day(month, rule.expected_day)
             )
-            category_label = (
-                'Compra prevista' if rule.total_installments else 'Recorrente prevista'
+            category_label, category_source = resolve_charge_category(
+                rule.name,
+                raw_category='',
+                household_rules=household_rules,
             )
             orig_cur = rule.currency_code if rule.currency_code != 'BRL' else 'BRL'
             orig_amt = rule.foreign_amount if rule.currency_code != 'BRL' else None
@@ -424,6 +429,7 @@ def reconcile_card_recurring_forecasts(
                     'transaction_date': tx_date,
                     'description': rule.name[:200],
                     'category': category_label,
+                    'category_source': category_source,
                     'amount': rule.expected_amount,
                     'original_currency': orig_cur,
                     'original_amount': orig_amt,
@@ -446,8 +452,15 @@ def reconcile_card_recurring_forecasts(
                 if forecast.description != rule.name[:200]:
                     forecast.description = rule.name[:200]
                     changed = True
-                if forecast.category != category_label:
+                if (
+                    forecast.category_source != CardStatementCharge.CATEGORY_SOURCE_MANUAL
+                    and (
+                        forecast.category != category_label
+                        or forecast.category_source != category_source
+                    )
+                ):
                     forecast.category = category_label
+                    forecast.category_source = category_source
                     changed = True
                 if forecast.amount != rule.expected_amount:
                     forecast.amount = rule.expected_amount

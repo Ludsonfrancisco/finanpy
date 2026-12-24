@@ -3028,3 +3028,216 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         self.assertTrue(
             all(c['owner_param'] == 'self' for c in self_cards_ctx['limits_display_cards'])
         )
+
+    def test_smart_categorization_rules_manual_override_and_sync_preservation(self):
+        from openfinance.card_sync import _sync_card_statement_charges
+        from planner.categorization import (
+            CANONICAL_CATEGORIES,
+            extract_merchant_pattern,
+            resolve_charge_category,
+        )
+        from planner.models import CardCategoryRule
+
+        cases = [
+            ('anthropic claude sub san francisco ca', 'Transfers', 'Assinaturas e Tech'),
+            ('MERCADOLIVRE*MERC', 'Investments', 'Compras Online'),
+            ('Shopee *Andradesportjn 6/6', 'Online shopping', 'Compras Online'),
+            ('ALLPFITACADEMIAVILAVELVILA VELHABRA', 'Wellness and fitness', 'Academia e Bem-estar'),
+            ('PIX CRED PARC LUCIA HELENA DA SILV', 'Automotive', 'Pix e Transferências'),
+            ('Supermercado Perim 2/2', 'Groceries', 'Mercado'),
+            ('caldo e pastelaria vel cariacica bra', 'Transportation', 'Restaurantes e Delivery'),
+            ('Pet Gloria', 'Pet supplies and vet', 'Pet'),
+            ('IOF de compra internacional', 'Tax on financial operations', 'Juros, IOF e Taxas'),
+            ('HUBLA *PYCODEBR 10/10', 'School', 'Educação'),
+        ]
+        for desc, raw_cat, expected in cases:
+            got_cat, got_src = resolve_charge_category(desc, raw_category=raw_cat)
+            self.assertEqual(got_cat, expected, f'{desc} ({raw_cat})')
+            self.assertEqual(got_src, 'auto')
+            self.assertIn(got_cat, CANONICAL_CATEGORIES)
+
+        self.assertEqual(
+            extract_merchant_pattern('pet gloria             vila velha    bra'),
+            'pet gloria',
+        )
+
+        # Manual override + rule learning across siblings (isolated per household)
+        c1 = CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='cat-sync-1',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 10),
+            description='LOJA MYSTERIOSA VILA VELHA BRA',
+            category='Outros',
+            raw_category='Services',
+            amount=Decimal('89.90'),
+        )
+        c2 = CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='cat-sync-2',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 12),
+            description='Loja Mysteriosa 2/3',
+            category='Outros',
+            raw_category='Services',
+            amount=Decimal('89.90'),
+        )
+        other_user = User.objects.create_user(
+            email='outro-cat@example.com', password='strong-password-123'
+        )
+        other_household = ensure_household_for_user(other_user)
+        other_owner = FinancialOwner.objects.get(
+            household=other_household, type=FinancialOwner.SELF
+        )
+        other_card = MonthlyPlanItem.objects.create(
+            household=other_household,
+            created_by=other_user,
+            financial_owner=other_owner,
+            name='Cartão Outro Lar Cat',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            start_month=date(2026, 12, 1),
+        )
+        other_charge = CardStatementCharge.objects.create(
+            household=other_household,
+            item=other_card,
+            external_id='cat-other-1',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 12),
+            description='Loja Mysteriosa',
+            category='Outros',
+            amount=Decimal('50.00'),
+        )
+
+        self.client.force_login(self.user)
+        resp = self.client.post(
+            reverse('planner:card_charge_category', kwargs={'charge_id': c1.pk}),
+            {
+                'category': 'Casa e Utilidades',
+                'apply_to_merchant': '1',
+                'mes': '2027-01',
+                'owner': 'all',
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        c1.refresh_from_db()
+        c2.refresh_from_db()
+        other_charge.refresh_from_db()
+        self.assertEqual(c1.category, 'Casa e Utilidades')
+        self.assertEqual(c1.category_source, CardStatementCharge.CATEGORY_SOURCE_MANUAL)
+        self.assertEqual(c2.category, 'Casa e Utilidades')
+        self.assertEqual(c2.category_source, CardStatementCharge.CATEGORY_SOURCE_RULE)
+        self.assertEqual(other_charge.category, 'Outros')  # household isolation
+        self.assertTrue(
+            CardCategoryRule.objects.filter(
+                household=self.household,
+                match_pattern='loja mysteriosa',
+                category='Casa e Utilidades',
+                source=CardCategoryRule.SOURCE_MANUAL,
+            ).exists()
+        )
+
+        # Re-syncing from Pluggy MUST preserve manual override and learned rule
+        _sync_card_statement_charges(
+            household=self.household,
+            plan_item=self.card,
+            txs=[
+                {
+                    'id': 'cat-sync-1',
+                    'date': '2026-12-10T00:00:00.000Z',
+                    'description': 'LOJA MYSTERIOSA VILA VELHA BRA',
+                    'category': 'Investments',
+                    'amount': 89.90,
+                    'creditCardMetadata': {'billForecastDate': '2027-01'},
+                },
+                {
+                    'id': 'cat-sync-3',
+                    'date': '2026-12-18T00:00:00.000Z',
+                    'description': 'LOJA MYSTERIOSA FILIAL',
+                    'category': 'Services',
+                    'amount': 120.00,
+                    'creditCardMetadata': {'billForecastDate': '2027-01'},
+                },
+            ],
+            bills=[],
+            payment_amounts=set(),
+            latest_bill_month=date(2027, 1, 1),
+            latest_bill_id=None,
+            open_cycle_month=date(2027, 1, 1),
+            min_bill_month=date(2026, 12, 1),
+        )
+        c1.refresh_from_db()
+        c3 = CardStatementCharge.objects.get(
+            household=self.household, external_id='cat-sync-3'
+        )
+        self.assertEqual(c1.category, 'Casa e Utilidades')
+        self.assertEqual(c1.category_source, CardStatementCharge.CATEGORY_SOURCE_MANUAL)
+        self.assertEqual(c1.raw_category, 'Investments')
+        self.assertEqual(c3.category, 'Casa e Utilidades')
+        self.assertEqual(c3.category_source, CardStatementCharge.CATEGORY_SOURCE_RULE)
+
+        # Smart categorize endpoint with mocked Gemini ignores invalid categories
+        unknown = CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='cat-unknown-ai',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 20),
+            description='ZXYW COISA ESPECIAL LTDA',
+            category='Outros',
+            raw_category='Services',
+            amount=Decimal('190.00'),
+        )
+        invalid_unknown = CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='cat-unknown-bad',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2026, 12, 21),
+            description='ABCDE COISA ALEATORIA',
+            category='Outros',
+            raw_category='Services',
+            amount=Decimal('40.00'),
+        )
+        with (
+            mock.patch.dict('os.environ', {'GEMINI_API_KEY': 'fake-key'}),
+            mock.patch(
+                'planner.categorization._call_gemini_json',
+                return_value={
+                    'zxyw coisa especial ltda': 'Pet',
+                    'abcde coisa aleatoria': 'Categoria Invalida XYZ',
+                },
+            ),
+        ):
+            ai_resp = self.client.post(
+                reverse('planner:card_charges_smart_categorize'),
+                {'mes': '2027-01', 'owner': 'all'},
+            )
+        self.assertEqual(ai_resp.status_code, 302)
+        unknown.refresh_from_db()
+        invalid_unknown.refresh_from_db()
+        c1.refresh_from_db()
+        self.assertEqual(unknown.category, 'Pet')
+        self.assertEqual(unknown.category_source, CardStatementCharge.CATEGORY_SOURCE_AI)
+        self.assertEqual(invalid_unknown.category, 'Outros')
+        self.assertEqual(c1.category, 'Casa e Utilidades')  # manual preserved
+
+        # Works cleanly without GEMINI_API_KEY
+        with mock.patch.dict('os.environ', {'GEMINI_API_KEY': ''}):
+            no_ai_resp = self.client.post(
+                reverse('planner:card_charges_smart_categorize'),
+                {'mes': '2027-01', 'owner': 'all'},
+            )
+        self.assertEqual(no_ai_resp.status_code, 302)
+
+        # Page renders Organizar button and drawer category form with zero purple
+        page_html = self.client.get(
+            reverse('planner:card_expenses'), {'mes': '2027-01'}
+        ).content.decode('utf-8')
+        self.assertIn('fx-drw-cat-form', page_html)
+        self.assertIn('fx-org-btn', page_html)
+        self.assertIn('Casa e Utilidades', page_html)
+        for forbidden in ('#7c3aed', '#8b5cf6', '#a855f7', '#6d28d9', 'purple', 'violet'):
+            self.assertNotIn(forbidden, page_html.lower())

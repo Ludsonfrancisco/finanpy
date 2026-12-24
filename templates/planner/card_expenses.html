@@ -247,6 +247,10 @@
                   data-card-id="{{ ch.item_id }}"
                   data-card-name="{{ ch.item.name }}"
                   data-card-abbr="{{ ch.card_abbr }}"
+                  data-charge-id="{{ ch.pk }}"
+                  data-merchant-pattern="{{ ch.merchant_pattern }}"
+                  data-cat-source="{{ ch.category_source }}"
+                  data-cat-url="{% url 'planner:card_charge_category' charge_id=ch.pk %}"
                   data-amount="{{ ch.amount|stringformat:'.2f' }}"
                   data-amount-fmt="{{ ch.amount|brl }}"
                   data-orig-cur="{{ ch.original_currency }}"
@@ -398,9 +402,23 @@
           </h2>
           <p class="fx-panel-sub">Clique em uma categoria para filtrar</p>
         </div>
-        {% if extra_categories %}
-          <button type="button" class="p-link-muted p-link-btn" id="cats-toggle-all">Ver todas (+{{ extra_categories|length }})</button>
-        {% endif %}
+        <div class="fx-cat-head-actions">
+          <form method="post" action="{% url 'planner:card_charges_smart_categorize' %}" class="fx-org-form">
+            {% csrf_token %}
+            <input type="hidden" name="mes" value="{{ month_key }}">
+            <input type="hidden" name="owner" value="{{ owner_filter }}">
+            {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
+            {% if kind %}<input type="hidden" name="tipo" value="{{ kind }}">{% endif %}
+            {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
+            <button type="submit" class="fx-org-btn" title="{% if has_ai_categorizer %}Reclassificar usando regras do Lar, estabelecimentos conhecidos e IA Gemini{% else %}Reclassificar usando regras do Lar e estabelecimentos conhecidos{% endif %}">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>
+              <span>{% if has_ai_categorizer %}Organizar com IA{% else %}Organizar{% endif %}</span>
+            </button>
+          </form>
+          {% if extra_categories %}
+            <button type="button" class="p-link-muted p-link-btn" id="cats-toggle-all">Ver todas (+{{ extra_categories|length }})</button>
+          {% endif %}
+        </div>
       </header>
       <div id="pop-cats" class="fx-popover fx-popover-right fx-popover-light" role="dialog" aria-label="Cálculo por categoria" hidden>
         <div class="fx-popover-head">
@@ -708,6 +726,28 @@
           <strong class="num" id="fx-drw-inst">-</strong>
         </div>
       </div>
+
+      <form method="post" id="fx-drw-cat-form" action="#" class="fx-drawer-cat-form">
+        {% csrf_token %}
+        <input type="hidden" name="mes" value="{{ month_key }}">
+        <input type="hidden" name="owner" value="{{ owner_filter }}">
+        {% if selected_card_id %}<input type="hidden" name="cartao" value="{{ selected_card_id }}">{% endif %}
+        {% if kind %}<input type="hidden" name="tipo" value="{{ kind }}">{% endif %}
+        {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
+        <label for="fx-drw-cat-select" class="fx-drawer-cat-lbl">Alterar categoria</label>
+        <div class="fx-drawer-cat-row">
+          <select name="category" id="fx-drw-cat-select" class="fx-drawer-cat-select" required>
+            {% for cat_opt in canonical_categories %}
+              <option value="{{ cat_opt }}">{{ cat_opt }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="p-btn-primary fx-drawer-cat-save">Salvar</button>
+        </div>
+        <label class="fx-cat-check">
+          <input type="checkbox" name="apply_to_merchant" value="1" checked>
+          <span>Aplicar sempre para <strong id="fx-drw-cat-pattern">este estabelecimento</strong></span>
+        </label>
+      </form>
 
       <div class="fx-drawer-actions">
         <a id="fx-drw-edit-rule" href="#" class="p-btn-primary fx-drawer-cta" hidden>Editar regra prevista</a>
@@ -1110,6 +1150,9 @@
     var drwEditRule = document.getElementById('fx-drw-edit-rule');
     var drwMakeRec = document.getElementById('fx-drw-make-rec');
     var drwFilterCat = document.getElementById('fx-drw-filter-cat');
+    var drwCatForm = document.getElementById('fx-drw-cat-form');
+    var drwCatSelect = document.getElementById('fx-drw-cat-select');
+    var drwCatPattern = document.getElementById('fx-drw-cat-pattern');
     var selectedRow = null;
 
     function closeDrawer() {
@@ -1134,7 +1177,27 @@
       if (drwTitle) drwTitle.textContent = row.getAttribute('data-desc') || '';
       if (drwDate) drwDate.textContent = row.getAttribute('data-date') || '-';
       if (drwStatus) drwStatus.textContent = row.getAttribute('data-status') || '-';
-      if (drwCat) drwCat.textContent = row.getAttribute('data-cat') || 'Outros';
+      var rowCat = row.getAttribute('data-cat') || 'Outros';
+      if (drwCat) drwCat.textContent = rowCat;
+      if (drwCatForm) {
+        drwCatForm.action = row.getAttribute('data-cat-url') || '#';
+      }
+      if (drwCatSelect) {
+        var hasOpt = Array.prototype.some.call(drwCatSelect.options, function (o) {
+          return o.value === rowCat;
+        });
+        if (!hasOpt) {
+          var dynOpt = document.createElement('option');
+          dynOpt.value = rowCat;
+          dynOpt.textContent = rowCat;
+          drwCatSelect.appendChild(dynOpt);
+        }
+        drwCatSelect.value = rowCat;
+      }
+      if (drwCatPattern) {
+        var pat = row.getAttribute('data-merchant-pattern') || '';
+        drwCatPattern.textContent = pat ? ('"' + pat + '"') : 'este estabelecimento';
+      }
       if (drwCard) drwCard.textContent = row.getAttribute('data-card-name') || '-';
       var inst = row.getAttribute('data-inst') || '';
       if (drwInstBox && drwInst) {
