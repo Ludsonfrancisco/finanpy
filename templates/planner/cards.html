@@ -519,50 +519,62 @@
         </div>
 
         <div class="cx-rail-limits-body">
-          <a href="?mes={{ month_key }}&owner=all" class="p-limit-box p-limit-box-dark {% if owner_filter == 'all' %}is-active{% endif %}">
-            <div class="p-limit-top">
-              <span class="p-limit-who">Geral (Casal)</span>
-              <span class="p-limit-badge num">{{ limits_summary.total.cards_with_limit_count }}/{{ limits_summary.total.cards_count }} cartões</span>
-            </div>
-            {% if limits_summary.total.has_limit %}
-              <div class="p-limit-val num"><span class="rs">R$</span>{{ limits_summary.total.free_after_forecast|brl }}</div>
-              <div class="p-limit-sub">Livre após previstos{% if limits_single_owner_note %} · {{ limits_single_owner_note }}{% endif %} · de R$ {{ limits_summary.total.credit_limit|brl }}</div>
-              <div class="p-limit-bar p-limit-bar-dark" role="img" aria-label="{{ limits_summary.total.utilization_pct }}% comprometido">
-                <span class="p-lb-used" style="width:{{ limits_summary.total.used_pct }}%;"></span>
-                <span class="p-lb-forecast" style="width:{{ limits_summary.total.forecast_pct }}%;"></span>
-              </div>
-              <div class="p-limit-foot num">
-                <span>Usado R$ {{ limits_summary.total.used_amount|brl }}</span>
-                <span>Previsto R$ {{ limits_summary.total.pending_forecast|brl }}</span>
-              </div>
-            {% else %}
-              <div class="p-limit-empty">Sincronize no Open Finance ou informe o limite nos cartões.</div>
-            {% endif %}
-          </a>
+          <div class="lm-mob-seg" data-lm-tabs="cards" role="tablist" aria-label="Visualizar limites por titular ou por cartão">
+            <button type="button" class="lm-mob-btn is-active" data-lm-tab="summary" role="tab" aria-selected="true">Titulares</button>
+            <button type="button" class="lm-mob-btn" data-lm-tab="cards" role="tab" aria-selected="false">Por cartão ({{ limits_display_cards|length }})</button>
+          </div>
 
-          {% for grp in limits_display_owners %}
-            <a href="?mes={{ month_key }}&owner={{ grp.owner_param }}" class="cx-limit-mini-row {% if owner_filter == grp.owner_param %}is-active{% endif %}">
-              {% if grp.has_limit %}
-                <div class="cx-lmini-top">
-                  <span class="cx-lmini-who">{{ grp.owner_name }} <span class="cx-lmini-cnt num">{{ grp.cards_with_limit_count }}/{{ grp.cards_count }}</span></span>
-                  <strong class="cx-lmini-val cx-txt-sage num">R$ {{ grp.free_after_forecast|brl }}</strong>
+          <div class="lm-summary-pane is-active" data-lm-group="cards" data-lm-pane="summary">
+            <a href="?mes={{ month_key }}&owner=all" class="p-limit-box p-limit-box-dark {% if owner_filter == 'all' %}is-active{% endif %}">
+              <div class="p-limit-top">
+                <span class="p-limit-who">Geral (Casal)</span>
+                <span class="p-limit-badge num">{{ limits_summary.total.cards_with_limit_count }}/{{ limits_summary.total.cards_count }} cartões</span>
+              </div>
+              {% if limits_summary.total.has_limit %}
+                <div class="p-limit-val num{% if limits_summary.total.utilization_pct >= 90 or limits_summary.total.free_after_forecast <= 0 %} is-tight{% endif %}"><span class="rs">R$</span>{{ limits_summary.total.free_after_forecast|brl }}</div>
+                <div class="p-limit-sub">Livre após previstos{% if limits_single_owner_note %} · {{ limits_single_owner_note }}{% endif %} · de R$ {{ limits_summary.total.credit_limit|brl }}</div>
+                <div class="p-limit-bar p-limit-bar-dark" role="img" aria-label="{{ limits_summary.total.utilization_pct }}% comprometido">
+                  <span class="p-lb-used" style="width:{{ limits_summary.total.used_pct }}%;"></span>
+                  <span class="p-lb-forecast" style="width:{{ limits_summary.total.forecast_pct }}%;"></span>
                 </div>
-                <div class="p-limit-bar" role="img" aria-label="{{ grp.utilization_pct }}% comprometido">
-                  <span class="p-lb-used" style="width:{{ grp.used_pct }}%;"></span>
-                  <span class="p-lb-forecast" style="width:{{ grp.forecast_pct }}%;"></span>
-                </div>
-                <div class="cx-lmini-foot num">
-                  <span>Usado R$ {{ grp.used_amount|brl }}</span>
-                  <span>de R$ {{ grp.credit_limit|brl }}</span>
+                <div class="p-limit-foot num">
+                  <span>Usado R$ {{ limits_summary.total.used_amount|brl }}</span>
+                  <span>Previsto R$ {{ limits_summary.total.pending_forecast|brl }}</span>
                 </div>
               {% else %}
-                <div class="cx-lmini-empty">
-                  <span><strong>{{ grp.owner_name }}</strong> · <span class="num">{{ grp.cards_with_limit_count }}/{{ grp.cards_count }}</span> · Sem limite informado</span>
-                  <span class="cx-lmini-cta">Configurar &rarr;</span>
-                </div>
+                <div class="p-limit-empty">Sincronize no Open Finance ou informe o limite nos cartões.</div>
               {% endif %}
             </a>
-          {% endfor %}
+
+            {% for grp in limits_display_owners %}
+              <a href="?mes={{ month_key }}&owner={{ grp.owner_param }}" class="cx-limit-mini-row {% if owner_filter == grp.owner_param %}is-active{% endif %}">
+                {% if grp.has_limit %}
+                  <div class="cx-lmini-top">
+                    <span class="cx-lmini-who">{{ grp.owner_name }} <span class="cx-lmini-cnt num">{{ grp.cards_with_limit_count }}/{{ grp.cards_count }}</span></span>
+                    <strong class="cx-lmini-val num{% if grp.utilization_pct >= 90 or grp.free_after_forecast <= 0 %} is-tight{% else %} cx-txt-sage{% endif %}">R$ {{ grp.free_after_forecast|brl }}</strong>
+                  </div>
+                  <div class="p-limit-bar" role="img" aria-label="{{ grp.utilization_pct }}% comprometido">
+                    <span class="p-lb-used" style="width:{{ grp.used_pct }}%;"></span>
+                    <span class="p-lb-forecast" style="width:{{ grp.forecast_pct }}%;"></span>
+                  </div>
+                  <div class="cx-lmini-foot num">
+                    <span>Usado R$ {{ grp.used_amount|brl }}</span>
+                    <span>de R$ {{ grp.credit_limit|brl }}</span>
+                  </div>
+                {% else %}
+                  <div class="cx-lmini-empty">
+                    <span><strong>{{ grp.owner_name }}</strong> · <span class="num">{{ grp.cards_with_limit_count }}/{{ grp.cards_count }}</span> · Sem limite informado</span>
+                    <span class="cx-lmini-cta">Configurar &rarr;</span>
+                  </div>
+                {% endif %}
+              </a>
+            {% endfor %}
+          </div>
+
+          {% if limits_display_cards %}
+            <div class="lm-cards-section-label">Por cartão</div>
+            {% include "planner/partials/_credit_limits_cards_list.html" with lm_group="cards" lm_cards=limits_display_cards lm_month_key=month_key lm_show_owner=True %}
+          {% endif %}
         </div>
       </section>
     {% endif %}

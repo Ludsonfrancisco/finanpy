@@ -968,6 +968,13 @@ def build_projection_matrix(
         else ''
     )
 
+    card_limits = build_card_limits_summary(
+        household=household,
+        card_items=card_items,
+        target=current_ref,
+        entries=entries,
+    )
+
     current_col_index = months.index(current_ref) if current_ref in months else -1
 
     return {
@@ -987,6 +994,7 @@ def build_projection_matrix(
         'totals_incomes': totals_incomes,
         'totals_surplus': totals_surplus,
         'chart_series': chart_series,
+        'card_limits': card_limits,
         'window_incomes_total': window_incomes_total,
         'window_expenses_total': window_expenses_total,
         'window_net_total': window_net_total,
@@ -1107,6 +1115,7 @@ def build_card_limits_summary(
     }
 
     by_item: dict[int, dict] = {}
+    by_card: list[dict] = []
     owner_groups: dict[int, dict] = {}
 
     total_limit = ZERO
@@ -1175,19 +1184,47 @@ def build_card_limits_summary(
         by_item[item.pk] = box
 
         owner = item.financial_owner
+        owner_short = (
+            'Eu'
+            if owner.type == FinancialOwner.SELF
+            else (
+                'Esposa'
+                if owner.type == FinancialOwner.SPOUSE
+                else owner.name
+            )
+        )
+        card_entry = {
+            **box,
+            'id': item.pk,
+            'name': item.name,
+            'short_name': _short_card_name(item.name),
+            'abbr': _bank_abbr(item.name),
+            'owner_name': owner.name,
+            'owner_short': owner_short,
+            'owner_type': owner.type,
+            'owner_param': owner_param_map.get(owner.type, 'all'),
+            'due_day': item.due_day,
+            'closing_day': item.closing_day,
+            'best_purchase_day': item.best_purchase_day,
+        }
+        by_card.append(card_entry)
+
         grp = owner_groups.setdefault(
             owner.pk,
             {
                 'owner': owner,
+                'owner_short': owner_short,
                 'credit_limit': ZERO,
                 'used_amount': ZERO,
                 'bank_available': ZERO,
                 'pending_forecast': ZERO,
                 'cards_count': 0,
                 'cards_with_limit_count': 0,
+                'cards': [],
             },
         )
         grp['cards_count'] += 1
+        grp['cards'].append(card_entry)
         if box['has_limit']:
             grp['cards_with_limit_count'] += 1
             grp['credit_limit'] += box['credit_limit']
@@ -1200,6 +1237,14 @@ def build_card_limits_summary(
             total_used += box['used_amount']
             total_bank_avail += box['bank_available']
             total_forecast += box['pending_forecast']
+
+    card_sort_key = lambda c: (  # noqa: E731
+        owner_order.get(c['owner_type'], 9),
+        0 if c['has_limit'] else 1,
+        -c['free_after_forecast'],
+        c['name'].lower(),
+    )
+    by_card.sort(key=card_sort_key)
 
     owner_boxes = []
     for grp in sorted(
@@ -1219,10 +1264,12 @@ def build_card_limits_summary(
         owner_box.update(
             {
                 'owner_name': owner.name,
+                'owner_short': grp['owner_short'],
                 'owner_type': owner.type,
                 'owner_param': owner_param_map.get(owner.type, 'all'),
                 'cards_count': grp['cards_count'],
                 'cards_with_limit_count': grp['cards_with_limit_count'],
+                'cards': sorted(grp['cards'], key=card_sort_key),
             }
         )
         owner_boxes.append(owner_box)
@@ -1244,6 +1291,7 @@ def build_card_limits_summary(
         'total': total_box,
         'by_owner': owner_boxes,
         'by_item': by_item,
+        'by_card': by_card,
     }
 
 
@@ -1580,6 +1628,13 @@ def build_cards_and_debts(
             }
         )
 
+    if owner_param in ('self', 'spouse', 'shared'):
+        limits_display_cards = [
+            c for c in limits_summary['by_card'] if c['owner_param'] == owner_param
+        ]
+    else:
+        limits_display_cards = limits_summary['by_card']
+
     return {
         'month': target,
         'month_key': f'{target:%Y-%m}',
@@ -1598,6 +1653,7 @@ def build_cards_and_debts(
         'cards_count': cards_count,
         'limits_summary': limits_summary,
         'limits_display_owners': limits_display_owners,
+        'limits_display_cards': limits_display_cards,
         'limits_single_owner_note': limits_single_owner_note,
         'other_debts': other_debts,
         'other_debts_monthly': other_debts_monthly,
@@ -1647,6 +1703,19 @@ def build_card_expenses_detail(
 
     has_multiple_owners = len({c.financial_owner_id for c in all_household_card_items}) > 1
 
+    limit_entries = _entries_map(household, [add_months(target, idx) for idx in range(6)])
+    card_limits = build_card_limits_summary(
+        household=household,
+        card_items=all_household_card_items,
+        target=target,
+        entries=limit_entries,
+    )
+    limits_display_cards = (
+        card_limits['by_card']
+        if clean_owner == 'all'
+        else [c for c in card_limits['by_card'] if c['owner_param'] == clean_owner]
+    )
+
     selected_card = None
     if card_id:
         selected_card = next((c for c in card_items if c.pk == card_id), None)
@@ -1685,6 +1754,7 @@ def build_card_expenses_detail(
             'total': max(quantize_money(per_card_totals.get(c.pk, ZERO)), ZERO),
             'count': per_card_counts.get(c.pk, 0),
             'is_selected': selected_card is not None and c.pk == selected_card.pk,
+            'limit': card_limits['by_item'].get(c.pk),
         }
         for c in card_items
     ]
@@ -1989,6 +2059,8 @@ def build_card_expenses_detail(
         'has_multiple_owners': has_multiple_owners,
         'card_items': card_items,
         'card_breakdown': card_breakdown,
+        'card_limits': card_limits,
+        'limits_display_cards': limits_display_cards,
         'selected_card': selected_card,
         'selected_card_id': selected_card.pk if selected_card else None,
         'kind': clean_kind,

@@ -2886,3 +2886,145 @@ class CardRecurringAndExpensesDetailTest(TestCase):
             self.assertIn('apple-mobile-web-app-capable', html)
             self.assertIn('apple-mobile-web-app-title', html)
             self.assertIn('#1A1B1E', html)
+
+    def test_credit_limits_by_card_and_owner_on_all_main_pages(self):
+        from planner.services import build_card_limits_summary
+
+        owner_self = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SELF
+        )
+        owner_spouse = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SPOUSE
+        )
+
+        # Configure self primary card (free: 3500.00)
+        self.card.credit_limit = Decimal('5000.00')
+        self.card.available_credit_limit = Decimal('3500.00')
+        self.card.save(update_fields=['credit_limit', 'available_credit_limit'])
+
+        # Second self card with higher free limit (free: 4200.00) -> should sort first for Eu
+        self_card_2 = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=owner_self,
+            name='Cartão Inter Gold',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=10,
+            default_amount=Decimal('0.00'),
+            credit_limit=Decimal('6000.00'),
+            available_credit_limit=Decimal('4200.00'),
+            start_month=date(2026, 12, 1),
+        )
+        # Spouse card with live limit (free: 2800.00)
+        spouse_card = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=owner_spouse,
+            name='Cartão Esposa Platinum',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=15,
+            default_amount=Decimal('0.00'),
+            credit_limit=Decimal('4000.00'),
+            available_credit_limit=Decimal('2800.00'),
+            start_month=date(2026, 12, 1),
+        )
+
+        # Isolated household card MUST NOT leak into totals
+        other_user = User.objects.create_user(
+            email='outro@example.com',
+            password='strong-password-123',
+        )
+        other_household = ensure_household_for_user(other_user)
+        other_owner = FinancialOwner.objects.get(
+            household=other_household, type=FinancialOwner.SELF
+        )
+        MonthlyPlanItem.objects.create(
+            household=other_household,
+            created_by=other_user,
+            financial_owner=other_owner,
+            name='Cartão Externo Isolado',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=20,
+            default_amount=Decimal('0.00'),
+            credit_limit=Decimal('99999.00'),
+            available_credit_limit=Decimal('99999.00'),
+            start_month=date(2026, 12, 1),
+        )
+
+        target = date(2027, 1, 1)
+        summary = build_card_limits_summary(
+            household=self.household,
+            card_items=[self.card, self_card_2, spouse_card],
+            target=target,
+            entries={},
+        )
+        self.assertEqual(summary['total']['credit_limit'], Decimal('15000.00'))
+        self.assertEqual(summary['total']['used_amount'], Decimal('4500.00'))
+        self.assertEqual(summary['total']['free_after_forecast'], Decimal('10500.00'))
+
+        # Sorted by owner (Eu -> Esposa) then free_after_forecast DESC
+        self.assertEqual(
+            [c['id'] for c in summary['by_card']],
+            [self_card_2.pk, self.card.pk, spouse_card.pk],
+        )
+        by_owner = {g['owner_param']: g for g in summary['by_owner']}
+        self.assertEqual(by_owner['self']['credit_limit'], Decimal('11000.00'))
+        self.assertEqual(by_owner['self']['free_after_forecast'], Decimal('7700.00'))
+        self.assertEqual(len(by_owner['self']['cards']), 2)
+        self.assertEqual(by_owner['spouse']['credit_limit'], Decimal('4000.00'))
+        self.assertEqual(by_owner['spouse']['free_after_forecast'], Decimal('2800.00'))
+        self.assertEqual(len(by_owner['spouse']['cards']), 1)
+
+        # Projection and card expenses contexts expose enriched limits
+        proj_ctx = build_projection_matrix(household=self.household, start_month=target)
+        self.assertEqual(
+            proj_ctx['card_limits']['total']['free_after_forecast'],
+            Decimal('10500.00'),
+        )
+        exp_ctx = build_card_expenses_detail(household=self.household, month=target)
+        self.assertEqual(
+            exp_ctx['card_limits']['total']['free_after_forecast'],
+            Decimal('10500.00'),
+        )
+        self.assertTrue(all(cb['limit']['has_limit'] for cb in exp_ctx['card_breakdown']))
+
+        # Render all 4 pages (unified + owner filters) and check values & zero purple
+        self.client.force_login(self.user)
+        pages = [
+            (reverse('planner:month'), {'mes': '2027-01'}),
+            (reverse('planner:projection'), {'mes': '2027-01'}),
+            (reverse('planner:cards'), {'mes': '2027-01'}),
+            (reverse('planner:card_expenses'), {'mes': '2027-01'}),
+        ]
+        for url, params in pages:
+            resp = self.client.get(url, params)
+            self.assertEqual(resp.status_code, 200, url)
+            html = resp.content.decode('utf-8')
+            self.assertIn('10.500,00', html, url)  # Geral (Casal) free
+            self.assertIn('7.700,00', html, url)   # Eu free
+            self.assertIn('2.800,00', html, url)   # Esposa free
+            self.assertIn('4.200,00', html, url)   # Inter Gold free
+            self.assertNotIn('Cartão Externo Isolado', html, url)
+            self.assertNotIn('99.999,00', html, url)
+            for forbidden in ('#7c3aed', '#8b5cf6', '#a855f7', '#6d28d9', 'purple', 'violet'):
+                self.assertNotIn(forbidden, html.lower(), f'{url} had {forbidden}')
+
+        # Faturas tiles show "Livre R$" and respect owner=spouse filter
+        spouse_html = self.client.get(
+            reverse('planner:card_expenses'), {'mes': '2027-01', 'owner': 'spouse'}
+        ).content.decode('utf-8')
+        self.assertIn('Livre R$ 2.800,00', spouse_html)
+        self.assertNotIn('Cartão Externo Isolado', spouse_html)
+        self.assertNotIn('Inter Gold', spouse_html.split('lm-card-list')[1].split('</div>')[0])
+
+        # Cards page owner=self filter narrows limits_display_cards
+        self_cards_ctx = build_cards_and_debts(
+            household=self.household, month=target, owner_param='self'
+        )
+        self.assertEqual(len(self_cards_ctx['limits_display_cards']), 2)
+        self.assertTrue(
+            all(c['owner_param'] == 'self' for c in self_cards_ctx['limits_display_cards'])
+        )

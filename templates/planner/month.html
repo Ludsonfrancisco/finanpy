@@ -502,24 +502,71 @@
         </div>
       {% endif %}
 
-      {% if card_limits.total.has_limit %}
-        <div class="mx-limit-box">
-          <div class="mx-limit-head">
-            <span>Limite livre após previstos</span>
-            <a href="{% url 'planner:cards' %}?mes={{ month_key }}&owner={{ owner_filter }}" class="p-link-muted">Ver por titular</a>
+      {% if card_limits.by_card %}
+        <div class="mx-limit-box lm-panel-inner">
+          <div class="lm-head-row">
+            <span class="lm-head-title">Limites de crédito</span>
+            <a href="{% url 'planner:cards' %}?mes={{ month_key }}&owner={{ owner_filter }}" class="p-link-muted">Ver cartões</a>
           </div>
-          <div class="mx-limit-val num">
-            <strong>R$ {{ card_limits.total.free_after_forecast|brl }}</strong>
-            <span>de R$ {{ card_limits.total.credit_limit|brl }}</span>
+          <div class="lm-mob-seg" data-lm-tabs="month" role="tablist" aria-label="Visualizar limites de crédito">
+            <button type="button" class="lm-mob-btn is-active" data-lm-tab="summary" role="tab" aria-selected="true">Resumo</button>
+            <button type="button" class="lm-mob-btn" data-lm-tab="cards" role="tab" aria-selected="false">Por cartão ({{ card_limits.by_card|length }})</button>
           </div>
-          <div class="p-limit-bar">
-            <span class="p-lb-used" style="width:{{ card_limits.total.used_pct }}%;"></span>
-            <span class="p-lb-forecast" style="width:{{ card_limits.total.forecast_pct }}%;"></span>
+
+          <div class="lm-summary-pane is-active" data-lm-group="month" data-lm-pane="summary">
+            {% if card_limits.total.has_limit %}
+              <div class="mx-limit-head">
+                <span>{% if owner_filter == 'all' and card_limits.by_owner|length > 1 %}Geral (Casal) · Limite livre após previstos{% else %}Limite livre após previstos{% endif %}</span>
+                <span class="lm-util-pill num">{{ card_limits.total.utilization_pct }}% uso</span>
+              </div>
+              <div class="mx-limit-val num">
+                <strong{% if card_limits.total.utilization_pct >= 90 or card_limits.total.free_after_forecast <= 0 %} class="is-tight"{% endif %}>R$ {{ card_limits.total.free_after_forecast|brl }}</strong>
+                <span>de R$ {{ card_limits.total.credit_limit|brl }}</span>
+              </div>
+              <div class="p-limit-bar">
+                <span class="p-lb-used" style="width:{{ card_limits.total.used_pct }}%;"></span>
+                <span class="p-lb-forecast" style="width:{{ card_limits.total.forecast_pct }}%;"></span>
+              </div>
+              <div class="mx-limit-foot num">
+                <span>Usado R$ {{ card_limits.total.used_amount|brl }}</span>
+                <span>Previsto R$ {{ card_limits.total.pending_forecast|brl }}</span>
+              </div>
+            {% else %}
+              <div class="lm-empty-note">Sincronize no Open Finance ou informe o limite nos cartões.</div>
+            {% endif %}
+
+            {% if card_limits.by_owner|length > 1 %}
+              <div class="lm-owner-grid">
+                {% for grp in card_limits.by_owner %}
+                  <a href="?mes={{ month_key }}&owner={{ grp.owner_param }}" class="lm-owner-card{% if owner_filter == grp.owner_param %} is-active{% endif %}">
+                    <div class="lm-owner-top">
+                      <span class="lm-owner-name">{{ grp.owner_short }} <span class="lm-owner-cnt num">{{ grp.cards_with_limit_count }}/{{ grp.cards_count }}</span></span>
+                      {% if grp.has_limit %}
+                        <strong class="lm-owner-free num{% if grp.utilization_pct >= 90 or grp.free_after_forecast <= 0 %} is-tight{% endif %}">R$ {{ grp.free_after_forecast|brl }}</strong>
+                      {% else %}
+                        <span class="lm-card-nolimit">Sem limite</span>
+                      {% endif %}
+                    </div>
+                    {% if grp.has_limit %}
+                      <div class="lm-owner-bar">
+                        <span class="p-lb-used" style="width:{{ grp.used_pct }}%;"></span>
+                        <span class="p-lb-forecast" style="width:{{ grp.forecast_pct }}%;"></span>
+                      </div>
+                      <div class="lm-owner-foot num">
+                        <span>Usado R$ {{ grp.used_amount|brl }}</span>
+                        <span>de R$ {{ grp.credit_limit|brl }}</span>
+                      </div>
+                    {% else %}
+                      <div class="lm-owner-foot"><span>Configurar limite &rarr;</span></div>
+                    {% endif %}
+                  </a>
+                {% endfor %}
+              </div>
+            {% endif %}
           </div>
-          <div class="mx-limit-foot num">
-            <span>Usado R$ {{ card_limits.total.used_amount|brl }}</span>
-            <span>Previsto R$ {{ card_limits.total.pending_forecast|brl }}</span>
-          </div>
+
+          <div class="lm-cards-section-label">Por cartão</div>
+          {% include "planner/partials/_credit_limits_cards_list.html" with lm_group="month" lm_cards=card_limits.by_card lm_month_key=month_key lm_show_owner=True %}
         </div>
       {% endif %}
     </section>

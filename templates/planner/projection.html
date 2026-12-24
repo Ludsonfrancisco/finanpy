@@ -182,6 +182,9 @@
 <nav class="mob-seg-bar" data-mob-tabs="projection" role="tablist" aria-label="Seções da projeção">
   <button type="button" class="mob-seg-btn is-active" data-mob-tab="charts" role="tab" aria-selected="true">Gráficos</button>
   <button type="button" class="mob-seg-btn" data-mob-tab="matrix" role="tab" aria-selected="false">Grade mensal <span class="mob-seg-cnt num">{{ expense_matrix|length }}</span></button>
+  {% if card_limits.by_card %}
+    <button type="button" class="mob-seg-btn" data-mob-tab="limits" role="tab" aria-selected="false">Limites</button>
+  {% endif %}
 </nav>
 
 <!-- Executive Insights Bento Row -->
@@ -282,6 +285,80 @@
     </div>
   </section>
 </section>
+
+{% if card_limits.by_card %}
+  <section class="fx-panel px-limits-panel" data-mob-group="projection" data-mob-pane="limits" aria-label="Limites de crédito do lar">
+    <header class="fx-panel-head">
+      <div>
+        <h2 class="fx-panel-title">Limites de crédito do lar</h2>
+        <p class="fx-panel-sub">Disponível real para novas compras, separado por titular e cartão</p>
+      </div>
+      <div class="cx-mini-leg">
+        <span><i class="cx-leg-steel"></i>Usado</span>
+        <span><i class="cx-leg-bronze"></i>Prev.</span>
+      </div>
+    </header>
+    <div class="lm-mob-seg px-limits-mob-seg" data-lm-tabs="projection" role="tablist" aria-label="Visualizar limites por titular ou por cartão">
+      <button type="button" class="lm-mob-btn is-active" data-lm-tab="summary" role="tab" aria-selected="true">Titulares</button>
+      <button type="button" class="lm-mob-btn" data-lm-tab="cards" role="tab" aria-selected="false">Por cartão ({{ card_limits.by_card|length }})</button>
+    </div>
+    <div class="px-limits-grid">
+      <div class="px-limits-summary lm-summary-pane is-active" data-lm-group="projection" data-lm-pane="summary">
+        <a href="{% url 'planner:cards' %}?mes={{ current_month_key }}&owner=all" class="p-limit-box p-limit-box-dark px-limits-dark">
+          <div class="p-limit-top">
+            <span class="p-limit-who">{% if owner_filter == 'all' and card_limits.by_owner|length > 1 %}Geral (Casal){% elif owner_filter == 'self' %}Eu{% elif owner_filter == 'spouse' %}Esposa{% else %}Total filtrado{% endif %}</span>
+            <span class="p-limit-badge num">{{ card_limits.total.cards_with_limit_count }}/{{ card_limits.total.cards_count }} cartões</span>
+          </div>
+          {% if card_limits.total.has_limit %}
+            <div class="p-limit-val num{% if card_limits.total.utilization_pct >= 90 or card_limits.total.free_after_forecast <= 0 %} is-tight{% endif %}"><span class="rs">R$</span>{{ card_limits.total.free_after_forecast|brl }}</div>
+            <div class="p-limit-sub">Livre após previstos · de R$ {{ card_limits.total.credit_limit|brl }}</div>
+            <div class="p-limit-bar p-limit-bar-dark" role="img" aria-label="{{ card_limits.total.utilization_pct }}% comprometido">
+              <span class="p-lb-used" style="width:{{ card_limits.total.used_pct }}%;"></span>
+              <span class="p-lb-forecast" style="width:{{ card_limits.total.forecast_pct }}%;"></span>
+            </div>
+            <div class="p-limit-foot num">
+              <span>Usado R$ {{ card_limits.total.used_amount|brl }}</span>
+              <span>Previsto R$ {{ card_limits.total.pending_forecast|brl }}</span>
+            </div>
+          {% else %}
+            <div class="p-limit-empty">Informe o limite nos cartões ou sincronize via Open Finance.</div>
+          {% endif %}
+        </a>
+
+        {% if card_limits.by_owner %}
+          <div class="px-limits-owners">
+            {% for grp in card_limits.by_owner %}
+              <a href="?mes={{ current_month_key }}&meses={{ months_count }}&owner={{ grp.owner_param }}" class="lm-owner-card{% if owner_filter == grp.owner_param %} is-active{% endif %}">
+                <div class="lm-owner-top">
+                  <span class="lm-owner-name">{{ grp.owner_short }} <span class="lm-owner-cnt num">{{ grp.cards_with_limit_count }}/{{ grp.cards_count }}</span></span>
+                  {% if grp.has_limit %}
+                    <strong class="lm-owner-free num{% if grp.utilization_pct >= 90 or grp.free_after_forecast <= 0 %} is-tight{% endif %}">R$ {{ grp.free_after_forecast|brl }}</strong>
+                  {% else %}
+                    <span class="lm-card-nolimit">Sem limite</span>
+                  {% endif %}
+                </div>
+                {% if grp.has_limit %}
+                  <div class="lm-owner-bar">
+                    <span class="p-lb-used" style="width:{{ grp.used_pct }}%;"></span>
+                    <span class="p-lb-forecast" style="width:{{ grp.forecast_pct }}%;"></span>
+                  </div>
+                  <div class="lm-owner-foot num">
+                    <span>Usado R$ {{ grp.used_amount|brl }}</span>
+                    <span>de R$ {{ grp.credit_limit|brl }}</span>
+                  </div>
+                {% else %}
+                  <div class="lm-owner-foot"><span>Configurar limite &rarr;</span></div>
+                {% endif %}
+              </a>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </div>
+
+      {% include "planner/partials/_credit_limits_cards_list.html" with lm_group="projection" lm_cards=card_limits.by_card lm_month_key=current_month_key lm_show_owner=True lm_grid=True %}
+    </div>
+  </section>
+{% endif %}
 
 <!-- Interactive Multi-Month Commitments Matrix -->
 <section class="fx-panel fx-ledger px-matrix-panel" data-mob-group="projection" data-mob-pane="matrix" aria-label="Grade mensal de compromissos">

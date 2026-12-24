@@ -2331,6 +2331,19 @@ select {
   white-space: nowrap;
 }
 
+.fx-tile-limit {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--p-sage-bright);
+  line-height: 1.2;
+  margin-top: 1px;
+  white-space: nowrap;
+}
+
+.fx-tile-limit.is-tight {
+  color: #F2A59B;
+}
+
 /* Asymmetric 2-Column Bento Workspace */
 .fx-bento {
   display: grid;
@@ -8594,6 +8607,409 @@ select {
   }
 }
 
+/* ================================================================
+   Credit Limits Breakdown (Unified / By Owner / Per Card)
+   Warm Obsidian & Silk Alabaster — Zero purple, tabular-nums
+   ================================================================ */
+
+.lm-panel-inner {
+  gap: 9px;
+}
+
+.lm-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lm-head-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--p-ink);
+  letter-spacing: -0.01em;
+}
+
+.lm-util-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--p-ink-muted);
+  background: rgba(26, 27, 30, 0.06);
+}
+
+.lm-empty-note {
+  font-size: 11.5px;
+  color: var(--p-ink-muted);
+  line-height: 1.4;
+}
+
+.mx-limit-val strong.is-tight,
+.cx-lmini-val.is-tight,
+.lm-owner-free.is-tight,
+.lm-card-free.is-tight {
+  color: var(--p-terracotta);
+}
+
+.p-limit-box-dark .p-limit-val.is-tight {
+  color: #F2A59B;
+}
+
+.lm-summary-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lm-owner-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.lm-owner-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: var(--p-alabaster);
+  border: 1px solid var(--p-border);
+  min-width: 0;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.lm-owner-card:hover {
+  background: #FFFFFF;
+  border-color: rgba(182, 129, 48, 0.42);
+}
+
+.lm-owner-card.is-active {
+  background: #FFFFFF;
+  border-color: var(--p-bronze);
+  box-shadow: 0 0 0 2px var(--p-bronze-soft);
+}
+
+.lm-owner-top,
+.lm-owner-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lm-owner-name {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--p-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lm-owner-cnt {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--p-ink-subtle);
+  margin-left: 2px;
+}
+
+.lm-owner-free {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--p-sage);
+  white-space: nowrap;
+}
+
+.lm-owner-bar {
+  display: flex;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--p-track);
+  overflow: hidden;
+}
+
+.lm-owner-foot {
+  font-size: 10px;
+  color: var(--p-ink-muted);
+}
+
+.lm-cards-section-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--p-ink-subtle);
+  margin-top: 2px;
+}
+
+.lm-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lm-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.lm-card-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--p-alabaster);
+  border: 1px solid var(--p-border);
+  min-width: 0;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.lm-card-row:hover {
+  background: #FFFFFF;
+  border-color: rgba(182, 129, 48, 0.42);
+}
+
+.lm-card-row.is-selected {
+  background: #FFFFFF;
+  border-color: var(--p-bronze);
+  box-shadow: 0 0 0 2px var(--p-bronze-soft);
+}
+
+.lm-card-mono {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--p-titanium);
+  color: var(--p-bronze-bright);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.lm-card-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.lm-card-top,
+.lm-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lm-card-name-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.lm-card-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--p-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lm-owner-badge {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.lm-owner-badge.is-self {
+  background: var(--p-bronze-soft);
+  color: var(--p-bronze-ink);
+}
+
+.lm-owner-badge.is-spouse {
+  background: var(--p-steel-soft);
+  color: var(--p-steel-ink);
+}
+
+.lm-owner-badge.is-shared {
+  background: rgba(26, 27, 30, 0.07);
+  color: var(--p-ink-muted);
+}
+
+.lm-card-free {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--p-sage);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lm-card-nolimit {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--p-ink-subtle);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.lm-card-bar {
+  display: flex;
+  height: 3.5px;
+  border-radius: 999px;
+  background: var(--p-track);
+  overflow: hidden;
+}
+
+.lm-card-meta {
+  font-size: 10px;
+  color: var(--p-ink-muted);
+}
+
+.lm-card-pct {
+  color: var(--p-bronze-ink);
+  font-weight: 600;
+}
+
+.lm-card-empty {
+  padding: 10px 12px;
+  font-size: 11.5px;
+  color: var(--p-ink-muted);
+  text-align: center;
+}
+
+/* Desktop keeps both Summary + Per-Card visible; mobile shows switcher */
+.lm-mob-seg {
+  display: none;
+}
+
+/* Projection horizontal Credit Limits panel */
+.px-limits-panel {
+  margin-bottom: 16px;
+}
+
+.px-limits-grid {
+  padding: 4px 16px 16px;
+  display: grid;
+  grid-template-columns: minmax(320px, 1.05fr) minmax(0, 1.65fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.px-limits-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.px-limits-dark {
+  display: block;
+}
+
+.px-limits-owners {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.fx-limits-panel .cx-rail-limits-body {
+  padding-top: 2px;
+}
+
+@media (max-width: 1159px) {
+  .px-limits-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 899px) {
+  .lm-mob-seg {
+    display: flex;
+    align-items: stretch;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 10px;
+    background: rgba(26, 27, 30, 0.06);
+  }
+
+  .px-limits-mob-seg {
+    margin: 0 14px 10px;
+  }
+
+  .lm-mob-btn {
+    flex: 1 1 0;
+    min-height: 30px;
+    padding: 4px 8px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--p-ink-muted);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+
+  .lm-mob-btn.is-active {
+    background: var(--p-titanium);
+    color: var(--p-alabaster);
+    box-shadow: 0 1px 4px rgba(26, 27, 30, 0.2);
+  }
+
+  .lm-cards-section-label {
+    display: none;
+  }
+
+  [data-lm-group]:not(.is-active) {
+    display: none !important;
+  }
+
+  .px-limits-grid {
+    padding: 0 14px 14px;
+    grid-template-columns: 1fr;
+  }
+
+  .lm-card-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .mob-seg-bar-compact {
+    gap: 3px;
+    padding: 3px;
+  }
+
+  .mob-seg-bar-compact .mob-seg-btn {
+    flex: 1 1 0;
+    padding: 6px 5px;
+    font-size: 11px;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .mob-seg-bar-compact .mob-seg-cnt {
+    min-width: 15px;
+    height: 15px;
+    padding: 0 3.5px;
+    font-size: 9.5px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-mob-group].mob-pane-active,
   .nx-int-card[data-mob-accordion].is-open .nx-int-copy {
@@ -8606,7 +9022,10 @@ select {
   .mx-debt-tile,
   .fx-card-tile,
   .cx-deck-tab,
-  .px-ladder-row {
+  .px-ladder-row,
+  .lm-owner-card,
+  .lm-card-row,
+  .lm-mob-btn {
     transition: none !important;
   }
 }

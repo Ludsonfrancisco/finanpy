@@ -1,0 +1,42 @@
+{% load planner_tags %}
+<div class="lm-card-list{% if lm_grid %} lm-card-grid{% endif %}" data-lm-group="{{ lm_group }}" data-lm-pane="cards">
+  {% for c in lm_cards %}
+    <a href="{% url 'planner:card_expenses' %}?mes={{ lm_month_key }}&owner={{ c.owner_param }}&cartao={{ c.id }}"
+       class="lm-card-row{% if lm_selected_card_id and c.id == lm_selected_card_id %} is-selected{% endif %}"
+       title="{{ c.name }} · {{ c.owner_name }}{% if c.has_limit %} · Livre R$ {{ c.free_after_forecast|brl }} de R$ {{ c.credit_limit|brl }}{% else %} · Sem limite informado{% endif %}">
+      <span class="lm-card-mono">{{ c.abbr }}</span>
+      <span class="lm-card-main">
+        <span class="lm-card-top">
+          <span class="lm-card-name-wrap">
+            <span class="lm-card-name">{{ c.short_name }}</span>
+            {% if lm_show_owner %}
+              <span class="lm-owner-badge is-{{ c.owner_type }}">{{ c.owner_short }}</span>
+            {% endif %}
+          </span>
+          {% if c.has_limit %}
+            <strong class="lm-card-free num{% if c.utilization_pct >= 90 or c.free_after_forecast <= 0 %} is-tight{% endif %}">R$ {{ c.free_after_forecast|brl }}</strong>
+          {% else %}
+            <span class="lm-card-nolimit">Sem limite</span>
+          {% endif %}
+        </span>
+        {% if c.has_limit %}
+          <span class="lm-card-bar" role="img" aria-label="{{ c.utilization_pct }}% comprometido">
+            <span class="p-lb-used" style="width:{{ c.used_pct }}%;"></span>
+            <span class="p-lb-forecast" style="width:{{ c.forecast_pct }}%;"></span>
+          </span>
+          <span class="lm-card-meta num">
+            <span>Livre{% if c.pending_forecast > 0 %} · prev. R$ {{ c.pending_forecast|brl }}{% endif %}</span>
+            <span>de R$ {{ c.credit_limit|brl }}</span>
+          </span>
+        {% else %}
+          <span class="lm-card-meta">
+            <span>Informe o limite ou sincronize</span>
+            <span class="lm-card-pct">Ver fatura &rarr;</span>
+          </span>
+        {% endif %}
+      </span>
+    </a>
+  {% empty %}
+    <div class="lm-card-empty">Nenhum cartão ativo neste filtro.</div>
+  {% endfor %}
+</div>

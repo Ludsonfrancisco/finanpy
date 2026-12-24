@@ -743,14 +743,41 @@
     });
   }
 
+  function initLimitTabs() {
+    document.querySelectorAll('[data-lm-tabs]').forEach(function (bar) {
+      var group = bar.getAttribute('data-lm-tabs');
+      var buttons = Array.prototype.slice.call(bar.querySelectorAll('[data-lm-tab]'));
+      if (!group || !buttons.length) return;
+      function apply(paneKey) {
+        buttons.forEach(function (btn) {
+          var active = btn.getAttribute('data-lm-tab') === paneKey;
+          btn.classList.toggle('is-active', active);
+          btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        document.querySelectorAll('[data-lm-group="' + group + '"]').forEach(function (pane) {
+          pane.classList.toggle('is-active', pane.getAttribute('data-lm-pane') === paneKey);
+        });
+      }
+      var initialBtn = buttons.find(function (b) { return b.classList.contains('is-active'); }) || buttons[0];
+      apply(initialBtn.getAttribute('data-lm-tab'));
+      buttons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          apply(btn.getAttribute('data-lm-tab'));
+        });
+      });
+    });
+  }
+
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function () {
       initMobileSegmentedViews();
+      initLimitTabs();
       initCardDeckSwipe();
       initMobileAccordions();
     });
   } else {
     initMobileSegmentedViews();
+    initLimitTabs();
     initCardDeckSwipe();
     initMobileAccordions();
   }

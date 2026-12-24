@@ -156,6 +156,9 @@
               {% endif %}
             </span>
             <span class="fx-tile-val num">R$ {{ cb.total|brl }}</span>
+            {% if cb.limit and cb.limit.has_limit %}
+              <span class="fx-tile-limit num{% if cb.limit.utilization_pct >= 90 or cb.limit.free_after_forecast <= 0 %} is-tight{% endif %}">Livre R$ {{ cb.limit.free_after_forecast|brl }}</span>
+            {% endif %}
           </span>
         </a>
       {% empty %}
@@ -166,10 +169,11 @@
 </section>
 
 <!-- Mobile Segmented Sub-View Switcher (<= 899px) -->
-<nav class="mob-seg-bar" data-mob-tabs="faturas" role="tablist" aria-label="Seções das faturas">
-  <button type="button" class="mob-seg-btn is-active" data-mob-tab="ledger" role="tab" aria-selected="true">Lançamentos <span class="mob-seg-cnt num">{{ charges_count }}</span></button>
-  <button type="button" class="mob-seg-btn" data-mob-tab="categories" role="tab" aria-selected="false">Categorias</button>
-  <button type="button" class="mob-seg-btn" data-mob-tab="subs" role="tab" aria-selected="false">Previstos <span class="mob-seg-cnt num">{{ recurring_rules|length }}</span></button>
+<nav class="mob-seg-bar mob-seg-bar-compact" data-mob-tabs="faturas" role="tablist" aria-label="Seções das faturas">
+  <button type="button" class="mob-seg-btn is-active" data-mob-tab="ledger" role="tab" aria-selected="true">Gastos <span class="mob-seg-cnt num">{{ charges_count }}</span></button>
+  <button type="button" class="mob-seg-btn" data-mob-tab="categories" role="tab" aria-selected="false">Categ.</button>
+  <button type="button" class="mob-seg-btn" data-mob-tab="subs" role="tab" aria-selected="false">Prev. <span class="mob-seg-cnt num">{{ recurring_rules|length }}</span></button>
+  <button type="button" class="mob-seg-btn" data-mob-tab="limits" role="tab" aria-selected="false">Limites</button>
 </nav>
 
 <section class="fx-bento">
@@ -307,6 +311,84 @@
   </div>
 
   <aside class="fx-rail">
+    {% if card_limits.by_card %}
+      <section class="fx-panel cx-rail-limits fx-limits-panel" data-mob-group="faturas" data-mob-pane="limits" aria-label="Limites de crédito">
+        <header class="fx-panel-head">
+          <div>
+            <h2 class="fx-panel-title">Limites de crédito</h2>
+            <p class="fx-panel-sub">Usado, previsto e livre real</p>
+          </div>
+          <div class="cx-mini-leg">
+            <span><i class="cx-leg-steel"></i>Usado</span>
+            <span><i class="cx-leg-bronze"></i>Prev.</span>
+          </div>
+        </header>
+        <div class="cx-rail-limits-body">
+          <div class="lm-mob-seg" data-lm-tabs="faturas" role="tablist" aria-label="Visualizar limites por titular ou por cartão">
+            <button type="button" class="lm-mob-btn is-active" data-lm-tab="summary" role="tab" aria-selected="true">Titulares</button>
+            <button type="button" class="lm-mob-btn" data-lm-tab="cards" role="tab" aria-selected="false">Por cartão ({{ limits_display_cards|length }})</button>
+          </div>
+
+          <div class="lm-summary-pane is-active" data-lm-group="faturas" data-lm-pane="summary">
+            <a href="?mes={{ month_key }}&owner=all&tipo={{ kind }}{% if query %}&q={{ query|urlencode }}{% endif %}" class="p-limit-box p-limit-box-dark {% if owner_filter == 'all' %}is-active{% endif %}">
+              <div class="p-limit-top">
+                <span class="p-limit-who">Geral (Casal)</span>
+                <span class="p-limit-badge num">{{ card_limits.total.cards_with_limit_count }}/{{ card_limits.total.cards_count }} cartões</span>
+              </div>
+              {% if card_limits.total.has_limit %}
+                <div class="p-limit-val num{% if card_limits.total.utilization_pct >= 90 or card_limits.total.free_after_forecast <= 0 %} is-tight{% endif %}"><span class="rs">R$</span>{{ card_limits.total.free_after_forecast|brl }}</div>
+                <div class="p-limit-sub">Livre após previstos · de R$ {{ card_limits.total.credit_limit|brl }}</div>
+                <div class="p-limit-bar p-limit-bar-dark" role="img" aria-label="{{ card_limits.total.utilization_pct }}% comprometido">
+                  <span class="p-lb-used" style="width:{{ card_limits.total.used_pct }}%;"></span>
+                  <span class="p-lb-forecast" style="width:{{ card_limits.total.forecast_pct }}%;"></span>
+                </div>
+                <div class="p-limit-foot num">
+                  <span>Usado R$ {{ card_limits.total.used_amount|brl }}</span>
+                  <span>Previsto R$ {{ card_limits.total.pending_forecast|brl }}</span>
+                </div>
+              {% else %}
+                <div class="p-limit-empty">Sincronize no Open Finance ou informe o limite nos cartões.</div>
+              {% endif %}
+            </a>
+
+            {% if card_limits.by_owner|length > 1 %}
+              <div class="lm-owner-grid">
+                {% for grp in card_limits.by_owner %}
+                  <a href="?mes={{ month_key }}&owner={{ grp.owner_param }}&tipo={{ kind }}{% if query %}&q={{ query|urlencode }}{% endif %}" class="lm-owner-card{% if owner_filter == grp.owner_param %} is-active{% endif %}">
+                    <div class="lm-owner-top">
+                      <span class="lm-owner-name">{{ grp.owner_short }} <span class="lm-owner-cnt num">{{ grp.cards_with_limit_count }}/{{ grp.cards_count }}</span></span>
+                      {% if grp.has_limit %}
+                        <strong class="lm-owner-free num{% if grp.utilization_pct >= 90 or grp.free_after_forecast <= 0 %} is-tight{% endif %}">R$ {{ grp.free_after_forecast|brl }}</strong>
+                      {% else %}
+                        <span class="lm-card-nolimit">Sem limite</span>
+                      {% endif %}
+                    </div>
+                    {% if grp.has_limit %}
+                      <div class="lm-owner-bar">
+                        <span class="p-lb-used" style="width:{{ grp.used_pct }}%;"></span>
+                        <span class="p-lb-forecast" style="width:{{ grp.forecast_pct }}%;"></span>
+                      </div>
+                      <div class="lm-owner-foot num">
+                        <span>Usado R$ {{ grp.used_amount|brl }}</span>
+                        <span>de R$ {{ grp.credit_limit|brl }}</span>
+                      </div>
+                    {% else %}
+                      <div class="lm-owner-foot"><span>Configurar &rarr;</span></div>
+                    {% endif %}
+                  </a>
+                {% endfor %}
+              </div>
+            {% endif %}
+          </div>
+
+          {% if limits_display_cards %}
+            <div class="lm-cards-section-label">Por cartão</div>
+            {% include "planner/partials/_credit_limits_cards_list.html" with lm_group="faturas" lm_cards=limits_display_cards lm_month_key=month_key lm_selected_card_id=selected_card_id lm_show_owner=True %}
+          {% endif %}
+        </div>
+      </section>
+    {% endif %}
+
     <section class="fx-panel fx-cat-panel fx-pop-anchor" data-mob-group="faturas" data-mob-pane="categories" aria-label="Categorias no mês">
       <header class="fx-panel-head">
         <div>
