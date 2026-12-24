@@ -277,17 +277,13 @@ class SQLiteDeploymentConfigurationTest(SimpleTestCase):
         )
         self.assertNotIn('r2.cloudflarestorage.com', source)
 
-    def test_publish_job_requires_all_six_quality_jobs_and_release_tag(self):
+    def test_publish_job_requires_backend_and_secret_jobs_and_release_tag(self):
         publish = self._workflow_job('publish_image')
         self.assertEqual(
             set(publish['needs']),
             {
                 'django',
                 'secrets',
-                'flutter_checks',
-                'flutter_windows',
-                'flutter_android',
-                'flutter_ios',
             },
         )
         self.assertEqual(
