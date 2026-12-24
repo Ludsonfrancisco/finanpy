@@ -281,10 +281,6 @@ jobs:
     needs:
       - django
       - secrets
-      - flutter_checks
-      - flutter_windows
-      - flutter_android
-      - flutter_ios
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

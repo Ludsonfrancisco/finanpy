@@ -13,6 +13,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ai.assistant import run_assistant_turn
 from api.authentication import DeviceTokenAuthentication
 from api.mcp_auth import EnvApiTokenAuthentication
 from api.models import DeviceSession
@@ -813,3 +814,45 @@ class PlannerEntryAmountApiView(PlannerBaseApiView):
                 'surplus': _fmt_money(snapshot['surplus']),
             }
         )
+
+
+class PlannerAskApiView(PlannerBaseApiView):
+    """Token-authenticated assistant endpoint for Apple Shortcuts (Mac & iPhone/Siri)."""
+
+    def post(self, request):
+        if not isinstance(request.data, dict):
+            return Response(
+                {'error': 'Formato de requisição inválido.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        raw_message = request.data.get('message')
+        if not isinstance(raw_message, str) or not raw_message.strip():
+            raw_message = request.data.get('text')
+        if not isinstance(raw_message, str) or not raw_message.strip():
+            return Response(
+                {'error': 'Informe uma mensagem para o assistente.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        message = raw_message.strip()
+        if len(message) > 1000:
+            return Response(
+                {'error': 'Mensagem muito longa (máximo 1000 caracteres).'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        raw_month = request.data.get('month')
+        month_key = raw_month.strip() if isinstance(raw_month, str) and raw_month.strip() else None
+        raw_history = request.data.get('history')
+        history = raw_history if isinstance(raw_history, list) else None
+
+        household = _resolve_household(request)
+        result = run_assistant_turn(
+            household=household,
+            user=request.user,
+            message=message,
+            history=history,
+            month_key=month_key,
+        )
+        return Response(result, status=status.HTTP_200_OK)

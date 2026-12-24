@@ -2802,3 +2802,87 @@ class CardRecurringAndExpensesDetailTest(TestCase):
             open_cycle_month=date(2027, 1, 1),
         )
         self.assertEqual(rules, [])
+
+    def test_planner_ask_api_requires_token_validates_payload_and_returns_reply(self):
+        url = reverse('planner-ask')
+        self.assertEqual(
+            self.client.post(
+                url, {'message': 'quanto falta pagar?'}, content_type='application/json'
+            ).status_code,
+            401,
+        )
+
+        token_env = {'LAR_FINANCE_API_TOKEN': 'synthetic-shortcut-token-1'}
+        headers = {'HTTP_AUTHORIZATION': 'Bearer synthetic-shortcut-token-1'}
+        with mock.patch.dict('os.environ', token_env, clear=False):
+            empty_resp = self.client.post(
+                url, {'message': '   '}, content_type='application/json', **headers
+            )
+            self.assertEqual(empty_resp.status_code, 400)
+
+            too_long_resp = self.client.post(
+                url,
+                {'message': 'a' * 1001},
+                content_type='application/json',
+                **headers,
+            )
+            self.assertEqual(too_long_resp.status_code, 400)
+
+            fake_result = {
+                'answer': 'Faltam R$ 150,00 para pagar.',
+                'mode': 'local',
+                'model': None,
+                'sources': [],
+                'actions': [],
+                'tools_used': ['get_month_summary'],
+            }
+            with mock.patch(
+                'api.planner_views.run_assistant_turn', return_value=fake_result
+            ) as mock_turn:
+                ok_resp = self.client.post(
+                    url,
+                    {'message': 'quanto falta pagar este mes?', 'month': '2027-01'},
+                    content_type='application/json',
+                    **headers,
+                )
+                self.assertEqual(ok_resp.status_code, 200)
+                payload = ok_resp.json()
+                self.assertEqual(payload['answer'], 'Faltam R$ 150,00 para pagar.')
+                self.assertEqual(payload['mode'], 'local')
+                mock_turn.assert_called_once()
+                self.assertEqual(mock_turn.call_args.kwargs['month_key'], '2027-01')
+
+                alias_resp = self.client.post(
+                    url,
+                    {'text': 'quanto falta pagar?'},
+                    content_type='application/json',
+                    **headers,
+                )
+                self.assertEqual(alias_resp.status_code, 200)
+                self.assertIn('answer', alias_resp.json())
+
+    def test_pwa_manifest_and_apple_meta_tags_present(self):
+        import json
+        from pathlib import Path
+
+        from django.conf import settings
+
+        manifest_path = Path(settings.BASE_DIR) / 'static' / 'manifest.webmanifest'
+        self.assertTrue(manifest_path.exists())
+        data = json.loads(manifest_path.read_text(encoding='utf-8'))
+        self.assertEqual(data['display'], 'standalone')
+        self.assertEqual(data['theme_color'], '#1A1B1E')
+        self.assertEqual(data['start_url'], '/plano/')
+        self.assertGreaterEqual(len(data['icons']), 3)
+        for icon in data['icons']:
+            rel = icon['src'].removeprefix('/static/')
+            self.assertTrue((Path(settings.BASE_DIR) / 'static' / rel).exists(), rel)
+
+        login_html = self.client.get(reverse('users:login')).content.decode('utf-8')
+        self.client.force_login(self.user)
+        home_html = self.client.get(reverse('planner:month')).content.decode('utf-8')
+        for html in (login_html, home_html):
+            self.assertIn('manifest.webmanifest', html)
+            self.assertIn('apple-mobile-web-app-capable', html)
+            self.assertIn('apple-mobile-web-app-title', html)
+            self.assertIn('#1A1B1E', html)
