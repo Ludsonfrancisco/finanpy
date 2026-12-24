@@ -2610,3 +2610,195 @@ class CardRecurringAndExpensesDetailTest(TestCase):
         )
         self.assertEqual(toggle_resp.status_code, 302)
         self.assertIn('owner=self', toggle_resp['Location'])
+
+    def test_auto_detection_skips_series_missing_previous_month(self):
+        # Open cycle: Dec/2026 -> previous billing month is Nov/2026.
+        for month_num in (6, 7, 8, 9, 10):
+            CardStatementCharge.objects.create(
+                household=self.household,
+                item=self.card,
+                external_id=f'stopped-{month_num}',
+                bill_month=date(2026, month_num, 1),
+                transaction_date=date(2026, month_num, 10),
+                description='STREAMING PARADO',
+                amount=Decimal('49.90'),
+            )
+        # Unrelated real charge in Nov/2026 so Nov history exists
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='nov-other',
+            bill_month=date(2026, 11, 1),
+            transaction_date=date(2026, 11, 5),
+            description='SUPERMERCADO QUALQUER',
+            amount=Decimal('120.00'),
+        )
+        # Active merchant charged in Oct and Nov
+        for month_num in (10, 11):
+            CardStatementCharge.objects.create(
+                household=self.household,
+                item=self.card,
+                external_id=f'active-{month_num}',
+                bill_month=date(2026, month_num, 1),
+                transaction_date=date(2026, month_num, 12),
+                description='OPENAI CHATGPT',
+                amount=Decimal('100.00'),
+            )
+
+        rules = detect_recurring_rules_for_card(
+            household=self.household,
+            plan_item=self.card,
+            reference_month=date(2026, 12, 15),
+            open_cycle_month=date(2026, 12, 1),
+        )
+        patterns = {r.match_pattern for r in rules}
+        self.assertIn('openai chatgpt', patterns)
+        self.assertNotIn('streaming parado', patterns)
+
+    def test_existing_auto_rule_deactivates_and_clears_forecasts_when_previous_month_missed(self):
+        # Historical charges Jun..Oct only (missed Nov)
+        for month_num in (6, 7, 8, 9, 10):
+            CardStatementCharge.objects.create(
+                household=self.household,
+                item=self.card,
+                external_id=f'stale-{month_num}',
+                bill_month=date(2026, month_num, 1),
+                transaction_date=date(2026, month_num, 10),
+                description='CLUBE ANTIGO',
+                amount=Decimal('39.90'),
+            )
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='nov-real',
+            bill_month=date(2026, 11, 1),
+            transaction_date=date(2026, 11, 8),
+            description='PADARIA CENTRAL',
+            amount=Decimal('25.00'),
+        )
+        auto_rule = CardRecurringRule.objects.create(
+            household=self.household,
+            item=self.card,
+            name='Clube Antigo',
+            match_pattern='clube antigo',
+            expected_amount=Decimal('39.90'),
+            expected_day=10,
+            auto_detected=True,
+            is_active=True,
+            is_dismissed=False,
+        )
+        manual_rule = CardRecurringRule.objects.create(
+            household=self.household,
+            item=self.card,
+            name='Regra Manual',
+            match_pattern='regra manual',
+            expected_amount=Decimal('75.00'),
+            expected_day=15,
+            auto_detected=False,
+            is_active=True,
+            is_dismissed=False,
+        )
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=self.card,
+            open_cycle_month=date(2026, 12, 1),
+            months_ahead=3,
+            sync_entry_totals=False,
+        )
+        self.assertTrue(
+            CardStatementCharge.objects.filter(
+                recurring_rule=auto_rule, bill_month=date(2026, 12, 1)
+            ).exists()
+        )
+
+        # Re-run detection + reconcile for Dec/2026 (prev month Nov/2026 missed Clube Antigo)
+        detect_recurring_rules_for_card(
+            household=self.household,
+            plan_item=self.card,
+            reference_month=date(2026, 12, 15),
+            open_cycle_month=date(2026, 12, 1),
+        )
+        reconcile_card_recurring_forecasts(
+            household=self.household,
+            plan_item=self.card,
+            open_cycle_month=date(2026, 12, 1),
+            months_ahead=3,
+            sync_entry_totals=False,
+        )
+
+        auto_rule.refresh_from_db()
+        manual_rule.refresh_from_db()
+        self.assertFalse(auto_rule.is_active)
+        self.assertFalse(auto_rule.is_dismissed)
+        self.assertTrue(manual_rule.is_active)
+        self.assertFalse(
+            CardStatementCharge.objects.filter(recurring_rule=auto_rule).exists()
+        )
+        self.assertTrue(
+            CardStatementCharge.objects.filter(
+                recurring_rule=manual_rule, bill_month=date(2026, 12, 1)
+            ).exists()
+        )
+
+        detail = build_card_expenses_detail(
+            household=self.household, month=date(2026, 12, 1)
+        )
+        rule_ids = {r['rule'].pk for r in detail['recurring_rules']}
+        self.assertNotIn(auto_rule.pk, rule_ids)
+        self.assertIn(manual_rule.pk, rule_ids)
+
+        # Reactivates automatically if charged again in Dec/2026 and Jan/2027 (open cycle Feb/2027)
+        for m in (date(2026, 12, 1), date(2027, 1, 1)):
+            CardStatementCharge.objects.create(
+                household=self.household,
+                item=self.card,
+                external_id=f'back-{m:%Y-%m}',
+                bill_month=m,
+                transaction_date=m.replace(day=10),
+                description='CLUBE ANTIGO',
+                amount=Decimal('39.90'),
+            )
+        detect_recurring_rules_for_card(
+            household=self.household,
+            plan_item=self.card,
+            reference_month=date(2027, 1, 20),
+            open_cycle_month=date(2027, 2, 1),
+        )
+        auto_rule.refresh_from_db()
+        self.assertTrue(auto_rule.is_active)
+
+    def test_open_cycle_jan_requires_dec_not_nov_for_auto_detection(self):
+        MonthlyEntry.objects.create(
+            household=self.household,
+            item=self.card,
+            month=date(2026, 12, 1),
+            amount=Decimal('300.00'),
+            is_paid=True,
+        )
+        for month_num in (10, 11):
+            CardStatementCharge.objects.create(
+                household=self.household,
+                item=self.card,
+                external_id=f'old-sub-{month_num}',
+                bill_month=date(2026, month_num, 1),
+                transaction_date=date(2026, month_num, 15),
+                description='NETFLIX',
+                amount=Decimal('59.90'),
+            )
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='dec-other',
+            bill_month=date(2026, 12, 1),
+            transaction_date=date(2026, 12, 5),
+            description='FARMACIA',
+            amount=Decimal('40.00'),
+        )
+
+        rules = detect_recurring_rules_for_card(
+            household=self.household,
+            plan_item=self.card,
+            reference_month=date(2026, 12, 24),
+            open_cycle_month=date(2027, 1, 1),
+        )
+        self.assertEqual(rules, [])

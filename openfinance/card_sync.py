@@ -354,6 +354,7 @@ def _write_item_cards_to_planner(
             household=household,
             plan_item=plan_item,
             reference_month=ref_date,
+            open_cycle_month=open_cycle_month,
         )
         reconcile_card_recurring_forecasts(
             household=household,

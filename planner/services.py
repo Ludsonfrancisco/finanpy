@@ -1881,10 +1881,14 @@ def build_card_expenses_detail(
     forecast_rule_ids = {
         ch.recurring_rule_id for ch in all_charges if ch.recurring_rule_id is not None
     }
-    rules_qs = CardRecurringRule.objects.filter(
-        household=household,
-        item__in=card_items,
-    ).select_related('item', 'item__financial_owner')
+    rules_qs = (
+        CardRecurringRule.objects.filter(
+            household=household,
+            item__in=card_items,
+        )
+        .exclude(auto_detected=True, is_active=False, is_dismissed=False)
+        .select_related('item', 'item__financial_owner')
+    )
     if selected_card is not None:
         rules_qs = rules_qs.filter(item=selected_card)
 

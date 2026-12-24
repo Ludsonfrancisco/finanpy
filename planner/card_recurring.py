@@ -151,23 +151,33 @@ def detect_recurring_rules_for_card(
     household,
     plan_item: MonthlyPlanItem,
     reference_month: date | None = None,
+    open_cycle_month: date | None = None,
 ) -> list[CardRecurringRule]:
-    """Detect stable monthly card subscriptions from synced Pluggy history."""
+    """Detect stable monthly card subscriptions charged in the previous billing month."""
     ref_month = normalize_month(reference_month or timezone.localdate())
-    window_start = add_months(ref_month, -6)
-    window_end = add_months(ref_month, 1)
-    recent_cutoff = add_months(ref_month, -1)
+    active_cycle = (
+        normalize_month(open_cycle_month)
+        if open_cycle_month is not None
+        else determine_open_cycle_month(plan_item, ref_month)
+    )
+    prev_month = add_months(active_cycle, -1)
+    window_start = add_months(active_cycle, -6)
+    window_end = add_months(active_cycle, 1)
+    recent_cutoff = prev_month
 
-    charges = CardStatementCharge.objects.filter(
-        household=household,
-        item=plan_item,
-        is_projected=False,
-        recurring_rule__isnull=True,
-        installment_number__isnull=True,
-        amount__gt=ZERO,
-        bill_month__gte=window_start,
-        bill_month__lte=window_end,
-    ).order_by('bill_month', 'transaction_date', 'id')
+    charges = list(
+        CardStatementCharge.objects.filter(
+            household=household,
+            item=plan_item,
+            is_projected=False,
+            recurring_rule__isnull=True,
+            installment_number__isnull=True,
+            amount__gt=ZERO,
+            bill_month__gte=window_start,
+            bill_month__lte=window_end,
+        ).order_by('bill_month', 'transaction_date', 'id')
+    )
+    has_prev_month_history = any(ch.bill_month == prev_month for ch in charges)
 
     grouped: dict[str, list[CardStatementCharge]] = defaultdict(list)
     for charge in charges:
@@ -179,6 +189,7 @@ def detect_recurring_rules_for_card(
         grouped[key].append(charge)
 
     synced_rules: list[CardRecurringRule] = []
+    qualified_rule_ids: set[int] = set()
 
     for key, rows in grouped.items():
         months = sorted({row.bill_month for row in rows})
@@ -214,8 +225,11 @@ def detect_recurring_rules_for_card(
         if rule is not None:
             if rule.is_dismissed:
                 continue
-            if rule.auto_detected and rule.is_active:
+            if rule.auto_detected:
                 updated = False
+                if not rule.is_active:
+                    rule.is_active = True
+                    updated = True
                 if rule.currency_code != cur_code:
                     rule.currency_code = cur_code
                     updated = True
@@ -232,6 +246,7 @@ def detect_recurring_rules_for_card(
                     rule.full_clean()
                     rule.save(
                         update_fields=[
+                            'is_active',
                             'currency_code',
                             'foreign_amount',
                             'expected_amount',
@@ -239,6 +254,7 @@ def detect_recurring_rules_for_card(
                             'updated_at',
                         ]
                     )
+            qualified_rule_ids.add(rule.pk)
             synced_rules.append(rule)
             continue
 
@@ -257,7 +273,20 @@ def detect_recurring_rules_for_card(
         )
         rule.full_clean()
         rule.save()
+        qualified_rule_ids.add(rule.pk)
         synced_rules.append(rule)
+
+    if has_prev_month_history:
+        CardRecurringRule.objects.filter(
+            household=household,
+            item=plan_item,
+            auto_detected=True,
+            is_active=True,
+            is_dismissed=False,
+        ).exclude(pk__in=qualified_rule_ids).update(
+            is_active=False,
+            updated_at=timezone.now(),
+        )
 
     return synced_rules
 
