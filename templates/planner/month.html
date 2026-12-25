@@ -7,11 +7,7 @@
 <section class="p-context">
   <div class="p-context-left">
     <h1 class="p-page-title">{{ month_label }}</h1>
-    <nav class="p-months" aria-label="Selecionar mês">
-      {% for m in month_pills %}
-        <a href="?mes={{ m.key }}&owner={{ owner_filter }}" class="{% if m.is_current %}is-current{% endif %}">{{ m.label }}</a>
-      {% endfor %}
-    </nav>
+    {% include "planner/partials/_month_nav.html" %}
   </div>
   <div class="p-context-right">
     <span class="p-sync-inline">
@@ -30,6 +26,14 @@
     </nav>
   </div>
 </section>
+
+{% if is_historical %}
+<div class="p-hist-banner" role="status">
+  <span class="p-hist-pill">Histórico</span>
+  <span class="p-hist-copy">Mês anterior ao ciclo iniciado em <strong>{{ planning_start_label }}</strong>. Os dados ficam preservados para consulta e não entram no acumulado do ano.</span>
+  <a href="?mes={{ planning_start_key }}&owner={{ owner_filter }}" class="p-hist-cta">Ir para {{ planning_start_label }} &rarr;</a>
+</div>
+{% endif %}
 
 <!-- Obsidian Graphite Hero Command Strip -->
 <section class="mx-command" aria-label="Resumo executivo do mês">
@@ -55,6 +59,9 @@
         <div><span>Entradas</span><strong>R$ {{ income_total|brl }}</strong></div>
         <div><span>− Saídas totais</span><strong>R$ {{ expenses_total|brl }}</strong></div>
         <div class="fx-formula-total"><span>Sobra prevista</span><strong>{% if surplus > 0 %}+ {% elif surplus < 0 %}- {% endif %}R$ {{ surplus|brl|cut:"-" }}</strong></div>
+        {% if not is_historical and ytd_balance != None %}
+          <div><span>Acumulado {{ ytd_span_label }}</span><strong>{% if ytd_balance > 0 %}+ {% elif ytd_balance < 0 %}- {% endif %}R$ {{ ytd_balance|brl|cut:"-" }}</strong></div>
+        {% endif %}
       </div>
       <p class="fx-popover-note">Os gastos previstos dos cartões (R$ {{ card_recurring_forecast_total|brl }}) já estão somados nas saídas para evitar surpresas no fim do mês.</p>
     </div>
@@ -74,6 +81,12 @@
         <span>Entradas <strong>R$ {{ income_total|brl }}</strong></span>
         <span>Saídas <strong>R$ {{ expenses_total|brl }}</strong></span>
       </div>
+      {% if not is_historical and ytd_balance != None %}
+        <div class="mx-cmd-ytd num">
+          <span>Acumulado {{ ytd_span_label }}</span>
+          <strong class="{% if ytd_positive %}is-sage{% else %}is-warn{% endif %}">{{ ytd_balance|brl_signed }}</strong>
+        </div>
+      {% endif %}
     </div>
   </div>
 

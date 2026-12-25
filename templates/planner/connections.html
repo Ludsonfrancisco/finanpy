@@ -331,6 +331,34 @@
     <article class="fx-panel nx-int-card nx-int-wide" data-mob-accordion>
       <header class="fx-panel-head" data-mob-acc-trigger role="button" tabindex="0">
         <div>
+          <h3 class="fx-panel-title">Ciclo anual e histórico</h3>
+          <p class="fx-panel-sub">Meses anteriores ficam preservados como consulta, fora do acumulado do ano</p>
+        </div>
+        <div class="mob-acc-end">
+          {% if planning_start_label %}
+            <span class="p-status-paid">Início: {{ planning_start_label }}</span>
+          {% else %}
+            <span class="p-status-open">Sem corte</span>
+          {% endif %}
+          <svg class="mob-acc-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
+      </header>
+      <form method="post" action="{% url 'planner:cycle_settings' %}" class="nx-cycle-form">
+        {% csrf_token %}
+        <div class="nx-cycle-field">
+          <label for="id_planning_start_month" class="nx-label">Mês inicial do ciclo atual</label>
+          <input type="month" id="id_planning_start_month" name="planning_start_month" value="{{ planning_start_key }}" class="nx-cycle-input">
+        </div>
+        <button type="submit" class="p-btn-primary">Salvar ciclo</button>
+      </form>
+      <p class="nx-int-copy">
+        Nenhuma movimentação antiga é apagada. Se sobrar dinheiro do ciclo anterior, registre uma entrada em {{ planning_start_label|default:"Janeiro" }} (ex.: “Sobra de 2026”). Deixe em branco para remover o corte.
+      </p>
+    </article>
+
+    <article class="fx-panel nx-int-card nx-int-wide" data-mob-accordion>
+      <header class="fx-panel-head" data-mob-acc-trigger role="button" tabindex="0">
+        <div>
           <h3 class="fx-panel-title">Servidor MCP local (Antigravity)</h3>
           <p class="fx-panel-sub">Integração direta para consulta e ajustes assistidos</p>
         </div>

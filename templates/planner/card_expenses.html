@@ -7,12 +7,7 @@
 <section class="p-context">
   <div class="p-context-left">
     <h1 class="p-page-title">Faturas e gastos</h1>
-    <nav class="p-months" aria-label="Selecionar mês">
-      {% for m in month_pills %}
-        <a href="?mes={{ m.key }}&owner={{ owner_filter }}{% if selected_card_id %}&cartao={{ selected_card_id }}{% endif %}&tipo={{ kind }}{% if query %}&q={{ query|urlencode }}{% endif %}"
-           class="{% if m.is_current %}is-current{% endif %}">{{ m.label }}</a>
-      {% endfor %}
-    </nav>
+    {% include "planner/partials/_month_nav.html" %}
   </div>
   <div class="p-context-right fx-header-actions">
     <nav class="fx-seg" aria-label="Filtrar por titular">
@@ -26,6 +21,14 @@
     {% endif %}
   </div>
 </section>
+
+{% if is_historical %}
+<div class="p-hist-banner" role="status">
+  <span class="p-hist-pill">Histórico</span>
+  <span class="p-hist-copy">Fatura anterior ao ciclo iniciado em <strong>{{ planning_start_label }}</strong> (somente consulta histórica).</span>
+  <a href="?mes={{ planning_start_key }}&owner={{ owner_filter }}" class="p-hist-cta">Ir para {{ planning_start_label }} &rarr;</a>
+</div>
+{% endif %}
 
 <section class="fx-command" aria-label="Resumo e filtros de cartão">
   <div class="fx-cmd-total fx-pop-anchor">

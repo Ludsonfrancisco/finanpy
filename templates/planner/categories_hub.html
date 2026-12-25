@@ -10,11 +10,7 @@
   <header class="p-context">
     <div class="p-context-left">
       <h1 class="p-page-title">Categorias e triagem</h1>
-      <nav class="p-months" aria-label="Mês da visão de categorias">
-        {% for m in month_pills %}
-          <a href="?mes={{ m.key }}&amp;owner={{ owner_filter }}&amp;aba={{ active_hub_tab }}"{% if m.is_current %} class="is-current" aria-current="date"{% endif %}>{{ m.label }}</a>
-        {% endfor %}
-      </nav>
+      {% include "planner/partials/_month_nav.html" with nav_aria_label="Mês da visão de categorias" %}
     </div>
     <div class="p-context-right">
       <nav class="fx-seg" aria-label="Filtrar por titular">
@@ -35,6 +31,14 @@
       </form>
     </div>
   </header>
+
+  {% if is_historical %}
+  <div class="p-hist-banner" role="status">
+    <span class="p-hist-pill">Histórico</span>
+    <span class="p-hist-copy">Visão de mês anterior ao ciclo iniciado em <strong>{{ planning_start_label }}</strong>. Os dados ficam preservados para consulta.</span>
+    <a href="?mes={{ planning_start_key }}&amp;owner={{ owner_filter }}&amp;aba={{ active_hub_tab }}" class="p-hist-cta">Ir para {{ planning_start_label }} &rarr;</a>
+  </div>
+  {% endif %}
 
   <section class="ct-hero num" aria-label="Organização de todos os meses">
     <div>
@@ -85,7 +89,17 @@
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
           <input type="search" placeholder="Buscar estabelecimento" aria-label="Buscar estabelecimento" autocomplete="off">
         </label>
-        <span class="ct-scope">Todos os meses</span>
+        <span class="ct-scope">
+          {% if has_historical_cutoff %}
+            {% if include_historical %}
+              Todos os meses · <a href="?mes={{ month_key }}&amp;owner={{ owner_filter }}&amp;aba={{ active_hub_tab }}" class="ct-link">Só desde {{ planning_start_label }}</a>
+            {% else %}
+              Desde {{ planning_start_label }} · <a href="?mes={{ month_key }}&amp;owner={{ owner_filter }}&amp;aba={{ active_hub_tab }}&amp;historico=1" class="ct-link">Ver histórico</a>
+            {% endif %}
+          {% else %}
+            Todos os meses
+          {% endif %}
+        </span>
         <label class="ct-toggle" title="A regra vale para compras semelhantes de todos os titulares do Lar">
           <input type="checkbox" role="switch" data-ct-always-rule checked> Sempre criar regra
         </label>

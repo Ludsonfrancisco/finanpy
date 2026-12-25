@@ -7,9 +7,7 @@
 <section class="p-context">
   <div class="p-context-left">
     <h1 class="p-page-title">Projeção financeira</h1>
-    {% if window_span_label %}
-      <span class="px-span-pill num">{{ window_span_label }}</span>
-    {% endif %}
+    {% include "planner/partials/_month_nav.html" %}
   </div>
   <div class="p-context-right">
     <nav class="fx-seg" aria-label="Janela de meses">
@@ -25,6 +23,14 @@
     </nav>
   </div>
 </section>
+
+{% if is_historical %}
+<div class="p-hist-banner" role="status">
+  <span class="p-hist-pill">Histórico</span>
+  <span class="p-hist-copy">Janela iniciada antes de <strong>{{ planning_start_label }}</strong>. Meses anteriores ficam preservados como histórico e separados do acumulado do novo ano.</span>
+  <a href="?mes={{ planning_start_key }}&meses={{ months_count }}&owner={{ owner_filter }}" class="p-hist-cta">Ir para {{ planning_start_label }} &rarr;</a>
+</div>
+{% endif %}
 
 <!-- Obsidian Graphite Hero Command Strip -->
 <section class="mx-command px-command" aria-label="Resumo executivo da projeção">
@@ -271,7 +277,8 @@
             <i class="{% if pt.is_positive %}is-pos{% else %}is-neg{% endif %}" style="width:{{ pt.bar_pct }}%;"></i>
           </div>
           <div class="px-ladder-val num {% if pt.is_positive %}is-pos{% else %}is-neg{% endif %}">
-            {{ pt.surplus|brl_signed }}
+            <span>{{ pt.surplus|brl_signed }}</span>
+            <small class="px-ladder-acum {% if pt.running_positive %}is-pos{% else %}is-neg{% endif %}">Acum. {{ pt.running_balance|brl_signed }}</small>
           </div>
           <a href="{% url 'planner:month' %}?mes={{ pt.key }}&owner={{ owner_filter }}"
              class="px-ladder-open"
@@ -402,7 +409,7 @@
           <tr>
             <th class="px-sticky-col">Compromisso</th>
             {% for h in month_headers %}
-              <th class="num px-mcol {% if h.is_current %}is-current-col{% endif %}" data-col-idx="{{ forloop.counter0 }}">
+              <th class="num px-mcol {% if h.is_current %}is-current-col{% endif %}{% if h.is_historical %} px-th-hist{% endif %}" data-col-idx="{{ forloop.counter0 }}">
                 <a href="{% url 'planner:month' %}?mes={{ h.key }}&owner={{ owner_filter }}" class="px-th-link">
                   {{ h.label }}/{{ h.short_year }}
                 </a>
@@ -487,6 +494,14 @@
               </td>
             {% endfor %}
           </tr>
+          <tr class="px-tfoot-running">
+            <td class="px-sticky-col px-tfoot-lbl">Acumulado no ano</td>
+            {% for total in totals_running_balance %}
+              <td class="num px-mcol {% if forloop.counter0 == current_col_index %}is-current-col{% endif %}" data-col-idx="{{ forloop.counter0 }}">
+                <span class="px-run-pill {% if total >= 0 %}is-pos{% else %}is-neg{% endif %}">{{ total|brl_signed }}</span>
+              </td>
+            {% endfor %}
+          </tr>
         </tfoot>
       </table>
     </div>
@@ -537,7 +552,7 @@
         <tr>
           <th class="px-sticky-col">Entrada</th>
           {% for h in month_headers %}
-            <th class="num px-mcol {% if h.is_current %}is-current-col{% endif %}" data-col-idx="{{ forloop.counter0 }}">
+            <th class="num px-mcol {% if h.is_current %}is-current-col{% endif %}{% if h.is_historical %} px-th-hist{% endif %}" data-col-idx="{{ forloop.counter0 }}">
               <a href="{% url 'planner:month' %}?mes={{ h.key }}&owner={{ owner_filter }}" class="px-th-link">
                 {{ h.label }}/{{ h.short_year }}
               </a>

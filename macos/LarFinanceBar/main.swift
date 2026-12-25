@@ -333,6 +333,11 @@ struct SummaryResponse: Decodable {
     let openCount: Int
     let cardsTotal: String
     let expenseRows: [PlanRow]
+    let isHistorical: Bool?
+    let planningStartMonth: String?
+    let ytdBalance: String?
+    let ytdSpanLabel: String?
+    let ytdMonthsCount: Int?
 
     enum CodingKeys: String, CodingKey {
         case month
@@ -348,6 +353,11 @@ struct SummaryResponse: Decodable {
         case openCount = "open_count"
         case cardsTotal = "cards_total"
         case expenseRows = "expense_rows"
+        case isHistorical = "is_historical"
+        case planningStartMonth = "planning_start_month"
+        case ytdBalance = "ytd_balance"
+        case ytdSpanLabel = "ytd_span_label"
+        case ytdMonthsCount = "ytd_months_count"
     }
 }
 
@@ -442,6 +452,7 @@ final class AppState: ObservableObject {
     }
 
     @Published var selectedMonth: String = MonthHelper.currentKey()
+    @Published var activeDefaultMonth: String = MonthHelper.currentKey()
     @Published var ownerFilter: OwnerFilter = .all
     @Published var showSettings: Bool = false
     @Published var hasToken: Bool = false
@@ -461,6 +472,7 @@ final class AppState: ObservableObject {
     var onStatusBarNeedsUpdate: (() -> Void)?
     var onAppearanceNeedsUpdate: (() -> Void)?
     private var refreshTimer: Timer?
+    private var hasUserSelectedMonth: Bool = false
     let isPreviewMode: Bool
 
     init(previewMode: Bool = false) {
@@ -504,7 +516,12 @@ final class AppState: ObservableObject {
                     PlanRow(id: 1, name: "Luz", debtType: "fixed", owner: "shared", ownerName: "Conjunto", dueDay: 6, dueLabel: "Dia 06", amount: "650.00", isPaid: false),
                     PlanRow(id: 2, name: "MacBook", debtType: "installment", owner: "shared", ownerName: "Conjunto", dueDay: 8, dueLabel: "Dia 08", amount: "1200.00", isPaid: false),
                     PlanRow(id: 3, name: "Nubank (gold)", debtType: "card", owner: "self", ownerName: "Eu", dueDay: 11, dueLabel: "Dia 11", amount: "3925.52", isPaid: false),
-                ]
+                ],
+                isHistorical: false,
+                planningStartMonth: "2027-01",
+                ytdBalance: "624.50",
+                ytdSpanLabel: "Jan/27",
+                ytdMonthsCount: 1
             )
             self.cards = CardsResponse(
                 month: "2027-01",
@@ -588,12 +605,14 @@ final class AppState: ObservableObject {
     }
 
     func shiftMonth(by delta: Int) {
+        hasUserSelectedMonth = true
         selectedMonth = MonthHelper.shift(selectedMonth, by: delta)
         Task { await refresh() }
     }
 
     func goToCurrentMonth() {
-        selectedMonth = MonthHelper.currentKey()
+        hasUserSelectedMonth = false
+        selectedMonth = activeDefaultMonth
         Task { await refresh() }
     }
 
@@ -658,18 +677,13 @@ final class AppState: ObservableObject {
             onStatusBarNeedsUpdate?()
         }
 
-        let month = selectedMonth
         let owner = ownerFilter.rawValue
+        let monthQuery = hasUserSelectedMonth ? "mes=\(selectedMonth)&" : ""
 
         do {
-            let sumReq = try authorizedRequest(path: "/api/planner/summary/?mes=\(month)&owner=\(owner)")
-            let cardsReq = try authorizedRequest(path: "/api/planner/cards/?mes=\(month)&owner=\(owner)")
-
-            async let sumTask = URLSession.shared.data(for: sumReq)
-            async let cardsTask = URLSession.shared.data(for: cardsReq)
-
-            let (sumData, sumResp) = try await sumTask
-            let (cardsData, cardsResp) = try await cardsTask
+            let sumReq = try authorizedRequest(path: "/api/planner/summary/?\(monthQuery)owner=\(owner)")
+            let sumDataTuple = try await URLSession.shared.data(for: sumReq)
+            let (sumData, sumResp) = sumDataTuple
 
             if let http = sumResp as? HTTPURLResponse, http.statusCode != 200 {
                 if http.statusCode == 401 || http.statusCode == 403 {
@@ -682,7 +696,15 @@ final class AppState: ObservableObject {
             }
 
             let decoder = JSONDecoder()
-            self.summary = try decoder.decode(SummaryResponse.self, from: sumData)
+            let decodedSummary = try decoder.decode(SummaryResponse.self, from: sumData)
+            self.summary = decodedSummary
+            if !hasUserSelectedMonth {
+                self.selectedMonth = decodedSummary.month
+                self.activeDefaultMonth = decodedSummary.month
+            }
+
+            let cardsReq = try authorizedRequest(path: "/api/planner/cards/?mes=\(decodedSummary.month)&owner=\(owner)")
+            let (cardsData, cardsResp) = try await URLSession.shared.data(for: cardsReq)
             if let http = cardsResp as? HTTPURLResponse, http.statusCode == 200 {
                 self.cards = try? decoder.decode(CardsResponse.self, from: cardsData)
             }
@@ -912,6 +934,7 @@ struct PopoverRootView: View {
             }
         }
         .frame(width: 308)
+        .fixedSize(horizontal: false, vertical: true)
         .background(PopoverSurface(previewStyle: previewScheme))
     }
 }
@@ -1064,7 +1087,7 @@ struct MonthNavView: View {
     @ObservedObject var state: AppState
 
     private var isCurrent: Bool {
-        state.selectedMonth == MonthHelper.currentKey()
+        state.selectedMonth == state.activeDefaultMonth
     }
 
     private var leftHover: Bool { state.hoveredKey == "month-prev" }
@@ -1095,9 +1118,16 @@ struct MonthNavView: View {
                 }
                 .buttonStyle(.plain)
 
-                if !isCurrent {
+                if state.summary?.isHistorical == true {
+                    Text("Histórico")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(Palette.bronze)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Palette.bronze.opacity(0.14)))
+                } else if !isCurrent {
                     Button { state.goToCurrentMonth() } label: {
-                        Text("Hoje")
+                        Text("Atual")
                             .font(.system(size: 10, weight: .medium))
                             .foregroundColor(Palette.bronze)
                     }
@@ -1191,6 +1221,24 @@ struct EditorialHeroView: View {
             .font(.system(size: 10.5))
             .monospacedDigit()
             .padding(.top, 1)
+
+            if state.summary?.isHistorical != true,
+               let ytdRaw = state.summary?.ytdBalance,
+               let ytdLabel = state.summary?.ytdSpanLabel,
+               !ytdLabel.isEmpty {
+                let ytdVal = Money.parse(ytdRaw)
+                HStack {
+                    Text("Acumulado \(ytdLabel)")
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Text(state.displayMoney(ytdVal, showSign: true))
+                        .fontWeight(.medium)
+                        .foregroundColor(ytdVal >= .zero ? Palette.emerald : Palette.terracotta)
+                }
+                .font(.system(size: 10.5))
+                .monospacedDigit()
+                .padding(.top, 2)
+            }
         }
     }
 }
@@ -1662,6 +1710,7 @@ func makeMenuBarIcon() -> NSImage {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var popover: NSPopover!
+    private var hostingController: NSHostingController<PopoverRootView>!
     private var state: AppState!
     private var eventMonitor: Any?
 
@@ -1678,7 +1727,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover = NSPopover()
         popover.behavior = .transient
         popover.animates = true
-        popover.contentViewController = NSHostingController(rootView: PopoverRootView(state: state))
+        hostingController = NSHostingController(rootView: PopoverRootView(state: state))
+        hostingController.sizingOptions = [.preferredContentSize]
+        popover.contentViewController = hostingController
         updateAppearance()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -1723,6 +1774,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             popover.performClose(sender)
         } else {
             NSApp.activate(ignoringOtherApps: true)
+            popover.contentSize = hostingController.sizeThatFits(in: NSSize(width: 308, height: 900))
             popover.show(relativeTo: btn.bounds, of: btn, preferredEdge: .minY)
             Task { await state.refreshIfStale() }
         }

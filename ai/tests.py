@@ -833,3 +833,35 @@ class AssistantExpandedToolsTest(TestCase):
         self.assertEqual(turn['mode'], 'gemini')
         self.assertIn('get_categories_and_pending', turn['tools_used'])
         self.assertIn('Inbox Zero', turn['answer'])
+
+    def test_assistant_respects_household_planning_start_month(self):
+        from datetime import date
+        from unittest import mock
+
+        from ai.tools import ToolExecutor
+
+        self.household.planning_start_month = date(2027, 1, 1)
+        self.household.save(update_fields=['planning_start_month'])
+        with mock.patch('django.utils.timezone.now') as mock_now:
+            from datetime import datetime
+            from datetime import timezone as dt_tz
+
+            mock_now.return_value = datetime(2026, 12, 25, 15, 0, tzinfo=dt_tz.utc)
+            turn = run_assistant_turn(
+                household=self.household,
+                user=self.user,
+                message='Qual a sobra prevista deste mês?',
+            )
+        self.assertTrue(any('mes=2027-01' in s['url'] for s in turn['sources']))
+        self.assertIn('janeiro de 2027', turn['answer'].lower())
+
+        exec_tool = ToolExecutor(
+            household=self.household,
+            user=self.user,
+            default_month=date(2027, 1, 1),
+        )
+        summary = exec_tool.get_month_summary(month='2027-01')
+        self.assertFalse(summary['is_historical'])
+        self.assertEqual(summary['planning_start_month'], '2027-01')
+        self.assertIn('ytd_balance', summary)
+

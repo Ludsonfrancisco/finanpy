@@ -4020,3 +4020,285 @@ class CategoriesHubTest(TestCase):
                 ).count(),
                 501,
             )
+
+
+class AnnualCycleCutoffTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='ciclo@example.com', password='strong-password-123'
+        )
+        self.household = ensure_household_for_user(self.user)
+        self.household.planning_start_month = date(2027, 1, 1)
+        self.household.save(update_fields=['planning_start_month'])
+        self.owner_self = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SELF
+        )
+        self.owner_shared = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SHARED
+        )
+
+        # Other household must stay isolated
+        self.other_user = User.objects.create_user(
+            email='other-ciclo@example.com', password='strong-password-123'
+        )
+        self.other_household = ensure_household_for_user(self.other_user)
+        self.other_household.planning_start_month = None
+        self.other_household.save(update_fields=['planning_start_month'])
+
+        # Historical income/expense in Dec/2026 (+5000.00 surplus MUST NOT leak into 2027!)
+        MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=self.owner_self,
+            name='Salário 2026',
+            direction=MonthlyPlanItem.INCOME,
+            debt_type=MonthlyPlanItem.INCOME_FIXED,
+            due_day=5,
+            default_amount=Decimal('6000.00'),
+            start_month=date(2026, 12, 1),
+            end_month=date(2026, 12, 1),
+        )
+        MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=self.owner_shared,
+            name='Conta Dez',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.FIXED,
+            due_day=10,
+            default_amount=Decimal('1000.00'),
+            start_month=date(2026, 12, 1),
+            end_month=date(2026, 12, 1),
+        )
+
+        # Active 2027 cycle: Jan=-500.00, Feb=+1000.00 (YTD +500.00), Mar=+1000.00 (YTD +1500.00)
+        MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=self.owner_self,
+            name='Salário 2027',
+            direction=MonthlyPlanItem.INCOME,
+            debt_type=MonthlyPlanItem.INCOME_FIXED,
+            due_day=5,
+            default_amount=Decimal('2000.00'),
+            start_month=date(2027, 1, 1),
+        )
+        MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=self.owner_shared,
+            name='Aluguel',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.FIXED,
+            due_day=10,
+            default_amount=Decimal('1000.00'),
+            start_month=date(2027, 1, 1),
+        )
+        MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=self.owner_shared,
+            name='Extra Jan',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.FIXED,
+            due_day=12,
+            default_amount=Decimal('1500.00'),
+            start_month=date(2027, 1, 1),
+            end_month=date(2027, 1, 1),
+        )
+
+        # Card with one pending charge in 2026-12 and one in 2027-01
+        self.card = MonthlyPlanItem.objects.create(
+            household=self.household,
+            created_by=self.user,
+            financial_owner=self.owner_self,
+            name='Cartão Teste',
+            direction=MonthlyPlanItem.EXPENSE,
+            debt_type=MonthlyPlanItem.CARD,
+            due_day=10,
+            default_amount=Decimal('0.00'),
+            start_month=date(2026, 12, 1),
+        )
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='hist-2026-12',
+            bill_month=date(2026, 12, 1),
+            transaction_date=date(2026, 12, 10),
+            amount=Decimal('50.00'),
+            description='LOJA HISTORICA 2026',
+            category='Outros',
+        )
+        CardStatementCharge.objects.create(
+            household=self.household,
+            item=self.card,
+            external_id='active-2027-01',
+            bill_month=date(2027, 1, 1),
+            transaction_date=date(2027, 1, 5),
+            amount=Decimal('75.00'),
+            description='LOJA ATIVA 2027',
+            category='Outros',
+        )
+
+    def test_default_month_and_historical_isolation_web(self):
+        from unittest import mock
+
+        from planner.services import build_projection_matrix
+
+        self.client.force_login(self.user)
+        with mock.patch('django.utils.timezone.localdate', return_value=date(2026, 12, 25)):
+            # Default /plano/ jumps to Jan/2027 and does NOT leak Dec/2026 +5000 surplus
+            res = self.client.get(reverse('planner:month'))
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.context['month_key'], '2027-01')
+            self.assertFalse(res.context['is_historical'])
+            self.assertEqual(res.context['ytd_balance'], Decimal('-500.00'))
+            self.assertEqual(res.context['pending_categories_count'], 1)
+            html = res.content.decode('utf-8')
+            self.assertIn('Acumulado Jan/27', html)
+            self.assertIn('?mes=2026-12', html)
+
+            # Historical Dec/2026 remains fully visible with calm banner and ytd_balance=None
+            hist = self.client.get(reverse('planner:month') + '?mes=2026-12')
+            self.assertEqual(hist.status_code, 200)
+            self.assertTrue(hist.context['is_historical'])
+            self.assertIsNone(hist.context['ytd_balance'])
+            hist_html = hist.content.decode('utf-8')
+            self.assertIn('Histórico', hist_html)
+            self.assertIn('Salário 2026', hist_html)
+
+            # Projection starting at Jan/2027 accumulates -500 -> +500 -> +1500
+            proj = build_projection_matrix(
+                household=self.household,
+                start_month=date(2027, 1, 1),
+                months_count=3,
+            )
+            self.assertEqual(
+                proj['totals_running_balance'],
+                [Decimal('-500.00'), Decimal('500.00'), Decimal('1500.00')],
+            )
+
+            # Mid-year projection starting at Mar/2027 still includes Jan+Feb of 2027
+            proj_mid = build_projection_matrix(
+                household=self.household,
+                start_month=date(2027, 3, 1),
+                months_count=2,
+            )
+            self.assertEqual(
+                proj_mid['totals_running_balance'],
+                [Decimal('1500.00'), Decimal('2500.00')],
+            )
+
+    def test_categories_cutoff_toggle_and_cycle_settings_isolation(self):
+        self.client.force_login(self.user)
+
+        # Default excludes Dec/2026 pending charge
+        hub_default = self.client.get(reverse('planner:categories_hub'))
+        self.assertEqual(hub_default.status_code, 200)
+        self.assertEqual(hub_default.context['pending_charges_count'], 1)
+        self.assertIn('LOJA ATIVA 2027', hub_default.content.decode('utf-8'))
+        self.assertNotIn('LOJA HISTORICA 2026', hub_default.content.decode('utf-8'))
+
+        # ?historico=1 includes both
+        hub_hist = self.client.get(reverse('planner:categories_hub') + '?historico=1')
+        self.assertEqual(hub_hist.status_code, 200)
+        self.assertEqual(hub_hist.context['pending_charges_count'], 2)
+        self.assertIn('LOJA HISTORICA 2026', hub_hist.content.decode('utf-8'))
+
+        # Updating cycle start affects ONLY current household
+        post_res = self.client.post(
+            reverse('planner:cycle_settings'),
+            {'planning_start_month': '2027-02'},
+        )
+        self.assertEqual(post_res.status_code, 302)
+        self.household.refresh_from_db()
+        self.other_household.refresh_from_db()
+        self.assertEqual(self.household.planning_start_month, date(2027, 2, 1))
+        self.assertIsNone(self.other_household.planning_start_month)
+
+    def test_api_default_month_and_ytd_fields(self):
+        import os
+        from unittest import mock
+
+        with (
+            mock.patch.dict(
+                os.environ,
+                {
+                    'LAR_FINANCE_API_TOKEN': 'cycle-secret-token',
+                    'LAR_FINANCE_HOUSEHOLD_ID': str(self.household.pk),
+                },
+            ),
+            mock.patch('django.utils.timezone.localdate', return_value=date(2026, 12, 25)),
+        ):
+            sum_res = self.client.get(
+                '/api/planner/summary/',
+                HTTP_AUTHORIZATION='Bearer cycle-secret-token',
+            )
+            self.assertEqual(sum_res.status_code, 200)
+            payload = sum_res.json()
+            self.assertEqual(payload['month'], '2027-01')
+            self.assertFalse(payload['is_historical'])
+            self.assertEqual(payload['planning_start_month'], '2027-01')
+            self.assertEqual(payload['ytd_balance'], '-500.00')
+            self.assertEqual(payload['ytd_span_label'], 'Jan/27')
+
+            proj_res = self.client.get(
+                '/api/planner/projection/?mes=2027-01&meses=3',
+                HTTP_AUTHORIZATION='Bearer cycle-secret-token',
+            )
+            self.assertEqual(proj_res.status_code, 200)
+            proj_payload = proj_res.json()
+            self.assertEqual(
+                proj_payload['totals']['running_balance'],
+                ['-500.00', '500.00', '1500.00'],
+            )
+
+    def test_universal_month_nav_arrows_and_locked_historical_pills(self):
+        from unittest import mock
+
+        self.client.force_login(self.user)
+        routes = [
+            ('planner:month', {}),
+            ('planner:projection', {'meses': '6'}),
+            ('planner:cards', {}),
+            ('planner:card_expenses', {'tipo': 'posted', 'q': 'loja'}),
+            ('planner:categories_hub', {'aba': 'overview', 'historico': '1'}),
+        ]
+        with mock.patch('django.utils.timezone.localdate', return_value=date(2026, 12, 25)):
+            for route_name, extra in routes:
+                res = self.client.get(reverse(route_name), extra)
+                self.assertEqual(res.status_code, 200, route_name)
+                html = res.content.decode('utf-8')
+                self.assertIn('p-month-nav', html, route_name)
+                self.assertIn('p-month-arrow', html, route_name)
+                self.assertIn('is-historical', html, route_name)
+                self.assertIn('mes=2026-12', html, route_name)
+                self.assertIn('mes=2027-02', html, route_name)
+                self.assertIn('p-month-lock', html, route_name)
+
+                # Verify extra query params are preserved on month navigation links
+                if route_name == 'planner:projection':
+                    self.assertIn('mes=2026-12&amp;meses=6', html)
+                elif route_name == 'planner:card_expenses':
+                    self.assertIn('tipo=posted', html)
+                    self.assertIn('q=loja', html)
+                elif route_name == 'planner:categories_hub':
+                    self.assertIn('aba=overview', html)
+                    self.assertIn('historico=1', html)
+
+                # Navigating back into 2026 stays navigable with arrows and locked historical pills
+                hist_res = self.client.get(
+                    reverse(route_name), {**extra, 'mes': '2026-11'}
+                )
+                self.assertEqual(hist_res.status_code, 200, route_name)
+                hist_html = hist_res.content.decode('utf-8')
+                self.assertIn('mes=2026-10', hist_html, route_name)
+                self.assertIn('mes=2026-12', hist_html, route_name)
+                pills = hist_res.context['month_pills']
+                by_key = {p['key']: p for p in pills}
+                self.assertTrue(by_key['2026-11']['is_historical'])
+                self.assertTrue(by_key['2026-11']['is_current'])
+                self.assertTrue(by_key['2026-12']['is_historical'])
+                self.assertFalse(by_key['2027-01']['is_historical'])
+
+

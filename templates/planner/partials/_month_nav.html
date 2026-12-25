@@ -1,0 +1,22 @@
+<nav class="p-month-nav" aria-label="{{ nav_aria_label|default:'Selecionar mês' }}">
+  <a href="?mes={{ prev_month_key }}{{ month_nav_query }}"
+     class="p-month-arrow{% if prev_month_is_historical %} is-historical{% endif %}"
+     aria-label="Mês anterior: {{ prev_month_label }}"
+     title="Mês anterior: {{ prev_month_label }}{% if prev_month_is_historical %} (Histórico){% endif %}">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+  </a>
+  <div class="p-months">
+    {% for m in month_pills %}
+      <a href="?mes={{ m.key }}{{ month_nav_query }}"
+         class="{% if m.is_current %}is-current{% endif %}{% if m.is_historical %} is-historical{% endif %}"
+         {% if m.is_current %}aria-current="date"{% endif %}
+         title="{{ m.full_label }}{% if m.is_historical %} · Histórico (clique para consultar){% endif %}">{% if m.is_historical %}<svg class="p-month-lock" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>{% endif %}<span>{{ m.label }}{% if m.show_year %}/{{ m.short_year }}{% endif %}</span></a>
+    {% endfor %}
+  </div>
+  <a href="?mes={{ next_month_key }}{{ month_nav_query }}"
+     class="p-month-arrow{% if next_month_is_historical %} is-historical{% endif %}"
+     aria-label="Próximo mês: {{ next_month_label }}"
+     title="Próximo mês: {{ next_month_label }}{% if next_month_is_historical %} (Histórico){% endif %}">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+  </a>
+</nav>

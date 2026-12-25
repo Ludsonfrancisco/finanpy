@@ -7,7 +7,7 @@
 <section class="p-context">
   <div class="p-context-left">
     <h1 class="p-page-title">Cartões e dívidas</h1>
-    <span class="px-span-pill num">{{ month_label }}</span>
+    {% include "planner/partials/_month_nav.html" %}
   </div>
   <div class="p-context-right">
     <nav class="fx-seg" aria-label="Filtrar por titular">
@@ -20,6 +20,14 @@
     <a href="{% url 'planner:connections' %}" class="fx-btn-soft">Gerenciar Open Finance</a>
   </div>
 </section>
+
+{% if is_historical %}
+<div class="p-hist-banner" role="status">
+  <span class="p-hist-pill">Histórico</span>
+  <span class="p-hist-copy">Mês anterior ao ciclo iniciado em <strong>{{ planning_start_label }}</strong>. Os dados ficam preservados para consulta e não entram no acumulado do ano.</span>
+  <a href="?mes={{ planning_start_key }}&owner={{ owner_filter }}" class="p-hist-cta">Ir para {{ planning_start_label }} &rarr;</a>
+</div>
+{% endif %}
 
 <!-- Obsidian Graphite Hero Command Strip -->
 <section class="mx-command cx-command" aria-label="Resumo de cartões e dívidas">

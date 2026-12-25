@@ -26,6 +26,7 @@ from planner.services import (
     build_cards_and_debts,
     build_month_snapshot,
     build_projection_matrix,
+    get_default_active_month,
     parse_month_param,
     quantize_money,
     resolve_month_rows,
@@ -210,7 +211,9 @@ class PlannerBaseApiView(APIView):
 class PlannerSummaryApiView(PlannerBaseApiView):
     def get(self, request):
         household = _resolve_household(request)
-        month = parse_month_param(request.GET.get('mes'))
+        month = parse_month_param(
+            request.GET.get('mes'), fallback=get_default_active_month(household)
+        )
         owner_param = _clean_owner_filter(request.GET.get('owner'))
         snapshot = build_month_snapshot(
             household=household,
@@ -222,6 +225,15 @@ class PlannerSummaryApiView(PlannerBaseApiView):
                 'month': snapshot['month_key'],
                 'month_label': snapshot['month_label'],
                 'owner': snapshot['owner_filter'],
+                'is_historical': snapshot['is_historical'],
+                'planning_start_month': snapshot['planning_start_key'] or None,
+                'ytd_balance': (
+                    _fmt_money(snapshot['ytd_balance'])
+                    if snapshot['ytd_balance'] is not None
+                    else None
+                ),
+                'ytd_span_label': snapshot['ytd_span_label'],
+                'ytd_months_count': snapshot['ytd_months_count'],
                 'income_total': _fmt_money(snapshot['income_total']),
                 'expenses_total': _fmt_money(snapshot['expenses_total']),
                 'paid_total': _fmt_money(snapshot['paid_total']),
@@ -253,7 +265,9 @@ class PlannerSummaryApiView(PlannerBaseApiView):
 class PlannerItemsApiView(PlannerBaseApiView):
     def get(self, request):
         household = _resolve_household(request)
-        month = parse_month_param(request.GET.get('mes'))
+        month = parse_month_param(
+            request.GET.get('mes'), fallback=get_default_active_month(household)
+        )
         owner_param = _clean_owner_filter(request.GET.get('owner'))
         query = (request.GET.get('q') or '').strip()
         debt_type = (request.GET.get('debt_type') or '').strip()
@@ -559,7 +573,9 @@ class PlannerItemDetailApiView(PlannerBaseApiView):
 class PlannerProjectionApiView(PlannerBaseApiView):
     def get(self, request):
         household = _resolve_household(request)
-        start_month = parse_month_param(request.GET.get('mes'))
+        start_month = parse_month_param(
+            request.GET.get('mes'), fallback=get_default_active_month(household)
+        )
         owner_param = _clean_owner_filter(request.GET.get('owner'))
 
         raw_months = request.GET.get('meses')
@@ -594,6 +610,7 @@ class PlannerProjectionApiView(PlannerBaseApiView):
                 'income': _fmt_money(matrix['totals_incomes'][idx]),
                 'expenses': _fmt_money(matrix['totals_expenses'][idx]),
                 'surplus': _fmt_money(matrix['totals_surplus'][idx]),
+                'running_balance': _fmt_money(matrix['totals_running_balance'][idx]),
             }
             for idx, header in enumerate(matrix['month_headers'])
         ]
@@ -633,6 +650,9 @@ class PlannerProjectionApiView(PlannerBaseApiView):
                     'incomes': [_fmt_money(v) for v in matrix['totals_incomes']],
                     'expenses': [_fmt_money(v) for v in matrix['totals_expenses']],
                     'surplus': [_fmt_money(v) for v in matrix['totals_surplus']],
+                    'running_balance': [
+                        _fmt_money(v) for v in matrix['totals_running_balance']
+                    ],
                 },
                 'income_matrix': serialize_matrix_rows(matrix['income_matrix']),
                 'expense_matrix': serialize_matrix_rows(matrix['expense_matrix']),
@@ -643,7 +663,9 @@ class PlannerProjectionApiView(PlannerBaseApiView):
 class PlannerCardsApiView(PlannerBaseApiView):
     def get(self, request):
         household = _resolve_household(request)
-        month = parse_month_param(request.GET.get('mes'))
+        month = parse_month_param(
+            request.GET.get('mes'), fallback=get_default_active_month(household)
+        )
         owner_param = _clean_owner_filter(request.GET.get('owner'))
         ctx = build_cards_and_debts(
             household=household,

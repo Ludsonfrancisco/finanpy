@@ -318,12 +318,190 @@ def _card_skin(name: str) -> str:
     return 'skin-obsidian'
 
 
-def _forward_window_start(target: date) -> date:
-    """Keep month windows starting from current/target month without old past months."""
-    today_month = normalize_month(timezone.localdate())
-    if target > today_month:
-        return max(add_months(target, -1), today_month)
+def get_planning_start_month(household: Household | None) -> date | None:
+    """Return normalized month-start date where the household's active annual cycle begins."""
+    if household is None:
+        return None
+    raw = getattr(household, 'planning_start_month', None)
+    return normalize_month(raw) if raw else None
+
+
+def get_default_active_month(
+    household: Household | None, today: date | None = None
+) -> date:
+    """Return the active default month, jumping forward to planning_start_month when set."""
+    today_month = normalize_month(today or timezone.localdate())
+    start = get_planning_start_month(household)
+    if start is not None and today_month < start:
+        return start
+    return today_month
+
+
+def is_historical_month(household: Household | None, month: date) -> bool:
+    """Return True when `month` falls strictly before the household's active cycle start."""
+    start = get_planning_start_month(household)
+    return bool(start is not None and normalize_month(month) < start)
+
+
+def _cycle_context(household: Household | None, target: date) -> dict:
+    start = get_planning_start_month(household)
+    historical = bool(start is not None and normalize_month(target) < start)
+    prev_key = f'{add_months(start, -1):%Y-%m}' if start is not None else ''
+    return {
+        'is_historical': historical,
+        'planning_start_month': start,
+        'planning_start_key': f'{start:%Y-%m}' if start is not None else '',
+        'planning_start_label': format_month_label(start) if start is not None else '',
+        'history_prev_month_key': prev_key,
+    }
+
+
+def _forward_window_start(target: date, household: Household | None = None) -> date:
+    """Keep active month windows forward-only without pulling historical months in."""
+    active_floor = get_default_active_month(household)
+    start = get_planning_start_month(household)
+    if target > active_floor:
+        candidate = max(add_months(target, -1), active_floor)
+        return max(candidate, start) if start is not None else candidate
     return target
+
+
+def build_month_nav(
+    household: Household | None,
+    target: date,
+    count: int = 8,
+) -> dict:
+    """Build universal month navigation (arrows + clickable month pills).
+
+    When a household has a `planning_start_month`, the strip starts one month
+    before `target` so historical months (e.g., Dez/26) remain visible and
+    clickable in a muted locked style. Without a cutoff, it stays forward-only
+    for backward compatibility.
+    """
+    target_m = normalize_month(target)
+    cycle_start = get_planning_start_month(household)
+    if cycle_start is not None:
+        strip_start = add_months(target_m, -1)
+    else:
+        strip_start = _forward_window_start(target_m, household)
+
+    months = [add_months(strip_start, idx) for idx in range(count)]
+    pills = []
+    for idx, m in enumerate(months):
+        is_hist = bool(cycle_start is not None and m < cycle_start)
+        show_year = (idx == 0 and (m.year != target_m.year or is_hist)) or (
+            idx > 0 and m.year != months[idx - 1].year
+        )
+        pills.append(
+            {
+                'key': f'{m:%Y-%m}',
+                'label': format_month_short(m),
+                'short_year': f'{m.year % 100:02d}',
+                'show_year': show_year,
+                'full_label': format_month_label(m),
+                'is_current': m == target_m,
+                'is_historical': is_hist,
+            }
+        )
+
+    prev_m = add_months(target_m, -1)
+    next_m = add_months(target_m, 1)
+    return {
+        'month_pills': pills,
+        'prev_month_key': f'{prev_m:%Y-%m}',
+        'prev_month_label': format_month_label(prev_m),
+        'prev_month_is_historical': bool(cycle_start is not None and prev_m < cycle_start),
+        'next_month_key': f'{next_m:%Y-%m}',
+        'next_month_label': format_month_label(next_m),
+        'next_month_is_historical': bool(cycle_start is not None and next_m < cycle_start),
+    }
+
+
+def build_year_cumulative_balance(
+    *,
+    household: Household,
+    target_month: date,
+    owner_param: str | None = None,
+    all_items: list[MonthlyPlanItem] | None = None,
+) -> dict:
+    """Compute exact Decimal year-to-date balance respecting the household cycle start."""
+    target = normalize_month(target_month)
+    cycle = _cycle_context(household, target)
+    if cycle['is_historical']:
+        return {
+            **cycle,
+            'ytd_start_key': '',
+            'ytd_months_count': 0,
+            'ytd_span_label': '',
+            'ytd_income_total': ZERO,
+            'ytd_expenses_total': ZERO,
+            'ytd_balance': None,
+            'ytd_positive': True,
+        }
+
+    start = cycle['planning_start_month']
+    year_start = date(target.year, 1, 1)
+    if start is not None and start.year == target.year:
+        ytd_start = max(year_start, start)
+    else:
+        ytd_start = year_start
+
+    months: list[date] = []
+    cursor = ytd_start
+    while cursor <= target:
+        months.append(cursor)
+        cursor = add_months(cursor, 1)
+
+    owner = resolve_owner(household, owner_param)
+    items_pool = all_items if all_items is not None else list(_base_items_qs(household, None))
+    filtered_items = (
+        [i for i in items_pool if i.financial_owner_id == owner.id]
+        if owner is not None
+        else items_pool
+    )
+    entries = _entries_map(household, months)
+    card_items = [i for i in filtered_items if i.debt_type == MonthlyPlanItem.CARD]
+    forecasts_by_month = _pending_card_forecasts_by_month(
+        household=household,
+        card_items=card_items,
+        months=months,
+        entries=entries,
+    )
+
+    ytd_income = ZERO
+    ytd_expenses = ZERO
+    for m in months:
+        _, _, h_inc = resolve_month_rows(items=items_pool, entries=entries, month=m)
+        _, m_exp, m_inc = resolve_month_rows(
+            items=filtered_items,
+            entries=entries,
+            month=m,
+            household_income_total=h_inc,
+        )
+        ytd_income += m_inc
+        ytd_expenses += quantize_money(
+            sum((r.amount for r in m_exp), ZERO) + forecasts_by_month.get(m, ZERO)
+        )
+
+    ytd_income = quantize_money(ytd_income)
+    ytd_expenses = quantize_money(ytd_expenses)
+    ytd_balance = quantize_money(ytd_income - ytd_expenses)
+    short_year = f'{target.year % 100:02d}'
+    if len(months) <= 1:
+        span_label = f'{format_month_short(target)}/{short_year}'
+    else:
+        span_label = f'{format_month_short(ytd_start)} → {format_month_short(target)}/{short_year}'
+
+    return {
+        **cycle,
+        'ytd_start_key': f'{ytd_start:%Y-%m}',
+        'ytd_months_count': len(months),
+        'ytd_span_label': span_label,
+        'ytd_income_total': ytd_income,
+        'ytd_expenses_total': ytd_expenses,
+        'ytd_balance': ytd_balance,
+        'ytd_positive': ytd_balance >= ZERO,
+    }
 
 
 def build_month_snapshot(
@@ -343,8 +521,8 @@ def build_month_snapshot(
         else all_items
     )
 
-    # Projection window: forward from current month (never showing old past months)
-    proj_start = _forward_window_start(target)
+    # Projection window: forward from active/target month (never pulling old past months)
+    proj_start = _forward_window_start(target, household)
     proj_months = [add_months(proj_start, idx) for idx in range(projection_months)]
     card_future_months = [add_months(target, idx) for idx in range(5)]
     needed_months = sorted(set(proj_months) | set(card_future_months) | {target})
@@ -633,15 +811,8 @@ def build_month_snapshot(
     )
     last_month = chart_series[-1] if chart_series else None
 
-    # Month navigation strip starting from current/target month
-    month_pills = [
-        {
-            'key': f'{m:%Y-%m}',
-            'label': format_month_short(m),
-            'is_current': m == target,
-        }
-        for m in proj_months
-    ]
+    # Universal month navigation (arrows + pills)
+    month_nav = build_month_nav(household, target, count=projection_months)
 
     card_limits = build_card_limits_summary(
         household=household,
@@ -686,12 +857,20 @@ def build_month_snapshot(
             }
         )
 
+    ytd_ctx = build_year_cumulative_balance(
+        household=household,
+        target_month=target,
+        owner_param=owner_param,
+        all_items=all_items,
+    )
+
     return {
+        **ytd_ctx,
         'month': target,
         'month_key': f'{target:%Y-%m}',
         'month_label': format_month_label(target),
         'month_short_label': month_short_label,
-        'month_pills': month_pills,
+        **month_nav,
         'owner_filter': owner_param or 'all',
         'income_rows': income_rows,
         'expense_rows': expense_rows,
@@ -782,10 +961,27 @@ def build_projection_matrix(
         if owner is not None
         else all_items
     )
-    entries = _entries_map(household, months)
+    cycle_start = get_planning_start_month(household)
+    # Pre-accumulate earlier active months of the same calendar year when opening mid-year
+    pre_months: list[date] = []
+    if months:
+        first_m = months[0]
+        if cycle_start is None or first_m >= cycle_start:
+            y_floor = (
+                max(date(first_m.year, 1, 1), cycle_start)
+                if cycle_start is not None and cycle_start.year == first_m.year
+                else date(first_m.year, 1, 1)
+            )
+            cursor = y_floor
+            while cursor < first_m:
+                pre_months.append(cursor)
+                cursor = add_months(cursor, 1)
+
+    all_needed_months = sorted(set(months) | set(pre_months))
+    entries = _entries_map(household, all_needed_months)
 
     household_incomes: dict[date, Decimal] = {}
-    for m in months:
+    for m in all_needed_months:
         _, _, inc_total = resolve_month_rows(items=all_items, entries=entries, month=m)
         household_incomes[m] = inc_total
 
@@ -800,10 +996,27 @@ def build_projection_matrix(
     forecasts_by_month = _pending_card_forecasts_by_month(
         household=household,
         card_items=card_items,
-        months=months,
+        months=all_needed_months,
         entries=entries,
     )
 
+    pre_running_by_year: dict[int, Decimal] = {}
+    for m in pre_months:
+        _, m_exp, m_inc = resolve_month_rows(
+            items=filtered_items,
+            entries=entries,
+            month=m,
+            household_income_total=household_incomes[m],
+        )
+        m_exp_total = quantize_money(
+            sum((r.amount for r in m_exp), ZERO) + forecasts_by_month[m]
+        )
+        pre_running_by_year[m.year] = quantize_money(
+            pre_running_by_year.get(m.year, ZERO) + (m_inc - m_exp_total)
+        )
+
+    totals_running_balance: list[Decimal] = []
+    running_by_year: dict[int, Decimal] = dict(pre_running_by_year)
     for m in months:
         inc_rows, exp_rows, inc_total = resolve_month_rows(
             items=filtered_items,
@@ -816,9 +1029,15 @@ def build_projection_matrix(
         exp_total = quantize_money(
             sum((r.amount for r in exp_rows), ZERO) + forecasts_by_month[m]
         )
+        month_surplus = quantize_money(inc_total - exp_total)
         totals_incomes.append(inc_total)
         totals_expenses.append(exp_total)
-        totals_surplus.append(inc_total - exp_total)
+        totals_surplus.append(month_surplus)
+
+        running_key = m.year
+        new_running = quantize_money(running_by_year.get(running_key, ZERO) + month_surplus)
+        running_by_year[running_key] = new_running
+        totals_running_balance.append(new_running)
 
     expense_items = [i for i in filtered_items if i.direction == MonthlyPlanItem.EXPENSE]
     income_items = [i for i in filtered_items if i.direction == MonthlyPlanItem.INCOME]
@@ -843,6 +1062,7 @@ def build_projection_matrix(
             'year': m.year,
             'short_year': f'{m.year % 100:02d}',
             'is_current': m == current_ref,
+            'is_historical': is_historical_month(household, m),
         }
         for m in months
     ]
@@ -855,6 +1075,7 @@ def build_projection_matrix(
             'income': totals_incomes[idx],
             'expenses': totals_expenses[idx],
             'surplus': totals_surplus[idx],
+            'running_balance': totals_running_balance[idx],
             'is_current': m == current_ref,
         }
         for idx, m in enumerate(months)
@@ -964,8 +1185,11 @@ def build_projection_matrix(
                 'income': s['income'],
                 'expenses': s['expenses'],
                 'surplus': s['surplus'],
+                'running_balance': s['running_balance'],
+                'running_positive': s['running_balance'] >= ZERO,
                 'is_positive': s['surplus'] >= ZERO,
                 'is_current': s['is_current'],
+                'is_historical': is_historical_month(household, s['month']),
                 'bar_pct': bar_pct,
                 'col_index': idx,
             }
@@ -1003,6 +1227,9 @@ def build_projection_matrix(
         'totals_expenses': totals_expenses,
         'totals_incomes': totals_incomes,
         'totals_surplus': totals_surplus,
+        'totals_running_balance': totals_running_balance,
+        **_cycle_context(household, start),
+        **build_month_nav(household, current_ref, count=8),
         'chart_series': chart_series,
         'card_limits': card_limits,
         'window_incomes_total': window_incomes_total,
@@ -1645,7 +1872,16 @@ def build_cards_and_debts(
     else:
         limits_display_cards = limits_summary['by_card']
 
+    ytd_ctx = build_year_cumulative_balance(
+        household=household,
+        target_month=target,
+        owner_param=owner_param,
+        all_items=all_items,
+    )
+
     return {
+        **ytd_ctx,
+        **build_month_nav(household, target, count=8),
         'month': target,
         'month_key': f'{target:%Y-%m}',
         'month_label': format_month_label(target),
@@ -1670,16 +1906,8 @@ def build_cards_and_debts(
     }
 
 
-def _card_month_pills(target):
-    start = _forward_window_start(target)
-    return [
-        {
-            'key': f'{month:%Y-%m}',
-            'label': format_month_short(month),
-            'is_current': month == target,
-        }
-        for month in (add_months(start, idx) for idx in range(8))
-    ]
+def _card_month_pills(target, household=None):
+    return build_month_nav(household, target, count=8)['month_pills']
 
 
 def build_card_expenses_detail(
@@ -2064,10 +2292,11 @@ def build_card_expenses_detail(
     )
 
     return {
+        **_cycle_context(household, target),
+        **build_month_nav(household, target, count=8),
         'month': target,
         'month_key': f'{target:%Y-%m}',
         'month_label': format_month_label(target),
-        'month_pills': _card_month_pills(target),
         'owner_filter': clean_owner,
         'has_multiple_owners': has_multiple_owners,
         'card_items': card_items,
@@ -2169,10 +2398,16 @@ def _category_cards(totals, counts):
     return cards, total
 
 
-def category_charges_for_owner(*, household, owner_param):
+def category_charges_for_owner(
+    *, household, owner_param, include_historical: bool = False
+):
     charges = CardStatementCharge.objects.filter(
         household=household, item__household=household
     )
+    if not include_historical:
+        start = get_planning_start_month(household)
+        if start is not None:
+            charges = charges.filter(bill_month__gte=start)
     if owner_param in ('self', 'spouse'):
         charges = charges.filter(item__financial_owner__type=owner_param)
     return charges
@@ -2190,9 +2425,15 @@ def _category_progress(total_count, pending_count, pending_total, groups_count):
     }
 
 
-def build_categories_progress(*, household, owner_param):
+def build_categories_progress(
+    *, household, owner_param, include_historical: bool = False
+):
     """Refresh triage counters without rebuilding cards or matching every rule."""
-    charges = category_charges_for_owner(household=household, owner_param=owner_param)
+    charges = category_charges_for_owner(
+        household=household,
+        owner_param=owner_param,
+        include_historical=include_historical,
+    )
     pending = charges.filter(category__in=PENDING_CATEGORIES).order_by()
     patterns = set()
     count = 0
@@ -2204,12 +2445,15 @@ def build_categories_progress(*, household, owner_param):
     return _category_progress(charges.count(), count, total, len(patterns))
 
 
-def build_categories_hub(*, household, month, owner_param='all', tab='pending'):
-    """A triagem inclui compras e estornos de todos os meses do Lar ou titular.
-    O mês limita só a visão geral. Regras e sugestões usam o histórico do Lar.
+def build_categories_hub(
+    *, household, month, owner_param='all', tab='pending', include_historical=False
+):
+    """A triagem respeita o ciclo anual ativo do Lar (salvo include_historical=True).
+    O mês limita só a visão geral. Regras e sugestões usam todo o histórico do Lar.
     """
     target = normalize_month(month)
     owner = owner_param if owner_param in ('self', 'spouse') else 'all'
+    start = get_planning_start_month(household)
     rules = list(CardCategoryRule.objects.filter(household=household))
     descriptions = Counter()
     usage = Counter()
@@ -2220,7 +2464,9 @@ def build_categories_hub(*, household, month, owner_param='all', tab='pending'):
     pending_total = ZERO
 
     charges = (
-        category_charges_for_owner(household=household, owner_param='all')
+        category_charges_for_owner(
+            household=household, owner_param='all', include_historical=True
+        )
         .select_related('item__financial_owner')
         .only(
             'description',
@@ -2243,11 +2489,13 @@ def build_categories_hub(*, household, month, owner_param='all', tab='pending'):
         holder = ch.item.financial_owner
         if owner != 'all' and holder.type != owner:
             continue
-        total_count += 1
         if ch.bill_month == target and ch.amount > ZERO:
             name = ch.category or 'Outros'
             totals[name] += ch.amount
             counts[name] += 1
+        if not include_historical and start is not None and ch.bill_month < start:
+            continue
+        total_count += 1
         if ch.category not in PENDING_CATEGORIES:
             continue
 
@@ -2296,10 +2544,13 @@ def build_categories_hub(*, household, month, owner_param='all', tab='pending'):
 
     category_cards, month_total = _category_cards(totals, counts)
     return {
+        **_cycle_context(household, target),
+        **build_month_nav(household, target, count=8),
+        'include_historical': include_historical,
+        'has_historical_cutoff': start is not None,
         'month': target,
         'month_key': f'{target:%Y-%m}',
         'month_label': format_month_label(target),
-        'month_pills': _card_month_pills(target),
         'owner_filter': owner,
         'active_hub_tab': tab if tab in ('pending', 'overview', 'rules') else 'pending',
         'pending_groups': pending_groups,

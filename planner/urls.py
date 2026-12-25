@@ -71,6 +71,11 @@ urlpatterns = [
     ),
     path('conexoes/', views.PlannerConnectionsView.as_view(), name='connections'),
     path(
+        'conexoes/ciclo/',
+        views.PlannerCycleSettingsView.as_view(),
+        name='cycle_settings',
+    ),
+    path(
         'conexoes/sincronizar-cartoes/',
         views.PlannerSyncCardsView.as_view(),
         name='sync_cards',

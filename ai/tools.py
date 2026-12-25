@@ -241,6 +241,10 @@ TOOL_DECLARATIONS: list[dict] = [
                     'description': "Filtro de titular: 'all', 'self' ou 'spouse'.",
                     'enum': ['all', 'self', 'spouse'],
                 },
+                'include_historical': {
+                    'type': 'BOOLEAN',
+                    'description': 'Se true, inclui compras anteriores ao início do ciclo anual (histórico). Padrão false.',
+                },
             },
         },
     },
@@ -747,6 +751,19 @@ class ToolExecutor:
             'month': month_key,
             'month_label': snapshot['month_label'],
             'owner': owner_param,
+            'is_historical': snapshot['is_historical'],
+            'planning_start_month': snapshot['planning_start_key'] or None,
+            'ytd_balance': (
+                f"{snapshot['ytd_balance']:.2f}"
+                if snapshot['ytd_balance'] is not None
+                else None
+            ),
+            'ytd_balance_fmt': (
+                format_brl_number(snapshot['ytd_balance'])
+                if snapshot['ytd_balance'] is not None
+                else None
+            ),
+            'ytd_span_label': snapshot['ytd_span_label'],
             'income_total': f"{snapshot['income_total']:.2f}",
             'income_total_fmt': format_brl_number(snapshot['income_total']),
             'expenses_total': f"{snapshot['expenses_total']:.2f}",
@@ -1483,6 +1500,7 @@ class ToolExecutor:
         self,
         month: str | None = None,
         owner: str | None = 'all',
+        include_historical: bool = False,
     ) -> dict:
         target_month = parse_month_param(month, fallback=self.default_month)
         month_key = f'{target_month:%Y-%m}'
@@ -1494,6 +1512,7 @@ class ToolExecutor:
             household=self.household,
             month=target_month,
             owner_param=clean_owner,
+            include_historical=_coerce_bool(include_historical, default=False),
         )
         pending_groups = [
             {

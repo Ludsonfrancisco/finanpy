@@ -43,6 +43,7 @@ from planner.models import (
     CardStatementCharge,
     MonthlyEntry,
     MonthlyPlanItem,
+    add_months,
     first_bill_month_for_purchase,
     normalize_month,
 )
@@ -57,6 +58,9 @@ from planner.services import (
     category_charges_for_owner,
     format_month_label,
     format_month_short,
+    get_default_active_month,
+    get_planning_start_month,
+    is_historical_month,
     parse_month_param,
     quantize_money,
 )
@@ -96,7 +100,10 @@ class PlannerBaseMixin(LoginRequiredMixin, HouseholdContextMixin):
     active_tab = 'month'
 
     def get_current_month(self):
-        return parse_month_param(self.request.GET.get('mes'))
+        return parse_month_param(
+            self.request.GET.get('mes'),
+            fallback=get_default_active_month(self.household),
+        )
 
     def get_owner_param(self):
         raw = (self.request.GET.get('owner') or 'all').strip().lower()
@@ -105,6 +112,7 @@ class PlannerBaseMixin(LoginRequiredMixin, HouseholdContextMixin):
     def get_shared_context(self):
         household = self.household
         current_month = self.get_current_month()
+        cycle_start = get_planning_start_month(household)
         owners = list(
             FinancialOwner.objects.filter(household=household, is_active=True).order_by('id')
         )
@@ -121,9 +129,22 @@ class PlannerBaseMixin(LoginRequiredMixin, HouseholdContextMixin):
         latest_sync = max(synced_dates) if synced_dates else None
         return {
             'active_tab': self.active_tab,
-            'pending_categories_count': CardStatementCharge.objects.filter(
-                household=household, category__in=PENDING_CATEGORIES
-            ).count(),
+            'pending_categories_count': category_charges_for_owner(
+                household=household,
+                owner_param='all',
+                include_historical=False,
+            )
+            .filter(category__in=PENDING_CATEGORIES)
+            .count(),
+            'planning_start_month': cycle_start,
+            'planning_start_key': f'{cycle_start:%Y-%m}' if cycle_start else '',
+            'planning_start_label': (
+                format_month_label(cycle_start) if cycle_start else ''
+            ),
+            'is_historical_view': is_historical_month(household, current_month),
+            'history_prev_month_key': (
+                f'{add_months(cycle_start, -1):%Y-%m}' if cycle_start else ''
+            ),
             'owners': owners,
             'item_form': MonthlyPlanItemForm(
                 household=household,
@@ -175,12 +196,14 @@ class PlannerMonthView(PlannerBaseMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context.update(self.get_shared_context())
+        owner_param = self.get_owner_param()
         snapshot = build_month_snapshot(
             household=self.household,
             month=self.get_current_month(),
-            owner_param=self.get_owner_param(),
+            owner_param=owner_param,
         )
         context.update(snapshot)
+        context['month_nav_query'] = '&' + urlencode({'owner': owner_param})
         return context
 
 
@@ -194,15 +217,19 @@ class PlannerProjectionView(PlannerBaseMixin, TemplateView):
         current_month = self.get_current_month()
         raw_span = self.request.GET.get('meses', '8')
         months_count = 12 if raw_span == '12' else (6 if raw_span == '6' else 8)
+        owner_param = self.get_owner_param()
         start_month = current_month
         matrix = build_projection_matrix(
             household=self.household,
             start_month=start_month,
             months_count=months_count,
-            owner_param=self.get_owner_param(),
+            owner_param=owner_param,
             current_month=current_month,
         )
         context.update(matrix)
+        context['month_nav_query'] = '&' + urlencode(
+            {'meses': months_count, 'owner': owner_param}
+        )
         return context
 
 
@@ -213,12 +240,14 @@ class PlannerCardsView(PlannerBaseMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context.update(self.get_shared_context())
+        owner_param = self.get_owner_param()
         cards_ctx = build_cards_and_debts(
             household=self.household,
             month=self.get_current_month(),
-            owner_param=self.get_owner_param(),
+            owner_param=owner_param,
         )
         context.update(cards_ctx)
+        context['month_nav_query'] = '&' + urlencode({'owner': owner_param})
         return context
 
 
@@ -232,14 +261,21 @@ class PlannerCategoriesHubView(PlannerBaseMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context.update(self.get_shared_context())
-        context.update(
-            build_categories_hub(
-                household=self.household,
-                month=self.get_current_month(),
-                owner_param=self.get_owner_param(),
-                tab=self.request.GET.get('aba', 'pending'),
-            )
+        hub = build_categories_hub(
+            household=self.household,
+            month=self.get_current_month(),
+            owner_param=self.get_owner_param(),
+            tab=self.request.GET.get('aba', 'pending'),
+            include_historical=self.request.GET.get('historico') == '1',
         )
+        context.update(hub)
+        nav_params = {
+            'owner': hub['owner_filter'],
+            'aba': hub['active_hub_tab'],
+        }
+        if hub['include_historical']:
+            nav_params['historico'] = '1'
+        context['month_nav_query'] = '&' + urlencode(nav_params)
         return context
 
 
@@ -264,6 +300,15 @@ class PlannerCardExpensesView(PlannerBaseMixin, TemplateView):
             owner_param=self.get_owner_param(),
         )
         context.update(detail)
+        nav_params = {
+            'owner': detail['owner_filter'],
+            'tipo': detail['kind'],
+        }
+        if detail['selected_card_id']:
+            nav_params['cartao'] = detail['selected_card_id']
+        if detail['query']:
+            nav_params['q'] = detail['query']
+        context['month_nav_query'] = '&' + urlencode(nav_params)
         return context
 
 
@@ -758,6 +803,41 @@ class PlannerConnectionsView(PlannerBaseMixin, TemplateView):
             }
         )
         return context
+
+
+class PlannerCycleSettingsView(PlannerBaseMixin, View):
+    """Update the household's annual cycle start month (preserving older months as history)."""
+
+    def post(self, request):
+        raw = (request.POST.get('planning_start_month') or '').strip()
+        if not raw:
+            self.household.planning_start_month = None
+            self.household.save(update_fields=['planning_start_month', 'updated_at'])
+            messages.success(
+                request,
+                'Corte de ciclo anual removido. Todos os meses ficam ativos.',
+            )
+            return redirect(reverse('planner:connections'))
+
+        if not re.match(r'^\d{4}-\d{2}$', raw):
+            messages.error(request, 'Informe um mês válido no formato AAAA-MM.')
+            return redirect(reverse('planner:connections'))
+
+        year_s, month_s = raw.split('-')
+        try:
+            start_date = normalize_month(date_cls(int(year_s), int(month_s), 1))
+        except ValueError:
+            messages.error(request, 'Informe um mês válido no formato AAAA-MM.')
+            return redirect(reverse('planner:connections'))
+
+        self.household.planning_start_month = start_date
+        self.household.save(update_fields=['planning_start_month', 'updated_at'])
+        messages.success(
+            request,
+            f'Ciclo anual configurado para iniciar em {format_month_label(start_date)}. '
+            'Meses anteriores permanecem preservados como histórico.',
+        )
+        return redirect(reverse('planner:connections'))
 
 
 class PlannerSyncCardsView(PlannerBaseMixin, View):

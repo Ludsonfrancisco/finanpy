@@ -21,7 +21,7 @@ from ai.tools import TOOL_DECLARATIONS, ToolExecutor, normalize_text
 from households.models import FinancialOwner
 from planner.categorization import CANONICAL_CATEGORIES
 from planner.models import MonthlyPlanItem
-from planner.services import parse_month_param
+from planner.services import get_default_active_month, parse_month_param
 
 logger = logging.getLogger(__name__)
 
@@ -448,7 +448,9 @@ def run_assistant_turn(
     """Execute one assistant turn with Gemini Function Calling and local SQLite fallback."""
     clean_message = (message or '').strip()
     now_sp = timezone.now().astimezone(SAO_PAULO_TZ).date()
-    focused_month = parse_month_param(month_key, fallback=now_sp)
+    focused_month = parse_month_param(
+        month_key, fallback=get_default_active_month(household, today=now_sp)
+    )
     focused_month_key = f'{focused_month:%Y-%m}'
 
     api_key = os.environ.get('GEMINI_API_KEY', '').strip()
