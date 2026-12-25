@@ -199,7 +199,41 @@ enum KeychainStore {
     private static let service = "online.palmbook.larfinancebar"
     private static let account = "api_token"
 
-    static func readToken() -> String {
+    private static var tokenFileURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/LarFinanceBar/token")
+    }
+
+    private static func readFromFile() -> String {
+        guard let data = try? Data(contentsOf: tokenFileURL),
+              let token = String(data: data, encoding: .utf8) else {
+            return ""
+        }
+        return token.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    @discardableResult
+    private static func saveToFile(_ token: String) -> Bool {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else { return false }
+        let fm = FileManager.default
+        let dir = tokenFileURL.deletingLastPathComponent()
+        do {
+            try fm.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+            try data.write(to: tokenFileURL, options: .atomic)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tokenFileURL.path)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func readFromLegacyKeychain() -> String {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -217,22 +251,28 @@ enum KeychainStore {
         return token.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    static func readToken() -> String {
+        let stored = readFromFile()
+        if !stored.isEmpty {
+            return stored
+        }
+        let legacy = readFromLegacyKeychain()
+        if !legacy.isEmpty {
+            _ = saveToFile(legacy)
+            return legacy
+        }
+        return ""
+    }
+
     @discardableResult
     static func saveToken(_ token: String) -> Bool {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        deleteToken()
-        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else { return false }
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
-        ]
-        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+        guard !trimmed.isEmpty else { return false }
+        return saveToFile(trimmed)
     }
 
     static func deleteToken() {
+        try? FileManager.default.removeItem(at: tokenFileURL)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -497,7 +537,9 @@ final class AppState: ObservableObject {
     @Published var showBankBalance: Bool {
         didSet { defaults.set(showBankBalance, forKey: "v2_showBankBalance") }
     }
-    @Published var showBankBalanceDetails: Bool = false
+    @Published var showBankBalanceDetails: Bool = false {
+        didSet { onLayoutNeedsUpdate?() }
+    }
     @Published var hoveredKey: String? = nil
     @Published var launchAtLogin: Bool {
         didSet { LaunchAgentManager.setEnabled(launchAtLogin) }
@@ -506,7 +548,9 @@ final class AppState: ObservableObject {
     @Published var selectedMonth: String = MonthHelper.currentKey()
     @Published var activeDefaultMonth: String = MonthHelper.currentKey()
     @Published var ownerFilter: OwnerFilter = .all
-    @Published var showSettings: Bool = false
+    @Published var showSettings: Bool = false {
+        didSet { onLayoutNeedsUpdate?() }
+    }
     @Published var hasToken: Bool = false
     @Published var tokenDraft: String = ""
 
@@ -524,8 +568,10 @@ final class AppState: ObservableObject {
 
     var onStatusBarNeedsUpdate: (() -> Void)?
     var onAppearanceNeedsUpdate: (() -> Void)?
+    var onLayoutNeedsUpdate: (() -> Void)?
     private var refreshTimer: Timer?
     private var hasUserSelectedMonth: Bool = false
+    private var cachedToken: String = ""
     let isPreviewMode: Bool
 
     init(previewMode: Bool = false) {
@@ -600,7 +646,8 @@ final class AppState: ObservableObject {
                 cardsCount: 6
             )
         } else {
-            self.hasToken = !KeychainStore.readToken().isEmpty
+            self.cachedToken = KeychainStore.readToken()
+            self.hasToken = !self.cachedToken.isEmpty
             startAutoRefresh()
         }
     }
@@ -673,7 +720,7 @@ final class AppState: ObservableObject {
 
     func refreshIfStale() async {
         guard hasToken, !isPreviewMode else { return }
-        if let lastUpdated, Date().timeIntervalSince(lastUpdated) < 30 {
+        if let lastUpdated, Date().timeIntervalSince(lastUpdated) < 5 {
             return
         }
         await refresh()
@@ -698,13 +745,14 @@ final class AppState: ObservableObject {
 
     func saveCredentialsAndConnect() async {
         let candidate = tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let activeToken = candidate.isEmpty ? KeychainStore.readToken() : candidate
+        let activeToken = candidate.isEmpty ? cachedToken : candidate
         guard !activeToken.isEmpty else {
             errorMessage = "Cole o LAR_FINANCE_API_TOKEN."
             return
         }
         if !candidate.isEmpty {
-            _ = KeychainStore.saveToken(candidate)
+            _ = KeychainStore.saveToken(activeToken)
+            cachedToken = activeToken
             tokenDraft = ""
         }
         hasToken = true
@@ -717,9 +765,11 @@ final class AppState: ObservableObject {
 
     func disconnectToken() {
         KeychainStore.deleteToken()
+        cachedToken = ""
         hasToken = false
         summary = nil
         cards = nil
+        bankBalances = nil
         askReply = nil
         errorMessage = nil
         showSettings = false
@@ -730,7 +780,7 @@ final class AppState: ObservableObject {
         guard let url = URL(string: "\(cleanBaseURL)\(path)") else {
             throw URLError(.badURL)
         }
-        let token = KeychainStore.readToken()
+        let token = cachedToken
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = 15
@@ -750,6 +800,7 @@ final class AppState: ObservableObject {
         defer {
             isLoading = false
             onStatusBarNeedsUpdate?()
+            onLayoutNeedsUpdate?()
         }
 
         let owner = ownerFilter.rawValue
@@ -1113,11 +1164,17 @@ struct DashboardView: View {
                 .padding(.top, 2)
                 .padding(.bottom, 16)
 
-            if state.showBankBalance, let bal = state.bankBalances, bal.hasSyncedBalance {
+            if state.showBankBalance,
+               (state.bankBalances != nil || state.summary?.bankBalanceTotal != nil || (state.summary?.bankAccountsCount ?? 0) > 0) {
                 Divider().overlay(Palette.hairline).padding(.horizontal, 16)
-                BankBalanceStripView(state: state, balances: bal)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 8)
+                BankBalanceStripView(
+                    state: state,
+                    balances: state.bankBalances,
+                    fallbackTotal: state.summary?.bankBalanceTotal,
+                    fallbackCount: state.summary?.bankAccountsCount
+                )
+                .padding(.horizontal, 8)
+                .padding(.vertical, 8)
             }
 
             if state.showSecondaryCards {
@@ -1332,72 +1389,125 @@ struct EditorialHeroView: View {
 
 struct BankBalanceStripView: View {
     @ObservedObject var state: AppState
-    let balances: BankBalancesResponse
+    let balances: BankBalancesResponse?
+    let fallbackTotal: String?
+    let fallbackCount: Int?
 
-    private var totalValue: Decimal { Money.parse(balances.totalBalance) }
+    private var hasSynced: Bool {
+        if balances?.hasSyncedBalance == true { return true }
+        return fallbackTotal != nil
+    }
+
+    private var canExpand: Bool {
+        guard let balances else { return false }
+        return balances.hasSyncedBalance && !balances.accounts.isEmpty
+    }
+
+    private var hasMultipleOwners: Bool {
+        guard let balances else { return false }
+        return Set(balances.accounts.map(\.ownerKey)).count > 1
+    }
+
+    private var displayCount: Int {
+        balances?.accountsCount ?? fallbackCount ?? 0
+    }
+
+    private var totalValue: Decimal {
+        if let balances, balances.hasSyncedBalance {
+            return Money.parse(balances.totalBalance)
+        }
+        return Money.parse(fallbackTotal)
+    }
+
     private var hovered: Bool { state.hoveredKey == "bank-balance-toggle" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button {
-                state.showBankBalanceDetails.toggle()
-            } label: {
+            if hasSynced {
+                Button {
+                    guard canExpand else { return }
+                    state.showBankBalanceDetails.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        if canExpand {
+                            Image(systemName: state.showBankBalanceDetails ? "chevron.down" : "chevron.right")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundColor(.secondary)
+                                .frame(width: 10)
+                        }
+                        Text("Em conta")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(.secondary)
+                        if displayCount > 0 {
+                            Text("· \(displayCount)")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(.secondary.opacity(0.75))
+                                .monospacedDigit()
+                        }
+                        Spacer()
+                        Text(state.displayMoney(totalValue))
+                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundColor(totalValue < .zero ? Palette.terracotta : Palette.emerald)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7)
+                            .fill((canExpand && hovered) ? Palette.wash : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { isIn in
+                    if isIn { state.hoveredKey = "bank-balance-toggle" }
+                    else if state.hoveredKey == "bank-balance-toggle" { state.hoveredKey = nil }
+                }
+
+                if state.showBankBalanceDetails, let balances {
+                    VStack(spacing: 2) {
+                        ForEach(balances.accounts) { acc in
+                            let accVal = Money.parse(acc.balance)
+                            let typePart = acc.subtypeLabel == "Poupança" ? "Poupança" : "Corrente"
+                            let subtitle = hasMultipleOwners ? "\(typePart) · \(acc.ownerLabel)" : typePart
+                            HStack(spacing: 6) {
+                                Text(acc.bankName)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.primary.opacity(0.88))
+                                    .lineLimit(1)
+                                Text("· \(subtitle)")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Text(acc.balance != nil ? state.displayMoney(accVal) : "—")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .monospacedDigit()
+                                    .foregroundColor(accVal < .zero ? Palette.terracotta : .primary.opacity(0.88))
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 2.5)
+                        }
+                    }
+                    .padding(.bottom, 3)
+                }
+            } else {
                 HStack(spacing: 6) {
-                    Image(systemName: state.showBankBalanceDetails ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundColor(.secondary)
-                        .frame(width: 10)
                     Text("Em conta")
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundColor(.secondary)
-                    Text("· \(balances.accountsCount)")
-                        .font(.system(size: 10.5))
-                        .foregroundColor(.secondary.opacity(0.75))
-                        .monospacedDigit()
                     Spacer()
-                    Text(state.displayMoney(totalValue))
-                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundColor(totalValue < .zero ? Palette.terracotta : Palette.emerald)
+                    Button {
+                        state.openPortal(subpath: "/plano/")
+                    } label: {
+                        Text("Sincronizar ↗")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(Palette.bronze)
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 7)
-                        .fill(hovered ? Palette.wash : Color.clear)
-                )
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { isIn in
-                if isIn { state.hoveredKey = "bank-balance-toggle" }
-                else if state.hoveredKey == "bank-balance-toggle" { state.hoveredKey = nil }
-            }
-
-            if state.showBankBalanceDetails {
-                VStack(spacing: 2) {
-                    ForEach(balances.accounts) { acc in
-                        let accVal = Money.parse(acc.balance)
-                        HStack(spacing: 6) {
-                            Text(acc.bankName)
-                                .font(.system(size: 11))
-                                .foregroundColor(.primary.opacity(0.88))
-                                .lineLimit(1)
-                            Text("· \(acc.subtypeLabel == "Poupança" ? "Poupança" : "Corrente")")
-                                .font(.system(size: 10))
-                                .foregroundColor(.secondary)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(acc.balance != nil ? state.displayMoney(accVal) : "—")
-                                .font(.system(size: 11, weight: .medium))
-                                .monospacedDigit()
-                                .foregroundColor(accVal < .zero ? Palette.terracotta : .primary.opacity(0.88))
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 2.5)
-                    }
-                }
-                .padding(.bottom, 3)
             }
         }
     }
@@ -1782,7 +1892,7 @@ struct OnboardingView: View {
                 .font(.system(size: 14.5, weight: .semibold))
                 .foregroundColor(.primary)
 
-            Text("Cole seu LAR_FINANCE_API_TOKEN. Ele fica salvo no Chaveiro do Mac.")
+            Text("Cole seu LAR_FINANCE_API_TOKEN. Ele fica salvo localmente apenas para o seu usuário no Mac.")
                 .font(.system(size: 11.5))
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1884,6 +1994,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         state.onAppearanceNeedsUpdate = { [weak self] in
             self?.updateAppearance()
+        }
+        state.onLayoutNeedsUpdate = { [weak self] in
+            guard let self else { return }
+            DispatchQueue.main.async {
+                guard self.popover.isShown else { return }
+                self.popover.contentSize = self.hostingController.sizeThatFits(
+                    in: NSSize(width: 308, height: 900)
+                )
+            }
         }
 
         popover = NSPopover()
