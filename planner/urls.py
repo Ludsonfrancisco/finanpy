@@ -86,6 +86,11 @@ urlpatterns = [
         name='sync_status',
     ),
     path(
+        'saldos/atualizar/',
+        views.PlannerSyncBankBalancesView.as_view(),
+        name='sync_bank_balances',
+    ),
+    path(
         'conexoes/vincular-itens/',
         views.PlannerConnectPluggyItemsView.as_view(),
         name='connect_pluggy_items',

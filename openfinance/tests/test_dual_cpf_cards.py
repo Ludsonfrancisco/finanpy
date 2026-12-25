@@ -335,6 +335,7 @@ class DualCpfCardSyncTest(TestCase):
                 'item_id': 'synthetic-item-self',
                 'owner_profile': 'self',
                 'cards_synced': 1,
+                'bank_accounts_synced': 1,
                 'entries_updated': 1,
             },
         )
@@ -344,6 +345,7 @@ class DualCpfCardSyncTest(TestCase):
                 'item_id': 'synthetic-item-spouse',
                 'owner_profile': 'spouse',
                 'cards_synced': 1,
+                'bank_accounts_synced': 0,
                 'entries_updated': 1,
             },
         )
@@ -1972,3 +1974,76 @@ class PluggyCardMonthlyScheduleAndRecoveryTests(TestCase):
         other_inter.refresh_from_db()
         self.assertIsNone(self_inter.pluggy_account_link_id)
         self.assertIsNone(other_inter.pluggy_account_link_id)
+
+    def test_sync_persists_signed_bank_balances_without_touching_cards(self):
+        from openfinance.card_sync import sync_household_bank_balances
+
+        client = FakeCardClient(
+            item={'id': 'self-bal-item', 'connector': {'id': 200, 'name': 'Inter'}, 'status': 'UPDATED'},
+            accounts=[
+                {
+                    'id': 'bank-chk-pos',
+                    'type': 'BANK',
+                    'subtype': 'CHECKING_ACCOUNT',
+                    'name': 'BANCO INTER',
+                    'balance': 1234.56,
+                },
+                {
+                    'id': 'bank-sav-zero',
+                    'type': 'BANK',
+                    'subtype': 'SAVINGS_ACCOUNT',
+                    'name': 'BANCO INTER',
+                    'balance': 0,
+                },
+                {
+                    'id': 'bank-chk-neg',
+                    'type': 'BANK',
+                    'subtype': 'CHECKING_ACCOUNT',
+                    'name': 'Itaú',
+                    'balance': -42.15,
+                },
+                card_account('card-ignore', name='GOLD', balance=999.99),
+            ],
+            bills_by_account={'card-ignore': []},
+            transactions_by_account={'card-ignore': []},
+        )
+        res = sync_item_cards_to_planner(
+            household=self.household,
+            user=self.user,
+            client=client,
+            item_id='self-bal-item',
+            owner_profile=PluggyItem.PROFILE_SELF,
+            reference_month=datetime.date(2026, 12, 25),
+        )
+        self.assertEqual(res['bank_accounts_synced'], 3)
+        pos_link = PluggyAccountLink.objects.get(
+            household=self.household, pluggy_account_id='bank-chk-pos'
+        )
+        zero_link = PluggyAccountLink.objects.get(
+            household=self.household, pluggy_account_id='bank-sav-zero'
+        )
+        neg_link = PluggyAccountLink.objects.get(
+            household=self.household, pluggy_account_id='bank-chk-neg'
+        )
+        card_link = PluggyAccountLink.objects.get(
+            household=self.household, pluggy_account_id='card-ignore'
+        )
+        self.assertEqual(pos_link.synced_balance, Decimal('1234.56'))
+        self.assertIsNotNone(pos_link.balance_updated_at)
+        self.assertEqual(zero_link.synced_balance, Decimal('0.00'))
+        self.assertEqual(neg_link.synced_balance, Decimal('-42.15'))
+        self.assertIsNone(card_link.synced_balance)
+
+        # Fast balance-only sync updates bank balances without calling /bills or /transactions
+        client._accounts[0]['balance'] = 1500.25
+        client.credit_card_bills = mock.Mock(side_effect=AssertionError('must not fetch bills'))
+        client.transactions = mock.Mock(side_effect=AssertionError('must not fetch transactions'))
+        fast_res = sync_household_bank_balances(
+            household=self.household,
+            user=self.user,
+            client_factory=lambda _p: client,
+        )
+        self.assertEqual(fast_res['bank_accounts_synced'], 3)
+        self.assertEqual(fast_res['errors'], [])
+        pos_link.refresh_from_db()
+        self.assertEqual(pos_link.synced_balance, Decimal('1500.25'))

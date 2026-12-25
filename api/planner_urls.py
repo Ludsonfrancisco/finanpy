@@ -2,6 +2,7 @@ from django.urls import path
 
 from api.planner_views import (
     PlannerAskApiView,
+    PlannerBalancesApiView,
     PlannerCardsApiView,
     PlannerEntryAmountApiView,
     PlannerEntryPaidApiView,
@@ -13,6 +14,7 @@ from api.planner_views import (
 
 urlpatterns = [
     path('summary/', PlannerSummaryApiView.as_view(), name='planner-summary'),
+    path('balances/', PlannerBalancesApiView.as_view(), name='planner-balances'),
     path('items/', PlannerItemsApiView.as_view(), name='planner-items'),
     path(
         'items/<int:item_id>/',

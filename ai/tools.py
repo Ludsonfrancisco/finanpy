@@ -40,6 +40,7 @@ from planner.models import (
 )
 from planner.services import (
     ZERO,
+    build_bank_balances_summary,
     build_card_expenses_detail,
     build_cards_and_debts,
     build_categories_hub,
@@ -55,6 +56,24 @@ from planner.templatetags.planner_tags import format_brl_number
 MAX_SEARCH_RESULTS = 25
 
 TOOL_DECLARATIONS: list[dict] = [
+    {
+        'name': 'get_bank_balances',
+        'description': (
+            'Retorna os saldos reais em dinheiro nas contas correntes e poupanças '
+            'conectadas via Open Finance (total geral, por titular e por banco). '
+            'Use quando o usuário perguntar quanto tem em conta, no banco ou em dinheiro.'
+        ),
+        'parameters': {
+            'type': 'OBJECT',
+            'properties': {
+                'owner': {
+                    'type': 'STRING',
+                    'description': "Filtro de titular: 'all', 'self' ou 'spouse'.",
+                    'enum': ['all', 'self', 'spouse'],
+                },
+            },
+        },
+    },
     {
         'name': 'get_month_summary',
         'description': (
@@ -668,6 +687,7 @@ class ToolExecutor:
         self.tools_used: list[str] = []
         self._source_keys: set[tuple[str, str, str]] = set()
         self._handlers = {
+            'get_bank_balances': self.get_bank_balances,
             'get_month_summary': self.get_month_summary,
             'search_plan_items': self.search_plan_items,
             'get_plan_item_detail': self.get_plan_item_detail,
@@ -1961,6 +1981,48 @@ class ToolExecutor:
         )
         self._add_source('month', 'Mês atual', '/plano/')
         return {'archived': True, 'item_id': item.pk, 'name': item.name}
+
+    def get_bank_balances(self, owner: str = 'all') -> dict:
+        clean_owner = (owner or 'all').strip().lower()
+        if clean_owner not in {'all', 'self', 'spouse'}:
+            clean_owner = 'all'
+        summary = build_bank_balances_summary(
+            household=self.household,
+            owner_param=clean_owner,
+        )
+        self._add_source('balances', 'Saldos em conta', '/plano/')
+        return {
+            'total_balance': f"{summary['total_balance']:.2f}",
+            'total_balance_fmt': format_brl_number(summary['total_balance']),
+            'has_synced_balance': summary['has_synced_balance'],
+            'accounts_count': summary['accounts_count'],
+            'synced_count': summary['synced_count'],
+            'last_updated_label': summary['last_updated_label'],
+            'by_owner': [
+                {
+                    'owner_key': b['owner_key'],
+                    'owner_label': b['owner_label'],
+                    'total_balance': f"{b['total_balance']:.2f}",
+                    'total_balance_fmt': format_brl_number(b['total_balance']),
+                    'accounts_count': b['accounts_count'],
+                    'has_synced_balance': b['has_synced_balance'],
+                }
+                for b in summary['by_owner']
+            ],
+            'accounts': [
+                {
+                    'bank_name': a['bank_name'],
+                    'subtype_label': a['subtype_label'],
+                    'owner_label': a['owner_label'],
+                    'balance': f"{a['balance']:.2f}" if a['balance'] is not None else None,
+                    'balance_fmt': (
+                        format_brl_number(a['balance']) if a['balance'] is not None else None
+                    ),
+                    'updated_label': a['updated_label'],
+                }
+                for a in summary['accounts']
+            ],
+        }
 
     def get_openfinance_status(self) -> dict:
         items = list(

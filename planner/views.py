@@ -21,7 +21,11 @@ from django.views.generic import TemplateView
 
 from households.mixins import HouseholdContextMixin
 from households.models import FinancialOwner
-from openfinance.card_sync import sync_household_cards, sync_item_cards_to_planner
+from openfinance.card_sync import (
+    sync_household_bank_balances,
+    sync_household_cards,
+    sync_item_cards_to_planner,
+)
 from openfinance.client import PluggyClient, PluggyCredentials, PluggyError
 from openfinance.models import PluggyAccountLink, PluggyItem
 from planner.card_recurring import (
@@ -49,6 +53,7 @@ from planner.models import (
 )
 from planner.services import (
     PENDING_CATEGORIES,
+    build_bank_balances_summary,
     build_card_expenses_detail,
     build_cards_and_debts,
     build_categories_hub,
@@ -152,6 +157,7 @@ class PlannerBaseMixin(LoginRequiredMixin, HouseholdContextMixin):
             ),
             'pluggy_items_count': len(pluggy_items),
             'pluggy_card_links_count': pluggy_card_links,
+            'bank_balances': build_bank_balances_summary(household=household),
             'pluggy_last_synced_at': latest_sync,
             'pluggy_last_synced_iso': latest_sync.isoformat() if latest_sync else '',
             'pluggy_last_synced_label': (
@@ -185,6 +191,84 @@ class PlannerSyncStatusView(PlannerBaseMixin, View):
                     else ''
                 ),
                 'items_count': len(pluggy_items),
+            }
+        )
+
+
+def _format_signed_brl(value) -> str:
+    if value is None:
+        return '—'
+    abs_fmt = format_brl_number(abs(value))
+    return f'-R$ {abs_fmt}' if value < Decimal('0.00') else f'R$ {abs_fmt}'
+
+
+def _serialize_bank_balances(summary: dict) -> dict:
+    return {
+        'total_balance': f"{summary['total_balance']:.2f}",
+        'total_balance_fmt': (
+            _format_signed_brl(summary['total_balance'])
+            if summary['has_synced_balance']
+            else '—'
+        ),
+        'is_negative': summary['is_negative'],
+        'has_synced_balance': summary['has_synced_balance'],
+        'accounts_count': summary['accounts_count'],
+        'synced_count': summary['synced_count'],
+        'has_multiple_owners': summary['has_multiple_owners'],
+        'last_updated_iso': summary['last_updated_iso'],
+        'last_updated_label': summary['last_updated_label'],
+        'by_owner': [
+            {
+                'owner_key': b['owner_key'],
+                'owner_label': b['owner_label'],
+                'abbr': b['abbr'],
+                'total_balance': f"{b['total_balance']:.2f}",
+                'total_balance_fmt': (
+                    _format_signed_brl(b['total_balance'])
+                    if b['has_synced_balance']
+                    else '—'
+                ),
+                'is_negative': b['is_negative'],
+                'has_synced_balance': b['has_synced_balance'],
+                'accounts_count': b['accounts_count'],
+                'synced_count': b['synced_count'],
+            }
+            for b in summary['by_owner']
+        ],
+        'accounts': [
+            {
+                'id': a['id'],
+                'bank_name': a['bank_name'],
+                'abbr': a['abbr'],
+                'subtype_label': a['subtype_label'],
+                'owner_key': a['owner_key'],
+                'owner_label': a['owner_label'],
+                'balance': f"{a['balance']:.2f}" if a['balance'] is not None else None,
+                'balance_fmt': _format_signed_brl(a['balance']),
+                'is_negative': a['is_negative'],
+                'updated_label': a['updated_label'],
+            }
+            for a in summary['accounts']
+        ],
+    }
+
+
+class PlannerSyncBankBalancesView(PlannerBaseMixin, View):
+    """Fast balance-only Open Finance refresh for the Saldos em conta modal."""
+
+    def post(self, request):
+        result = sync_household_bank_balances(
+            household=self.household,
+            user=request.user,
+        )
+        summary = build_bank_balances_summary(household=self.household)
+        return JsonResponse(
+            {
+                'ok': len(result['errors']) == 0,
+                'items_processed': result['items_processed'],
+                'bank_accounts_synced': result['bank_accounts_synced'],
+                'errors': [e['error'] for e in result['errors']],
+                'summary': _serialize_bank_balances(summary),
             }
         )
 

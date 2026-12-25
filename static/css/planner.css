@@ -7450,11 +7450,13 @@ select {
 
 @media (max-width: 1279px) and (min-width: 900px) {
   .p-btn-cmd .p-cmd-label,
-  .p-btn-cmd kbd {
+  .p-btn-cmd kbd,
+  .p-bal-btn .p-bal-label {
     display: none;
   }
 
-  .p-btn-cmd {
+  .p-btn-cmd,
+  .p-bal-btn {
     width: 34px;
     height: 34px;
     padding: 0;
@@ -7563,7 +7565,8 @@ select {
 
   .p-top-actions .p-btn-cmd,
   .p-top-actions .p-btn-primary,
-  .p-top-actions .p-bell-btn {
+  .p-top-actions .p-bell-btn,
+  .p-top-actions .p-bal-btn {
     width: 38px;
     height: 38px;
     min-height: 0;
@@ -7573,10 +7576,19 @@ select {
   }
 
   .p-top-actions .p-btn-cmd,
-  .p-top-actions .p-bell-btn {
+  .p-top-actions .p-bell-btn,
+  .p-top-actions .p-bal-btn {
     background: rgba(250, 249, 246, 0.92);
     border: 1px solid rgba(26, 27, 30, 0.10);
     color: var(--p-ink);
+  }
+
+  .p-top-actions .p-bal-btn svg {
+    stroke: var(--p-sage);
+  }
+
+  .p-bal-label {
+    display: none;
   }
 
   .p-btn-cmd svg {
@@ -9973,6 +9985,7 @@ select {
   .p-top-actions { gap: 6px; }
   .p-brand { gap: 4px; font-size: 13px; }
   .p-top-actions .p-bell-btn,
+  .p-top-actions .p-bal-btn,
   .p-top-actions .p-btn-cmd,
   .p-top-actions .p-btn-primary { width: 34px; height: 34px; }
   .p-mobile-nav { left: 10px; right: 10px; }
@@ -10253,5 +10266,373 @@ select {
   .nx-cycle-field,
   .nx-cycle-form .p-btn-primary {
     width: 100%;
+  }
+}
+
+/* ================================================================
+   Saldos em Conta — Quick Trigger & Read-Only Modal (Zero Purple)
+   ================================================================ */
+.p-bal-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 8px;
+  background: var(--p-titanium-elev);
+  border: 1px solid #3A3D44;
+  color: var(--p-titanium-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.p-bal-btn svg {
+  stroke: var(--p-sage-bright);
+  flex: 0 0 auto;
+}
+
+.p-bal-btn:hover {
+  border-color: var(--p-bronze-bright);
+  color: #FFFFFF;
+}
+
+.p-bal-btn:focus-visible {
+  outline: 2px solid var(--p-bronze-bright);
+  outline-offset: 2px;
+}
+
+.p-bal-modal {
+  max-width: 440px;
+  padding: 20px;
+  gap: 14px;
+}
+
+.p-bal-head {
+  align-items: flex-start;
+  margin-bottom: 0;
+}
+
+.p-bal-sub {
+  font-size: 12px;
+  color: var(--p-ink-muted);
+  margin-top: 2px;
+}
+
+.p-bal-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.p-bal-eye-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--p-border);
+  background: var(--p-alabaster);
+  color: var(--p-ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.p-bal-eye-btn:hover {
+  color: var(--p-ink);
+  border-color: var(--p-stone-rail);
+  background: #FFFFFF;
+}
+
+.p-bal-eye-off {
+  display: none;
+}
+
+.p-bal-modal.is-private .p-bal-eye-on {
+  display: none;
+}
+
+.p-bal-modal.is-private .p-bal-eye-off {
+  display: block;
+}
+
+.p-bal-hero {
+  background: var(--p-titanium);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 16px 18px;
+  color: var(--p-titanium-text);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.p-bal-hero-eyebrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--p-titanium-muted);
+}
+
+.p-bal-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--p-sage-bright);
+  background: rgba(52, 211, 153, 0.14);
+}
+
+.p-bal-total {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  color: var(--p-titanium-text);
+}
+
+.p-bal-total.is-neg {
+  color: var(--p-terracotta);
+}
+
+.p-bal-owners {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.p-bal-owner-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px 4px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--p-titanium-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.p-bal-owner-chip:hover {
+  background: rgba(255, 255, 255, 0.10);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.p-bal-owner-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(224, 170, 80, 0.18);
+  color: var(--p-bronze-bright);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.p-bal-owner-chip strong {
+  color: var(--p-titanium-text);
+  font-weight: 600;
+}
+
+.p-bal-owner-chip strong.is-neg {
+  color: var(--p-terracotta);
+}
+
+.p-bal-seg {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  margin-top: 2px;
+}
+
+.p-bal-seg button {
+  flex: 1 1 0;
+  border: 0;
+  background: transparent;
+  color: var(--p-titanium-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 5px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.p-bal-seg button.is-on {
+  background: rgba(255, 255, 255, 0.14);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+
+.p-bal-error {
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--p-terracotta-soft);
+  color: var(--p-terracotta);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.p-bal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 310px;
+  overflow-y: auto;
+  border-radius: 12px;
+  border: 1px solid var(--p-border);
+  background: var(--p-alabaster);
+  padding: 4px;
+}
+
+.p-bal-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 11px;
+  border-radius: 9px;
+  transition: background 120ms ease;
+}
+
+.p-bal-row[hidden] {
+  display: none;
+}
+
+.p-bal-row:hover {
+  background: rgba(26, 27, 30, 0.035);
+}
+
+.p-bal-badge {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 9px;
+  background: var(--p-titanium);
+  color: var(--p-bronze-bright);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.p-bal-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.p-bal-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--p-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.p-bal-meta {
+  font-size: 11.5px;
+  color: var(--p-ink-muted);
+  margin-top: 1px;
+}
+
+.p-bal-val {
+  flex: 0 0 auto;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--p-ink);
+  white-space: nowrap;
+}
+
+.p-bal-val.is-neg {
+  color: var(--p-terracotta);
+}
+
+.p-bal-val.is-empty {
+  color: var(--p-ink-subtle);
+  font-weight: 500;
+}
+
+.p-bal-empty {
+  padding: 20px 14px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--p-ink-muted);
+  font-size: 12.5px;
+}
+
+.p-bal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.p-bal-note {
+  font-size: 11.5px;
+  color: var(--p-ink-subtle);
+  line-height: 1.3;
+}
+
+.p-bal-foot .p-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  border-radius: 9px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.p-bal-foot .p-btn-primary.is-loading svg {
+  animation: p-bal-spin 0.8s linear infinite;
+}
+
+@keyframes p-bal-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 520px) {
+  .p-bal-modal {
+    padding: 16px;
+    border-radius: 16px;
+  }
+
+  .p-bal-total {
+    font-size: 28px;
+  }
+
+  .p-bal-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .p-bal-note {
+    text-align: center;
+  }
+
+  .p-bal-foot .p-btn-primary {
+    width: 100%;
+    justify-content: center;
+    min-height: 42px;
   }
 }

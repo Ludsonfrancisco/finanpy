@@ -23,6 +23,7 @@ from planner.models import MonthlyEntry, MonthlyPlanItem, normalize_month
 from planner.services import (
     ZERO,
     ResolvedRow,
+    build_bank_balances_summary,
     build_cards_and_debts,
     build_month_snapshot,
     build_projection_matrix,
@@ -220,11 +221,22 @@ class PlannerSummaryApiView(PlannerBaseApiView):
             month=month,
             owner_param=owner_param,
         )
+        balances = build_bank_balances_summary(
+            household=household,
+            owner_param=owner_param,
+        )
         return Response(
             {
                 'month': snapshot['month_key'],
                 'month_label': snapshot['month_label'],
                 'owner': snapshot['owner_filter'],
+                'bank_balance_total': (
+                    _fmt_money(balances['total_balance'])
+                    if balances['has_synced_balance']
+                    else None
+                ),
+                'bank_accounts_count': balances['accounts_count'],
+                'bank_balance_updated_at': balances['last_updated_iso'] or None,
                 'is_historical': snapshot['is_historical'],
                 'planning_start_month': snapshot['planning_start_key'] or None,
                 'ytd_balance': (
@@ -257,6 +269,62 @@ class PlannerSummaryApiView(PlannerBaseApiView):
                 ],
                 'expense_rows': [
                     _serialize_resolved_row(r) for r in snapshot['expense_rows']
+                ],
+            }
+        )
+
+
+class PlannerBalancesApiView(PlannerBaseApiView):
+    """Read-only endpoint returning real cash balances from Open Finance bank links."""
+
+    def get(self, request):
+        household = _resolve_household(request)
+        owner_param = _clean_owner_filter(request.GET.get('owner'))
+        summary = build_bank_balances_summary(
+            household=household,
+            owner_param=owner_param,
+        )
+        return Response(
+            {
+                'total_balance': _fmt_money(summary['total_balance']),
+                'is_negative': summary['is_negative'],
+                'has_synced_balance': summary['has_synced_balance'],
+                'accounts_count': summary['accounts_count'],
+                'synced_count': summary['synced_count'],
+                'has_multiple_owners': summary['has_multiple_owners'],
+                'last_updated_at': summary['last_updated_iso'] or None,
+                'last_updated_label': summary['last_updated_label'],
+                'by_owner': [
+                    {
+                        'owner_key': b['owner_key'],
+                        'owner_label': b['owner_label'],
+                        'total_balance': _fmt_money(b['total_balance']),
+                        'is_negative': b['is_negative'],
+                        'has_synced_balance': b['has_synced_balance'],
+                        'accounts_count': b['accounts_count'],
+                        'synced_count': b['synced_count'],
+                    }
+                    for b in summary['by_owner']
+                ],
+                'accounts': [
+                    {
+                        'id': a['id'],
+                        'bank_name': a['bank_name'],
+                        'abbr': a['abbr'],
+                        'subtype': a['subtype'],
+                        'subtype_label': a['subtype_label'],
+                        'owner_key': a['owner_key'],
+                        'owner_label': a['owner_label'],
+                        'balance': (
+                            _fmt_money(a['balance'])
+                            if a['balance'] is not None
+                            else None
+                        ),
+                        'is_negative': a['is_negative'],
+                        'updated_at': a['updated_iso'] or None,
+                        'updated_label': a['updated_label'],
+                    }
+                    for a in summary['accounts']
                 ],
             }
         )

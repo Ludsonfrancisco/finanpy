@@ -194,9 +194,23 @@ def _write_item_cards_to_planner(
     bank_label = _detect_bank_label(accounts)
 
     cards_synced = 0
+    bank_accounts_synced = 0
     updated_entries = set()
+    balance_now = timezone.now()
 
     for entry in accounts:
+        if entry.get('type') == 'BANK':
+            bank_link = links_by_pluggy_id.get(entry.get('id'))
+            bank_balance = _exact_signed_amount(entry.get('balance'))
+            if bank_link is not None and bank_balance is not None:
+                bank_link.synced_balance = bank_balance
+                bank_link.balance_updated_at = balance_now
+                bank_link.save(
+                    update_fields=['synced_balance', 'balance_updated_at', 'updated_at']
+                )
+                bank_accounts_synced += 1
+            continue
+
         if entry.get('type') != 'CREDIT' or entry.get('subtype') != 'CREDIT_CARD':
             continue
 
@@ -375,6 +389,7 @@ def _write_item_cards_to_planner(
         'item_id': item_id,
         'owner_profile': owner_profile,
         'cards_synced': cards_synced,
+        'bank_accounts_synced': bank_accounts_synced,
         'entries_updated': len(updated_entries),
     }
 
@@ -402,6 +417,7 @@ def sync_household_cards(
     item_results = []
     errors = []
     cards_synced = 0
+    bank_accounts_synced = 0
     entries_updated = 0
 
     for pluggy_item in items_qs:
@@ -450,6 +466,7 @@ def sync_household_cards(
 
         item_results.append(result)
         cards_synced += result['cards_synced']
+        bank_accounts_synced += result.get('bank_accounts_synced', 0)
         entries_updated += result['entries_updated']
 
     return {
@@ -457,8 +474,142 @@ def sync_household_cards(
         'profile': profile,
         'items_processed': len(item_results),
         'cards_synced': cards_synced,
+        'bank_accounts_synced': bank_accounts_synced,
         'entries_updated': entries_updated,
         'items': item_results,
+        'errors': errors,
+    }
+
+
+def _write_item_bank_balances(
+    *,
+    household,
+    user,
+    client,
+    item_id,
+    owner_profile,
+    remote_item,
+    accounts,
+) -> int:
+    links = link_item_accounts(
+        household=household,
+        user=user,
+        client=client,
+        item_id=item_id,
+        owner_profile=owner_profile,
+        remote_item=remote_item,
+        remote_accounts=accounts,
+    )
+    links_by_pluggy_id = {link.pluggy_account_id: link for link in links}
+    now = timezone.now()
+    synced = 0
+    for entry in accounts:
+        if entry.get('type') != 'BANK':
+            continue
+        link = links_by_pluggy_id.get(entry.get('id'))
+        bal = _exact_signed_amount(entry.get('balance'))
+        if link is None or bal is None:
+            continue
+        link.synced_balance = bal
+        link.balance_updated_at = now
+        link.save(update_fields=['synced_balance', 'balance_updated_at', 'updated_at'])
+        synced += 1
+    return synced
+
+
+def sync_household_bank_balances(
+    *,
+    household,
+    user,
+    profile='all',
+    client_factory=None,
+) -> dict:
+    """Fast balance-only sync for linked checking and savings accounts.
+
+    Calls only `/items/<id>` and `/accounts?itemId=<id>` — never pulls bills
+    or transactions.
+    """
+    if profile != 'all' and profile not in VALID_PROFILES:
+        raise ValueError(f'Perfil Pluggy desconhecido: {profile}.')
+
+    items_qs = PluggyItem.objects.filter(household=household).order_by(
+        'owner_profile', 'connector_name', 'item_id'
+    )
+    if profile != 'all':
+        items_qs = items_qs.filter(owner_profile=profile)
+
+    clients = {}
+    profile_errors = {}
+    errors = []
+    items_processed = 0
+    bank_accounts_synced = 0
+
+    for pluggy_item in items_qs:
+        item_profile = pluggy_item.owner_profile
+        if item_profile not in clients and item_profile not in profile_errors:
+            try:
+                if client_factory is not None:
+                    clients[item_profile] = client_factory(item_profile)
+                else:
+                    credentials = PluggyCredentials.from_environment(
+                        profile=item_profile
+                    )
+                    clients[item_profile] = PluggyClient(credentials)
+            except PluggyError as error:
+                profile_errors[item_profile] = str(error)
+
+        if item_profile in profile_errors:
+            errors.append(
+                {
+                    'profile': item_profile,
+                    'item_id': pluggy_item.item_id,
+                    'error': profile_errors[item_profile],
+                }
+            )
+            continue
+
+        client = clients[item_profile]
+        try:
+            remote_item = client.item(item_id=pluggy_item.item_id)
+            accounts = list(client.accounts(item_id=pluggy_item.item_id))
+        except PluggyError as error:
+            errors.append(
+                {
+                    'profile': item_profile,
+                    'item_id': pluggy_item.item_id,
+                    'error': str(error),
+                }
+            )
+            continue
+
+        if connection.vendor == 'sqlite':
+            with _sqlite_household_lock(household.pk), db_transaction.atomic():
+                bank_accounts_synced += _write_item_bank_balances(
+                    household=household,
+                    user=user,
+                    client=client,
+                    item_id=pluggy_item.item_id,
+                    owner_profile=item_profile,
+                    remote_item=remote_item,
+                    accounts=accounts,
+                )
+        else:
+            with db_transaction.atomic():
+                bank_accounts_synced += _write_item_bank_balances(
+                    household=household,
+                    user=user,
+                    client=client,
+                    item_id=pluggy_item.item_id,
+                    owner_profile=item_profile,
+                    remote_item=remote_item,
+                    accounts=accounts,
+                )
+        items_processed += 1
+
+    return {
+        'household_id': household.pk,
+        'items_processed': items_processed,
+        'bank_accounts_synced': bank_accounts_synced,
         'errors': errors,
     }
 
@@ -1151,6 +1302,16 @@ def _sync_card_statement_charges(
         CardStatementCharge.objects.filter(pk__in=stale_projected_ids).delete()
 
     return len(desired)
+
+
+def _exact_signed_amount(value):
+    """Parse monetary amount preserving sign (for checking/savings balances)."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return Decimal(str(value)).quantize(CENT)
+    except (InvalidOperation, ValueError):
+        return None
 
 
 def _exact_non_negative(value):

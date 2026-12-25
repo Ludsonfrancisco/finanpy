@@ -288,6 +288,7 @@ enum LaunchAgentManager {
 
 enum BarMetric: String, CaseIterable, Identifiable {
     case iconOnly
+    case cash
     case surplus
     case remaining
     case cards
@@ -297,6 +298,7 @@ enum BarMetric: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .iconOnly: return "Ícone"
+        case .cash: return "Em conta"
         case .surplus: return "Sobra"
         case .remaining: return "A pagar"
         case .cards: return "Cartões"
@@ -338,6 +340,8 @@ struct SummaryResponse: Decodable {
     let ytdBalance: String?
     let ytdSpanLabel: String?
     let ytdMonthsCount: Int?
+    let bankBalanceTotal: String?
+    let bankAccountsCount: Int?
 
     enum CodingKeys: String, CodingKey {
         case month
@@ -358,6 +362,50 @@ struct SummaryResponse: Decodable {
         case ytdBalance = "ytd_balance"
         case ytdSpanLabel = "ytd_span_label"
         case ytdMonthsCount = "ytd_months_count"
+        case bankBalanceTotal = "bank_balance_total"
+        case bankAccountsCount = "bank_accounts_count"
+    }
+}
+
+struct BankAccountRow: Decodable, Identifiable {
+    let id: Int
+    let bankName: String
+    let abbr: String
+    let subtypeLabel: String
+    let ownerKey: String
+    let ownerLabel: String
+    let balance: String?
+    let isNegative: Bool?
+    let updatedLabel: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, abbr, balance
+        case bankName = "bank_name"
+        case subtypeLabel = "subtype_label"
+        case ownerKey = "owner_key"
+        case ownerLabel = "owner_label"
+        case isNegative = "is_negative"
+        case updatedLabel = "updated_label"
+    }
+}
+
+struct BankBalancesResponse: Decodable {
+    let totalBalance: String
+    let isNegative: Bool
+    let hasSyncedBalance: Bool
+    let accountsCount: Int
+    let syncedCount: Int
+    let lastUpdatedLabel: String?
+    let accounts: [BankAccountRow]
+
+    enum CodingKeys: String, CodingKey {
+        case accounts
+        case totalBalance = "total_balance"
+        case isNegative = "is_negative"
+        case hasSyncedBalance = "has_synced_balance"
+        case accountsCount = "accounts_count"
+        case syncedCount = "synced_count"
+        case lastUpdatedLabel = "last_updated_label"
     }
 }
 
@@ -446,6 +494,10 @@ final class AppState: ObservableObject {
     @Published var showQuickAsk: Bool {
         didSet { defaults.set(showQuickAsk, forKey: "v2_showQuickAsk") }
     }
+    @Published var showBankBalance: Bool {
+        didSet { defaults.set(showBankBalance, forKey: "v2_showBankBalance") }
+    }
+    @Published var showBankBalanceDetails: Bool = false
     @Published var hoveredKey: String? = nil
     @Published var launchAtLogin: Bool {
         didSet { LaunchAgentManager.setEnabled(launchAtLogin) }
@@ -463,6 +515,7 @@ final class AppState: ObservableObject {
     @Published var lastUpdated: Date?
     @Published var summary: SummaryResponse?
     @Published var cards: CardsResponse?
+    @Published var bankBalances: BankBalancesResponse?
 
     @Published var askInput: String = ""
     @Published var askReply: String?
@@ -489,6 +542,7 @@ final class AppState: ObservableObject {
         self.showSecondaryCards = defaults.object(forKey: "v2_showSecondaryCards") as? Bool ?? true
         self.showUpcomingRows = defaults.object(forKey: "v2_showUpcomingRows") as? Bool ?? true
         self.showQuickAsk = defaults.object(forKey: "v2_showQuickAsk") as? Bool ?? false
+        self.showBankBalance = defaults.object(forKey: "v2_showBankBalance") as? Bool ?? true
         self.launchAtLogin = previewMode ? false : LaunchAgentManager.isEnabled
 
         if previewMode {
@@ -521,7 +575,23 @@ final class AppState: ObservableObject {
                 planningStartMonth: "2027-01",
                 ytdBalance: "624.50",
                 ytdSpanLabel: "Jan/27",
-                ytdMonthsCount: 1
+                ytdMonthsCount: 1,
+                bankBalanceTotal: "4280.35",
+                bankAccountsCount: 4
+            )
+            self.bankBalances = BankBalancesResponse(
+                totalBalance: "4280.35",
+                isNegative: false,
+                hasSyncedBalance: true,
+                accountsCount: 4,
+                syncedCount: 4,
+                lastUpdatedLabel: "25/12 às 12h40",
+                accounts: [
+                    BankAccountRow(id: 1, bankName: "Nubank", abbr: "NU", subtypeLabel: "Conta corrente", ownerKey: "self", ownerLabel: "Eu", balance: "1840.20", isNegative: false, updatedLabel: "25/12 às 12h40"),
+                    BankAccountRow(id: 2, bankName: "Inter", abbr: "IN", subtypeLabel: "Poupança", ownerKey: "self", ownerLabel: "Eu", balance: "1500.00", isNegative: false, updatedLabel: "25/12 às 12h40"),
+                    BankAccountRow(id: 3, bankName: "Itaú", abbr: "IT", subtypeLabel: "Conta corrente", ownerKey: "self", ownerLabel: "Eu", balance: "640.15", isNegative: false, updatedLabel: "25/12 às 12h40"),
+                    BankAccountRow(id: 4, bankName: "Mercado Pago", abbr: "MP", subtypeLabel: "Conta corrente", ownerKey: "self", ownerLabel: "Eu", balance: "300.00", isNegative: false, updatedLabel: "25/12 às 12h40"),
+                ]
             )
             self.cards = CardsResponse(
                 month: "2027-01",
@@ -555,6 +625,11 @@ final class AppState: ObservableObject {
         switch barMetric {
         case .iconOnly:
             return ""
+        case .cash:
+            guard let raw = bankBalances?.hasSyncedBalance == true ? bankBalances?.totalBalance : summary.bankBalanceTotal else {
+                return ""
+            }
+            return Money.formatBRL(Money.parse(raw), showSign: false, showCents: false)
         case .surplus:
             return Money.formatBRL(Money.parse(summary.surplus), showSign: true, showCents: false)
         case .remaining:
@@ -707,6 +782,11 @@ final class AppState: ObservableObject {
             let (cardsData, cardsResp) = try await URLSession.shared.data(for: cardsReq)
             if let http = cardsResp as? HTTPURLResponse, http.statusCode == 200 {
                 self.cards = try? decoder.decode(CardsResponse.self, from: cardsData)
+            }
+            if let balReq = try? authorizedRequest(path: "/api/planner/balances/?owner=\(owner)"),
+               let (balData, balResp) = try? await URLSession.shared.data(for: balReq),
+               let http = balResp as? HTTPURLResponse, http.statusCode == 200 {
+                self.bankBalances = try? decoder.decode(BankBalancesResponse.self, from: balData)
             }
             self.lastUpdated = Date()
         } catch {
@@ -1033,6 +1113,13 @@ struct DashboardView: View {
                 .padding(.top, 2)
                 .padding(.bottom, 16)
 
+            if state.showBankBalance, let bal = state.bankBalances, bal.hasSyncedBalance {
+                Divider().overlay(Palette.hairline).padding(.horizontal, 16)
+                BankBalanceStripView(state: state, balances: bal)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 8)
+            }
+
             if state.showSecondaryCards {
                 Divider().overlay(Palette.hairline).padding(.horizontal, 16)
                 SplitMetricsView(state: state)
@@ -1238,6 +1325,79 @@ struct EditorialHeroView: View {
                 .font(.system(size: 10.5))
                 .monospacedDigit()
                 .padding(.top, 2)
+            }
+        }
+    }
+}
+
+struct BankBalanceStripView: View {
+    @ObservedObject var state: AppState
+    let balances: BankBalancesResponse
+
+    private var totalValue: Decimal { Money.parse(balances.totalBalance) }
+    private var hovered: Bool { state.hoveredKey == "bank-balance-toggle" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                state.showBankBalanceDetails.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: state.showBankBalanceDetails ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(.secondary)
+                        .frame(width: 10)
+                    Text("Em conta")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(.secondary)
+                    Text("· \(balances.accountsCount)")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.secondary.opacity(0.75))
+                        .monospacedDigit()
+                    Spacer()
+                    Text(state.displayMoney(totalValue))
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundColor(totalValue < .zero ? Palette.terracotta : Palette.emerald)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(hovered ? Palette.wash : Color.clear)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .onHover { isIn in
+                if isIn { state.hoveredKey = "bank-balance-toggle" }
+                else if state.hoveredKey == "bank-balance-toggle" { state.hoveredKey = nil }
+            }
+
+            if state.showBankBalanceDetails {
+                VStack(spacing: 2) {
+                    ForEach(balances.accounts) { acc in
+                        let accVal = Money.parse(acc.balance)
+                        HStack(spacing: 6) {
+                            Text(acc.bankName)
+                                .font(.system(size: 11))
+                                .foregroundColor(.primary.opacity(0.88))
+                                .lineLimit(1)
+                            Text("· \(acc.subtypeLabel == "Poupança" ? "Poupança" : "Corrente")")
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(acc.balance != nil ? state.displayMoney(accVal) : "—")
+                                .font(.system(size: 11, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundColor(accVal < .zero ? Palette.terracotta : .primary.opacity(0.88))
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 2.5)
+                    }
+                }
+                .padding(.bottom, 3)
             }
         }
     }
@@ -1491,6 +1651,8 @@ struct SettingsView: View {
             }
 
             VStack(spacing: 0) {
+                MinimalToggleRow(title: "Saldo em conta", isOn: $state.showBankBalance)
+                Divider().overlay(Palette.hairline)
                 MinimalToggleRow(title: "Falta pagar e Cartões", isOn: $state.showSecondaryCards)
                 Divider().overlay(Palette.hairline)
                 MinimalToggleRow(title: "Próximos vencimentos", isOn: $state.showUpcomingRows)

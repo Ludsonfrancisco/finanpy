@@ -865,3 +865,52 @@ class AssistantExpandedToolsTest(TestCase):
         self.assertEqual(summary['planning_start_month'], '2027-01')
         self.assertIn('ytd_balance', summary)
 
+    def test_get_bank_balances_tool_and_local_fallback(self):
+        from django.utils import timezone
+
+        from accounts.models import Account
+        from ai.tools import ToolExecutor
+        from openfinance.models import PluggyAccountLink, PluggyItem
+
+        item = PluggyItem.objects.create(
+            household=self.household,
+            owner_profile=PluggyItem.PROFILE_SELF,
+            item_id='ai-bal-item',
+            connector_id=200,
+            connector_name='Nubank',
+            status='UPDATED',
+        )
+        acc = Account.objects.create(
+            user=self.user,
+            household=self.household,
+            financial_owner=self.owner_self,
+            name='Nu Pagamentos — Conta corrente',
+            type=Account.CHECKING,
+        )
+        PluggyAccountLink.objects.create(
+            household=self.household,
+            item=item,
+            pluggy_account_id='ai-bal-acc',
+            account=acc,
+            pluggy_type='BANK',
+            pluggy_subtype='CHECKING_ACCOUNT',
+            synced_balance=Decimal('2345.67'),
+            balance_updated_at=timezone.now(),
+        )
+
+        executor = ToolExecutor(household=self.household, user=self.user)
+        res = executor.execute('get_bank_balances', {})
+        self.assertTrue(res['has_synced_balance'])
+        self.assertEqual(res['total_balance'], '2345.67')
+        self.assertEqual(res['accounts'][0]['bank_name'], 'Nubank')
+
+        with mock.patch.dict(os.environ, {'GEMINI_API_KEY': ''}, clear=False):
+            turn = run_assistant_turn(
+                household=self.household,
+                user=self.user,
+                message='Quanto tenho em conta hoje?',
+            )
+        self.assertEqual(turn['mode'], 'local_fallback')
+        self.assertIn('2.345,67', turn['answer'])
+        self.assertIn('Nubank', turn['answer'])
+

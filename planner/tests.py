@@ -4302,3 +4302,145 @@ class AnnualCycleCutoffTest(TestCase):
                 self.assertFalse(by_key['2027-01']['is_historical'])
 
 
+class BankBalancesSummaryAndModalTest(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='saldos@example.com', password='strong-password-123'
+        )
+        self.household = ensure_household_for_user(self.user)
+        self.owner_self = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SELF
+        )
+        self.owner_spouse = FinancialOwner.objects.get(
+            household=self.household, type=FinancialOwner.SPOUSE
+        )
+        self.other_user = User.objects.create_user(
+            email='other-saldos@example.com', password='strong-password-123'
+        )
+        self.other_household = ensure_household_for_user(self.other_user)
+        self.other_owner = FinancialOwner.objects.get(
+            household=self.other_household, type=FinancialOwner.SELF
+        )
+
+    def _create_bank_link(self, *, household, user, owner, profile, item_id, acc_id, name, subtype, balance):
+        from django.utils import timezone
+
+        from accounts.models import Account
+        from openfinance.models import PluggyAccountLink, PluggyItem
+
+        item, _ = PluggyItem.objects.get_or_create(
+            household=household,
+            item_id=item_id,
+            defaults={
+                'owner_profile': profile,
+                'connector_id': 200,
+                'connector_name': 'MeuPluggy',
+                'status': 'UPDATED',
+            },
+        )
+        account = Account.objects.create(
+            user=user,
+            household=household,
+            financial_owner=owner,
+            name=name,
+            type=Account.SAVINGS if subtype == 'SAVINGS_ACCOUNT' else Account.CHECKING,
+        )
+        return PluggyAccountLink.objects.create(
+            household=household,
+            item=item,
+            pluggy_account_id=acc_id,
+            account=account,
+            pluggy_type='BANK',
+            pluggy_subtype=subtype,
+            synced_balance=balance,
+            balance_updated_at=timezone.now() if balance is not None else None,
+        )
+
+    def test_summary_isolation_exact_decimal_and_zero_surplus_leak(self):
+        from planner.services import build_bank_balances_summary
+
+        self._create_bank_link(
+            household=self.household,
+            user=self.user,
+            owner=self.owner_self,
+            profile='self',
+            item_id='item-self-1',
+            acc_id='acc-nu',
+            name='Nu Pagamentos S.A. (Conta Pré-paga) — Conta corrente',
+            subtype='CHECKING_ACCOUNT',
+            balance=Decimal('1000.10'),
+        )
+        self._create_bank_link(
+            household=self.household,
+            user=self.user,
+            owner=self.owner_self,
+            profile='self',
+            item_id='item-self-2',
+            acc_id='acc-inter-sav',
+            name='BANCO INTER — Poupança',
+            subtype='SAVINGS_ACCOUNT',
+            balance=Decimal('500.25'),
+        )
+        self._create_bank_link(
+            household=self.household,
+            user=self.user,
+            owner=self.owner_spouse,
+            profile='spouse',
+            item_id='item-spouse-1',
+            acc_id='acc-itau-spouse',
+            name='itau — Conta corrente',
+            subtype='CHECKING_ACCOUNT',
+            balance=Decimal('-50.10'),
+        )
+        # Other household MUST stay isolated
+        self._create_bank_link(
+            household=self.other_household,
+            user=self.other_user,
+            owner=self.other_owner,
+            profile='self',
+            item_id='item-other',
+            acc_id='acc-other',
+            name='Caixa — Conta corrente',
+            subtype='CHECKING_ACCOUNT',
+            balance=Decimal('99999.99'),
+        )
+
+        summary = build_bank_balances_summary(household=self.household)
+        self.assertEqual(summary['total_balance'], Decimal('1450.25'))
+        self.assertEqual(summary['accounts_count'], 3)
+        self.assertTrue(summary['has_multiple_owners'])
+        self.assertEqual(
+            [a['bank_name'] for a in summary['accounts']],
+            ['Nubank', 'Inter', 'Itaú'],
+        )
+        # Surplus in month snapshot must NOT be polluted by cash balance
+        snap = build_month_snapshot(household=self.household, month=date(2027, 1, 1))
+        self.assertEqual(snap['surplus'], Decimal('0.00'))
+
+        # Modal HTML renders trigger button + values cleanly
+        self.client.force_login(self.user)
+        res = self.client.get(reverse('planner:month'))
+        self.assertEqual(res.status_code, 200)
+        html = res.content.decode('utf-8')
+        self.assertIn('bank-balances-modal', html)
+        self.assertIn('p-bal-btn', html)
+        self.assertIn('1.450,25', html)
+        self.assertNotIn('99.999,99', html)
+
+        # AJAX refresh endpoint updates balances strictly within household
+        with mock.patch(
+            'planner.views.sync_household_bank_balances',
+            return_value={
+                'household_id': self.household.pk,
+                'items_processed': 3,
+                'bank_accounts_synced': 3,
+                'errors': [],
+            },
+        ):
+            refresh = self.client.post(reverse('planner:sync_bank_balances'))
+        self.assertEqual(refresh.status_code, 200)
+        payload = refresh.json()
+        self.assertTrue(payload['ok'])
+        self.assertEqual(payload['summary']['total_balance'], '1450.25')
+
+

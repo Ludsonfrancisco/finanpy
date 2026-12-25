@@ -14,6 +14,7 @@ from django.db.models import Count, QuerySet
 from django.utils import timezone
 
 from households.models import FinancialOwner, Household
+from openfinance.models import PluggyAccountLink
 from planner.card_recurring import (
     normalize_merchant_key,
     pattern_matches_description,
@@ -2363,6 +2364,175 @@ def _bank_abbr(name: str) -> str:
     if len(words) >= 2:
         return (words[0][0] + words[1][0]).upper()
     return name[:2].upper() if name else 'CT'
+
+
+_BANK_DISPLAY_MATCHES = (
+    ('nu pagamentos', 'Nubank'),
+    ('nubank', 'Nubank'),
+    ('banco inter', 'Inter'),
+    ('inter', 'Inter'),
+    ('mercado pago', 'Mercado Pago'),
+    ('itaú', 'Itaú'),
+    ('itau', 'Itaú'),
+    ('santander', 'Santander'),
+    ('bradesco', 'Bradesco'),
+    ('banco do brasil', 'Banco do Brasil'),
+    ('caixa', 'Caixa'),
+    ('c6', 'C6 Bank'),
+    ('btg', 'BTG Pactual'),
+    ('xp', 'XP'),
+)
+
+
+def _clean_bank_display_name(raw_name: str, connector_name: str = '') -> str:
+    lowered = (raw_name or '').strip().lower()
+    for needle, label in _BANK_DISPLAY_MATCHES:
+        if needle in lowered:
+            return label
+    cleaned = (raw_name or '').strip()
+    for suffix in (' — Conta corrente', ' — Poupança', ' - Conta corrente', ' - Poupança'):
+        if cleaned.endswith(suffix):
+            cleaned = cleaned[: -len(suffix)].strip()
+    return cleaned or (connector_name or '').strip() or 'Conta'
+
+
+def build_bank_balances_summary(
+    *,
+    household: Household,
+    owner_param: str | None = None,
+) -> dict:
+    """Summarize real checking/savings cash balances synced via Open Finance.
+
+    Strictly read-only and isolated from monthly planner surplus calculations.
+    """
+    clean_owner = (owner_param or 'all').strip().lower()
+    if clean_owner not in {'all', 'self', 'spouse'}:
+        clean_owner = 'all'
+
+    links = list(
+        PluggyAccountLink.objects.filter(
+            household=household,
+            pluggy_type='BANK',
+        ).select_related('item', 'account', 'account__financial_owner')
+    )
+
+    owner_rank = {'self': 0, 'spouse': 1, 'shared': 2}
+    owner_labels = {'self': 'Eu', 'spouse': 'Esposa', 'shared': 'Casa'}
+    owner_abbrs = {'self': 'EU', 'spouse': 'ES', 'shared': 'CA'}
+
+    accounts: list[dict] = []
+    owner_buckets: dict[str, dict] = {}
+    total_balance = ZERO
+    synced_count = 0
+    last_updated_at = None
+
+    for link in links:
+        owner_key = (link.item.owner_profile or '').strip().lower()
+        if owner_key not in {'self', 'spouse'}:
+            owner_key = (link.account.financial_owner.type or 'shared').strip().lower()
+        if clean_owner in {'self', 'spouse'} and owner_key != clean_owner:
+            continue
+
+        owner_label = owner_labels.get(owner_key, link.account.financial_owner.name)
+        owner_abbr = owner_abbrs.get(owner_key, owner_label[:2].upper())
+        bank_name = _clean_bank_display_name(link.account.name, link.item.connector_name)
+        abbr = _bank_abbr(bank_name)
+        subtype_label = (
+            'Poupança' if link.pluggy_subtype == 'SAVINGS_ACCOUNT' else 'Conta corrente'
+        )
+        balance = (
+            quantize_money(link.synced_balance)
+            if link.synced_balance is not None
+            else None
+        )
+        updated_at = link.balance_updated_at
+        updated_label = (
+            timezone.localtime(updated_at).strftime('%d/%m às %Hh%M')
+            if updated_at
+            else ''
+        )
+
+        acc_entry = {
+            'id': link.pk,
+            'pluggy_account_id': link.pluggy_account_id,
+            'bank_name': bank_name,
+            'raw_name': link.account.name,
+            'abbr': abbr,
+            'subtype': link.pluggy_subtype,
+            'subtype_label': subtype_label,
+            'owner_key': owner_key,
+            'owner_label': owner_label,
+            'owner_abbr': owner_abbr,
+            'balance': balance,
+            'is_negative': bool(balance is not None and balance < ZERO),
+            'updated_at': updated_at,
+            'updated_iso': updated_at.isoformat() if updated_at else '',
+            'updated_label': updated_label,
+        }
+        accounts.append(acc_entry)
+
+        bucket = owner_buckets.setdefault(
+            owner_key,
+            {
+                'owner_key': owner_key,
+                'owner_label': owner_label,
+                'abbr': owner_abbr,
+                'total_balance': ZERO,
+                'accounts_count': 0,
+                'synced_count': 0,
+                'accounts': [],
+            },
+        )
+        bucket['accounts_count'] += 1
+        bucket['accounts'].append(acc_entry)
+
+        if balance is not None:
+            total_balance += balance
+            synced_count += 1
+            bucket['total_balance'] += balance
+            bucket['synced_count'] += 1
+        if updated_at is not None and (
+            last_updated_at is None or updated_at > last_updated_at
+        ):
+            last_updated_at = updated_at
+
+    sort_key = lambda a: (  # noqa: E731
+        owner_rank.get(a['owner_key'], 9),
+        0 if a['balance'] is not None else 1,
+        -(a['balance'] if a['balance'] is not None else ZERO),
+        a['bank_name'].lower(),
+        a['subtype_label'].lower(),
+    )
+    accounts.sort(key=sort_key)
+
+    by_owner = []
+    for bucket in sorted(
+        owner_buckets.values(), key=lambda b: (owner_rank.get(b['owner_key'], 9), b['owner_key'])
+    ):
+        bucket['accounts'].sort(key=sort_key)
+        bucket['total_balance'] = quantize_money(bucket['total_balance'])
+        bucket['has_synced_balance'] = bucket['synced_count'] > 0
+        bucket['is_negative'] = bucket['total_balance'] < ZERO
+        by_owner.append(bucket)
+
+    total_balance = quantize_money(total_balance)
+    return {
+        'total_balance': total_balance,
+        'is_negative': total_balance < ZERO,
+        'has_synced_balance': synced_count > 0,
+        'accounts_count': len(accounts),
+        'synced_count': synced_count,
+        'has_multiple_owners': len(by_owner) > 1,
+        'by_owner': by_owner,
+        'accounts': accounts,
+        'last_updated_at': last_updated_at,
+        'last_updated_iso': last_updated_at.isoformat() if last_updated_at else '',
+        'last_updated_label': (
+            timezone.localtime(last_updated_at).strftime('%d/%m às %Hh%M')
+            if last_updated_at
+            else ''
+        ),
+    }
 
 
 PENDING_CATEGORIES = ('', 'Outros')

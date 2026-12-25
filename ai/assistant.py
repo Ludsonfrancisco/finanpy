@@ -192,7 +192,8 @@ def _build_system_instruction(*, household, focused_month_key: str) -> str:
         f'Tipos válidos de debt_type: {debt_types_text}.\n'
         f'As 16 categorias oficiais de compras no cartão: {categories_text}.\n\n'
         'CAPACIDADES:\n'
-        '- Consultar resumo do mês, projeção, cartões, limites de crédito (casal, Eu, Esposa '
+        '- Consultar saldos reais em dinheiro nas contas correntes e poupanças (`get_bank_balances`), '
+        'resumo do mês, projeção, cartões, limites de crédito (casal, Eu, Esposa '
         'e por cartão com melhor dia de compra), status Open Finance e faturas filtradas por '
         'titular ou categoria.\n'
         '- Consultar categorias e estabelecimentos pendentes de triagem (`get_categories_and_pending`), '
@@ -389,6 +390,40 @@ def _run_local_fallback(
         if wants_categories
         else None
     )
+
+    wants_bank_cash = any(
+        kw in norm_msg
+        for kw in (
+            'em conta',
+            'na conta',
+            'dinheiro',
+            'saldos',
+            'banco',
+            'corrente',
+            'poupanca',
+        )
+    )
+    bank_data = (
+        executor.execute('get_bank_balances', {})
+        if wants_bank_cash
+        else None
+    )
+
+    if bank_data is not None:
+        if bank_data.get('has_synced_balance'):
+            acc_preview = '; '.join(
+                f"{a['bank_name']} ({a['subtype_label']}): R$ {a['balance_fmt']}"
+                for a in bank_data.get('accounts', [])[:6]
+                if a.get('balance_fmt') is not None
+            )
+            lines.append(
+                f"- Saldo em conta: R$ {bank_data['total_balance_fmt']}"
+                + (f" ({acc_preview})." if acc_preview else '.')
+            )
+        else:
+            lines.append(
+                '- Saldo em conta: ainda não sincronizado. Clique em "Saldos" → "Atualizar saldos" no topo.'
+            )
 
     if limits_data is not None and limits_data['total']['has_limit']:
         lines.append(

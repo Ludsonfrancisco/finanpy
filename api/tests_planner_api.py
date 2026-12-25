@@ -10,6 +10,7 @@ from rest_framework.test import APIClient
 
 from api.models import DeviceSession
 from api.planner_views import (
+    PlannerBalancesApiView,
     PlannerCardsApiView,
     PlannerEntryAmountApiView,
     PlannerEntryPaidApiView,
@@ -30,6 +31,11 @@ urlpatterns = [
         'api/planner/summary/',
         PlannerSummaryApiView.as_view(),
         name='planner-api-summary',
+    ),
+    path(
+        'api/planner/balances/',
+        PlannerBalancesApiView.as_view(),
+        name='planner-api-balances',
     ),
     path(
         'api/planner/items/',
@@ -473,3 +479,79 @@ class PlannerApiTestCase(TestCase):
             **headers_a,
         )
         self.assertEqual(amount_bad.status_code, 400)
+
+    def test_balances_endpoint_and_summary_field_are_household_isolated(self):
+        from django.utils import timezone
+
+        from accounts.models import Account
+        from openfinance.models import PluggyAccountLink, PluggyItem
+
+        item_a = PluggyItem.objects.create(
+            household=self.household_a,
+            owner_profile=PluggyItem.PROFILE_SELF,
+            item_id='api-item-a',
+            connector_id=200,
+            connector_name='Inter',
+            status='UPDATED',
+        )
+        acc_a = Account.objects.create(
+            user=self.user_a,
+            household=self.household_a,
+            financial_owner=self.owner_a_self,
+            name='BANCO INTER — Conta corrente',
+            type=Account.CHECKING,
+        )
+        PluggyAccountLink.objects.create(
+            household=self.household_a,
+            item=item_a,
+            pluggy_account_id='api-bal-a',
+            account=acc_a,
+            pluggy_type='BANK',
+            pluggy_subtype='CHECKING_ACCOUNT',
+            synced_balance=Decimal('950.40'),
+            balance_updated_at=timezone.now(),
+        )
+        item_b = PluggyItem.objects.create(
+            household=self.household_b,
+            owner_profile=PluggyItem.PROFILE_SELF,
+            item_id='api-item-b',
+            connector_id=201,
+            connector_name='Nubank',
+            status='UPDATED',
+        )
+        acc_b = Account.objects.create(
+            user=self.user_b,
+            household=self.household_b,
+            financial_owner=self.owner_b_self,
+            name='Nu Pagamentos — Conta corrente',
+            type=Account.CHECKING,
+        )
+        PluggyAccountLink.objects.create(
+            household=self.household_b,
+            item=item_b,
+            pluggy_account_id='api-bal-b',
+            account=acc_b,
+            pluggy_type='BANK',
+            pluggy_subtype='CHECKING_ACCOUNT',
+            synced_balance=Decimal('7777.00'),
+            balance_updated_at=timezone.now(),
+        )
+
+        resp_a = self.client.get(
+            '/api/planner/balances/',
+            **self._auth_header(self.tokens_a.access_token),
+        )
+        self.assertEqual(resp_a.status_code, 200)
+        body_a = resp_a.json()
+        self.assertTrue(body_a['has_synced_balance'])
+        self.assertEqual(body_a['total_balance'], '950.40')
+        self.assertEqual(body_a['accounts_count'], 1)
+        self.assertEqual(body_a['accounts'][0]['bank_name'], 'Inter')
+
+        sum_a = self.client.get(
+            '/api/planner/summary/?mes=2026-04',
+            **self._auth_header(self.tokens_a.access_token),
+        )
+        self.assertEqual(sum_a.status_code, 200)
+        self.assertEqual(sum_a.json()['bank_balance_total'], '950.40')
+        self.assertEqual(sum_a.json()['bank_accounts_count'], 1)

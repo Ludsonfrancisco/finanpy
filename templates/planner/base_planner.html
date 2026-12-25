@@ -1,4 +1,4 @@
-{% load static %}
+{% load static planner_tags %}
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
@@ -64,6 +64,14 @@
     </nav>
 
     <div class="p-top-actions">
+      <button type="button"
+              class="p-bal-btn"
+              data-open-modal="bank-balances-modal"
+              aria-label="Saldos em conta"
+              title="Saldos em conta">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2"/><path d="M21 12H16a2 2 0 0 0 0 4h5v-4z"/></svg>
+        <span class="p-bal-label">Saldos</span>
+      </button>
       <div class="p-bell-wrap" id="lar-sync-bell-wrap">
         <button type="button"
                 class="p-bell-btn"
@@ -311,6 +319,118 @@
         <input type="search" id="stmt-filter" class="p-stmt-search" placeholder="Filtrar por loja ou categoria" aria-label="Filtrar compras da fatura">
       </div>
       <div id="stmt-body" class="p-stmt-list"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Saldos em conta (somente leitura) -->
+  <div id="bank-balances-modal"
+       class="p-modal-backdrop"
+       role="dialog"
+       aria-modal="true"
+       aria-labelledby="bal-modal-title"
+       data-sync-url="{% url 'planner:sync_bank_balances' %}">
+    <div class="p-modal p-bal-modal">
+      <div class="p-modal-head p-bal-head">
+        <div>
+          <h2 id="bal-modal-title" class="p-modal-title">Saldos em conta</h2>
+          <div id="lar-bal-updated" class="p-bal-sub num">
+            {% if bank_balances.last_updated_label %}
+              Atualizado em {{ bank_balances.last_updated_label }}
+            {% elif bank_balances.accounts_count %}
+              Aguardando primeira sincronização
+            {% else %}
+              Nenhuma conta bancária conectada
+            {% endif %}
+          </div>
+        </div>
+        <div class="p-bal-head-actions">
+          <button type="button"
+                  id="lar-bal-privacy"
+                  class="p-bal-eye-btn"
+                  aria-pressed="false"
+                  aria-label="Ocultar saldos"
+                  title="Ocultar saldos">
+            <svg class="p-bal-eye-on" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="p-bal-eye-off" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a21.8 21.8 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a21.8 21.8 0 0 1-3.17 4.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+          </button>
+          <button type="button" class="p-modal-close" data-close-modal aria-label="Fechar">&times;</button>
+        </div>
+      </div>
+
+      <section class="p-bal-hero" aria-label="Total em dinheiro nas contas">
+        <div class="p-bal-hero-eyebrow">
+          <span data-bal-hero-label>Total em dinheiro</span>
+          <span class="p-bal-pill num" data-bal-count>{{ bank_balances.accounts_count }} conta{{ bank_balances.accounts_count|pluralize }}</span>
+        </div>
+        <div class="p-bal-total num{% if bank_balances.is_negative %} is-neg{% endif %}"
+             data-bal-total
+             data-bal-money
+             data-total-all="{% if bank_balances.has_synced_balance %}{% if bank_balances.is_negative %}-{% endif %}R$ {{ bank_balances.total_balance|brl|cut:'-' }}{% else %}—{% endif %}"
+             data-neg-all="{% if bank_balances.is_negative %}1{% else %}0{% endif %}"
+             data-count-all="{{ bank_balances.accounts_count }}"
+             {% for b in bank_balances.by_owner %}
+               data-total-{{ b.owner_key }}="{% if b.has_synced_balance %}{% if b.is_negative %}-{% endif %}R$ {{ b.total_balance|brl|cut:'-' }}{% else %}—{% endif %}"
+               data-neg-{{ b.owner_key }}="{% if b.is_negative %}1{% else %}0{% endif %}"
+               data-count-{{ b.owner_key }}="{{ b.accounts_count }}"
+             {% endfor %}>
+          {% if bank_balances.has_synced_balance %}{% if bank_balances.is_negative %}-{% endif %}R$ {{ bank_balances.total_balance|brl|cut:'-' }}{% else %}—{% endif %}
+        </div>
+
+        {% if bank_balances.has_multiple_owners %}
+          <div class="p-bal-owners num" data-bal-owners>
+            {% for b in bank_balances.by_owner %}
+              <button type="button" class="p-bal-owner-chip" data-bal-owner-jump="{{ b.owner_key }}">
+                <span class="p-bal-owner-dot">{{ b.abbr }}</span>
+                <span>{{ b.owner_label }}</span>
+                <strong data-bal-money data-owner-chip-val="{{ b.owner_key }}" class="{% if b.is_negative %}is-neg{% endif %}">
+                  {% if b.has_synced_balance %}{% if b.is_negative %}-{% endif %}R$ {{ b.total_balance|brl|cut:'-' }}{% else %}—{% endif %}
+                </strong>
+              </button>
+            {% endfor %}
+          </div>
+          <nav class="p-bal-seg" aria-label="Filtrar saldos por titular" data-bal-seg>
+            <button type="button" class="is-on" data-bal-filter="all">Todos</button>
+            {% for b in bank_balances.by_owner %}
+              <button type="button" data-bal-filter="{{ b.owner_key }}">{{ b.owner_label }}</button>
+            {% endfor %}
+          </nav>
+        {% endif %}
+      </section>
+
+      <div class="p-bal-error" data-bal-error role="alert" hidden></div>
+
+      <div class="p-bal-list" data-bal-list>
+        {% if bank_balances.accounts %}
+          {% for acc in bank_balances.accounts %}
+            <div class="p-bal-row" data-bal-owner="{{ acc.owner_key }}">
+              <span class="p-bal-badge" aria-hidden="true">{{ acc.abbr }}</span>
+              <div class="p-bal-info">
+                <div class="p-bal-name">{{ acc.bank_name }}</div>
+                <div class="p-bal-meta">{{ acc.subtype_label }} · {{ acc.owner_label }}</div>
+              </div>
+              <div class="p-bal-val num{% if acc.is_negative %} is-neg{% elif acc.balance == None %} is-empty{% endif %}" data-bal-money>
+                {% if acc.balance != None %}{% if acc.is_negative %}-{% endif %}R$ {{ acc.balance|brl|cut:'-' }}{% else %}—{% endif %}
+              </div>
+            </div>
+          {% endfor %}
+        {% else %}
+          <div class="p-bal-empty">
+            <p>Nenhuma conta corrente ou poupança conectada via Open Finance ainda.</p>
+            <a href="{% url 'planner:connections' %}" class="p-btn-ghost">Ir para Conexões</a>
+          </div>
+        {% endif %}
+      </div>
+
+      <div class="p-bal-foot">
+        <span class="p-bal-note">Somente consulta · não altera a sobra do mês</span>
+        <button type="button"
+                id="lar-bal-refresh"
+                class="p-btn-primary"
+                {% if not pluggy_items_count %}disabled{% endif %}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+          <span>Atualizar saldos</span>
+        </button>
+      </div>
     </div>
   </div>
 

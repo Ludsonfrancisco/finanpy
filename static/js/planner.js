@@ -1146,12 +1146,203 @@
     });
   }
 
+  function initBankBalancesModal() {
+    var modal = document.getElementById('bank-balances-modal');
+    if (!modal) return;
+    var eyeBtn = document.getElementById('lar-bal-privacy');
+    var refreshBtn = document.getElementById('lar-bal-refresh');
+    var updatedEl = document.getElementById('lar-bal-updated');
+    var errorEl = modal.querySelector('[data-bal-error]');
+    var totalEl = modal.querySelector('[data-bal-total]');
+    var countEl = modal.querySelector('[data-bal-count]');
+    var heroLabelEl = modal.querySelector('[data-bal-hero-label]');
+    var listEl = modal.querySelector('[data-bal-list]');
+    var activeOwner = 'all';
+    var privacyOn = false;
+    try { privacyOn = localStorage.getItem('lar_bal_privacy') === '1'; } catch (err) {}
+
+    function formatCount(n) {
+      return n === 1 ? '1 conta' : (n + ' contas');
+    }
+
+    function applyPrivacy() {
+      if (eyeBtn) {
+        eyeBtn.setAttribute('aria-pressed', privacyOn ? 'true' : 'false');
+        eyeBtn.setAttribute('aria-label', privacyOn ? 'Mostrar saldos' : 'Ocultar saldos');
+        eyeBtn.setAttribute('title', privacyOn ? 'Mostrar saldos' : 'Ocultar saldos');
+      }
+      modal.classList.toggle('is-private', privacyOn);
+      modal.querySelectorAll('[data-bal-money]').forEach(function (el) {
+        if (privacyOn) {
+          if (!el.dataset.realText) el.dataset.realText = el.textContent.trim();
+          el.textContent = 'R$ ••••';
+        } else if (el.dataset.realText) {
+          el.textContent = el.dataset.realText;
+        }
+      });
+    }
+
+    function applyFilter(ownerKey) {
+      activeOwner = ownerKey || 'all';
+      modal.querySelectorAll('[data-bal-filter]').forEach(function (btn) {
+        btn.classList.toggle('is-on', btn.getAttribute('data-bal-filter') === activeOwner);
+      });
+      modal.querySelectorAll('.p-bal-row').forEach(function (row) {
+        var match = activeOwner === 'all' || row.getAttribute('data-bal-owner') === activeOwner;
+        row.hidden = !match;
+      });
+      if (totalEl) {
+        var nextText = totalEl.getAttribute('data-total-' + activeOwner) || totalEl.getAttribute('data-total-all') || '—';
+        var isNeg = totalEl.getAttribute('data-neg-' + activeOwner) === '1';
+        var nextCount = parseInt(totalEl.getAttribute('data-count-' + activeOwner) || totalEl.getAttribute('data-count-all') || '0', 10);
+        totalEl.dataset.realText = nextText;
+        totalEl.textContent = privacyOn ? 'R$ ••••' : nextText;
+        totalEl.classList.toggle('is-neg', isNeg);
+        if (countEl && !isNaN(nextCount)) countEl.textContent = formatCount(nextCount);
+      }
+      if (heroLabelEl) {
+        if (activeOwner === 'self') heroLabelEl.textContent = 'Em dinheiro · Eu';
+        else if (activeOwner === 'spouse') heroLabelEl.textContent = 'Em dinheiro · Esposa';
+        else heroLabelEl.textContent = 'Total em dinheiro';
+      }
+    }
+
+    function bindFilterButtons() {
+      modal.querySelectorAll('[data-bal-filter]').forEach(function (btn) {
+        btn.onclick = function () { applyFilter(btn.getAttribute('data-bal-filter')); };
+      });
+      modal.querySelectorAll('[data-bal-owner-jump]').forEach(function (chip) {
+        chip.onclick = function () {
+          var key = chip.getAttribute('data-bal-owner-jump');
+          applyFilter(activeOwner === key ? 'all' : key);
+        };
+      });
+    }
+
+    function renderSummary(summary) {
+      if (!summary) return;
+      if (updatedEl) {
+        updatedEl.textContent = summary.last_updated_label
+          ? 'Atualizado em ' + summary.last_updated_label
+          : (summary.accounts_count ? 'Aguardando primeira sincronização' : 'Nenhuma conta bancária conectada');
+      }
+      if (totalEl) {
+        totalEl.setAttribute('data-total-all', summary.total_balance_fmt || '—');
+        totalEl.setAttribute('data-neg-all', summary.is_negative ? '1' : '0');
+        totalEl.setAttribute('data-count-all', String(summary.accounts_count || 0));
+        (summary.by_owner || []).forEach(function (b) {
+          totalEl.setAttribute('data-total-' + b.owner_key, b.total_balance_fmt || '—');
+          totalEl.setAttribute('data-neg-' + b.owner_key, b.is_negative ? '1' : '0');
+          totalEl.setAttribute('data-count-' + b.owner_key, String(b.accounts_count || 0));
+          var chipVal = modal.querySelector('[data-owner-chip-val="' + b.owner_key + '"]');
+          if (chipVal) {
+            chipVal.dataset.realText = b.total_balance_fmt || '—';
+            chipVal.textContent = privacyOn ? 'R$ ••••' : (b.total_balance_fmt || '—');
+            chipVal.classList.toggle('is-neg', !!b.is_negative);
+          }
+        });
+      }
+      if (listEl && Array.isArray(summary.accounts) && summary.accounts.length) {
+        listEl.innerHTML = '';
+        summary.accounts.forEach(function (acc) {
+          var row = document.createElement('div');
+          row.className = 'p-bal-row';
+          row.setAttribute('data-bal-owner', acc.owner_key || 'self');
+
+          var badge = document.createElement('span');
+          badge.className = 'p-bal-badge';
+          badge.setAttribute('aria-hidden', 'true');
+          badge.textContent = acc.abbr || 'CT';
+
+          var info = document.createElement('div');
+          info.className = 'p-bal-info';
+          var name = document.createElement('div');
+          name.className = 'p-bal-name';
+          name.textContent = acc.bank_name || 'Conta';
+          var meta = document.createElement('div');
+          meta.className = 'p-bal-meta';
+          meta.textContent = (acc.subtype_label || 'Conta corrente') + ' · ' + (acc.owner_label || '');
+          info.appendChild(name);
+          info.appendChild(meta);
+
+          var val = document.createElement('div');
+          val.className = 'p-bal-val num' + (acc.is_negative ? ' is-neg' : (acc.balance === null ? ' is-empty' : ''));
+          val.setAttribute('data-bal-money', '');
+          val.dataset.realText = acc.balance_fmt || '—';
+          val.textContent = privacyOn ? 'R$ ••••' : (acc.balance_fmt || '—');
+
+          row.appendChild(badge);
+          row.appendChild(info);
+          row.appendChild(val);
+          listEl.appendChild(row);
+        });
+      }
+      applyFilter(activeOwner);
+      applyPrivacy();
+    }
+
+    if (eyeBtn) {
+      eyeBtn.addEventListener('click', function () {
+        privacyOn = !privacyOn;
+        try { localStorage.setItem('lar_bal_privacy', privacyOn ? '1' : '0'); } catch (err) {}
+        applyPrivacy();
+      });
+    }
+
+    if (refreshBtn) {
+      refreshBtn.addEventListener('click', function () {
+        var url = modal.getAttribute('data-sync-url');
+        if (!url) return;
+        var labelSpan = refreshBtn.querySelector('span');
+        var origLabel = labelSpan ? labelSpan.textContent : 'Atualizar saldos';
+        refreshBtn.disabled = true;
+        refreshBtn.classList.add('is-loading');
+        if (labelSpan) labelSpan.textContent = 'Atualizando…';
+        if (errorEl) { errorEl.hidden = true; errorEl.textContent = ''; }
+
+        var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+        fetch(url, {
+          method: 'POST',
+          headers: {
+            'X-CSRFToken': csrf,
+            'Accept': 'application/json',
+          },
+          credentials: 'same-origin',
+        })
+          .then(function (resp) {
+            return resp.json().then(function (data) { return { status: resp.status, data: data }; });
+          })
+          .then(function (res) {
+            if (res.data && res.data.summary) renderSummary(res.data.summary);
+            if (!res.data || !res.data.ok) {
+              var msg = (res.data && res.data.errors && res.data.errors.length)
+                ? res.data.errors.join(' · ')
+                : 'Não foi possível atualizar os saldos agora.';
+              if (errorEl) { errorEl.textContent = msg; errorEl.hidden = false; }
+            }
+          })
+          .catch(function () {
+            if (errorEl) { errorEl.textContent = 'Sem conexão com o servidor.'; errorEl.hidden = false; }
+          })
+          .finally(function () {
+            refreshBtn.disabled = false;
+            refreshBtn.classList.remove('is-loading');
+            if (labelSpan) labelSpan.textContent = origLabel;
+          });
+      });
+    }
+
+    bindFilterButtons();
+    applyPrivacy();
+  }
+
   function initMobileViews() {
     initMobileSegmentedViews();
     initLimitTabs();
     initCardDeckSwipe();
     initMobileAccordions();
     initPullToRefresh();
+    initBankBalancesModal();
   }
 
   if (document.readyState === 'loading') {
