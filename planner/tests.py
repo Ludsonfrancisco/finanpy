@@ -3001,6 +3001,24 @@ class CardRecurringAndExpensesDetailTest(TestCase):
             self.assertNotIn('--p-mineral', source)
             self.assertNotRegex(source, r'(?i)purple|violet|magenta|#(?:820ad1|7c3aed|8b5cf6|a855f7|6d28d9)')
 
+        # Guard against unscoped mobile .p-btn-primary rules crushing action buttons into circles
+        self.assertNotRegex(
+            mobile_rules,
+            r'(?<!\.p-top-actions )\.p-btn-primary\s*\{[^}]*width:\s*3[26]px',
+        )
+        self.assertNotRegex(
+            mobile_rules,
+            r'(?<!\.p-top-actions )\.p-btn-primary\s*\{[^}]*border-radius:\s*999px',
+        )
+        self.assertRegex(
+            mobile,
+            r'\.fx-drawer-hero\s*\{[^}]*env\(safe-area-inset-top\)',
+        )
+        self.assertRegex(
+            mobile_rules,
+            r'\.p-modal-foot\s*\{[^}]*flex-wrap:\s*wrap',
+        )
+
     def test_credit_limits_by_card_and_owner_on_all_main_pages(self):
         from planner.services import build_card_limits_summary
 
